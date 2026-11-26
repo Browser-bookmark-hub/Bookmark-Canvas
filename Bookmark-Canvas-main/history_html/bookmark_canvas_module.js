@@ -46494,6 +46494,7 @@ window.CanvasModule = {
     locatePermanent: locateToPermanentSection,
     locateSection: locateToTempSection,
     locateElement: locateToElement,
+    raiseNodeTemporarily: __raiseCanvasNodeTemporarily,
     pulseBreathingEffect: pulseBreathingEffect,
     navigateToViewport: navigateToViewport,
     toggleElementFullscreen,
