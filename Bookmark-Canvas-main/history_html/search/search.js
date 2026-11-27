@@ -25752,111 +25752,6 @@ function getCanvasTabulatorColumns(isZh, mode = 'bookmark', tableData = []) {
             }
         },
         {
-            title: isZh ? "创建时间" : "Created At",
-            field: "dateAdded",
-            minWidth: 165,
-            width: savedWidths['dateAdded'] || 185,
-            hozAlign: "left",
-            headerHozAlign: "left",
-            resizable: true,
-            headerSort: true,
-            headerSortTristate: true,
-            headerSortStartingDir: "desc",
-            sorter: (a, b, aRow, bRow, column, dir) => {
-                const numA = Number(a) || 0;
-                const numB = Number(b) || 0;
-                if (numA === numB) return 0;
-                if (!numA) return dir === "desc" ? -1 : 1;
-                if (!numB) return dir === "desc" ? 1 : -1;
-                return numA - numB;
-            },
-            formatter: (cell) => {
-                const d = cell.getData();
-                const timeText = d.dateAddedText || '';
-                if (!timeText) return '<span class="text-muted" style="opacity:0.4;">-</span>';
-                const query = (typeof searchUiState !== 'undefined' && searchUiState && searchUiState.query) || '';
-                const highlightedTime = (typeof highlightSearchKeywords === 'function' && query)
-                    ? highlightSearchKeywords(timeText, query)
-                    : escapeHtml(timeText);
-                const datesList = getBookmarkItemCreationTimesList(d.rawItem || d);
-                let moreBtnHtml = '';
-                if (datesList.length > 1) {
-                    const remainCount = datesList.length - 1;
-                    moreBtnHtml = `<button type="button" class="canvas-grid-location-more-btn canvas-table-loc-more-btn canvas-table-date-more-btn" data-item-id="${escapeHtml(String((d && d.id) || ''))}" data-item-index="${escapeHtml(String((d && d.index) || ''))}" title="${escapeHtml(isZh ? `查看全部 ${datesList.length} 项创建时间` : `View all ${datesList.length} creation times`)}" aria-label="${escapeHtml(isZh ? `还有 ${remainCount} 项创建时间` : `${remainCount} more creation times`)}">+${remainCount}</button>`;
-                }
-                return `<div class="canvas-table-date-cell" style="display:inline-flex; align-items:center; justify-content:flex-start; width:100%; text-align:left;">${moreBtnHtml}<span class="canvas-table-date-text" title="${escapeHtml(timeText)}">${highlightedTime}</span></div>`;
-            },
-            cellClick: (e, cell) => {
-                if (handleCanvasTabulatorCellClickSelectionGuard(e, cell)) return;
-                const dateMoreBtn = e.target.closest('.canvas-table-date-more-btn, .canvas-grid-date-more-btn');
-                if (dateMoreBtn) {
-                    if (e._canvasHandled) return;
-                    e._canvasHandled = true;
-                    try {
-                        e.preventDefault();
-                        e.stopPropagation();
-                    } catch (_) { }
-                    const d = cell.getData();
-                    if (d) {
-                        dateMoreBtn._rowData = d;
-                        dateMoreBtn._tabRow = cell.getRow() ? (typeof cell.getRow().getElement === 'function' ? cell.getRow().getElement() : null) : null;
-                    }
-                    const itemId = String((d && d.id) || dateMoreBtn.getAttribute('data-item-id') || '').trim();
-                    const itemIndex = d ? d.index : -1;
-                    toggleGridItemDetailsBubble(dateMoreBtn, itemId, itemIndex);
-                    return;
-                }
-            }
-        },
-        {
-            title: isZh ? "最近访问" : "Last Visited",
-            field: "lastVisitTime",
-            minWidth: 165,
-            width: savedWidths['lastVisitTime'] || 185,
-            hozAlign: "left",
-            headerHozAlign: "left",
-            resizable: true,
-            headerSort: true,
-            headerSortTristate: true,
-            headerSortStartingDir: "desc",
-            sorter: (a, b, aRow, bRow, column, dir) => {
-                const numA = Number(a) || 0;
-                const numB = Number(b) || 0;
-                if (numA === numB) return 0;
-                if (!numA) return dir === "desc" ? -1 : 1;
-                if (!numB) return dir === "desc" ? 1 : -1;
-                return numA - numB;
-            },
-            formatter: (cell) => {
-                const d = cell.getData();
-                const timeText = d.lastVisitTimeText || '';
-                if (!timeText) return '<span class="text-muted" style="opacity:0.4;">-</span>';
-                const query = (typeof searchUiState !== 'undefined' && searchUiState && searchUiState.query) || '';
-                const highlightedTime = (typeof highlightSearchKeywords === 'function' && query)
-                    ? highlightSearchKeywords(timeText, query)
-                    : escapeHtml(timeText);
-                return `<div class="canvas-table-date-cell" style="display:inline-flex; align-items:center; justify-content:flex-start; width:100%; text-align:left;"><span class="canvas-table-date-text" title="${escapeHtml(timeText)}">${highlightedTime}</span></div>`;
-            }
-        },
-        {
-            title: isZh ? "访问频次" : "Visits",
-            field: "visitCount",
-            minWidth: 80,
-            width: savedWidths['visitCount'] || 95,
-            hozAlign: "center",
-            headerHozAlign: "left",
-            resizable: true,
-            headerSort: true,
-            headerSortTristate: true,
-            headerSortStartingDir: "desc",
-            sorter: "number",
-            formatter: (cell) => {
-                const val = Number(cell.getValue()) || 0;
-                if (!val) return '<span class="text-muted" style="opacity:0.4;">-</span>';
-                return `<div style="display:inline-flex; align-items:center; justify-content:center; width:100%; text-align:center;"><span class="canvas-table-date-text" style="font-size:11px; color:var(--text-secondary); font-family:var(--font-mono, monospace);">${val}</span></div>`;
-            }
-        },
-        {
             title: isZh ? "网址链接" : "URL",
             field: "url",
             minWidth: 120,
@@ -25919,6 +25814,111 @@ function getCanvasTabulatorColumns(isZh, mode = 'bookmark', tableData = []) {
                     const itemId = String((d && d.id) || urlBtn.getAttribute('data-item-id') || '').trim();
                     const itemIndex = d ? d.index : -1;
                     toggleGridItemDetailsBubble(urlBtn, itemId, itemIndex);
+                    return;
+                }
+            }
+        },
+        {
+            title: isZh ? "访问频次" : "Visits",
+            field: "visitCount",
+            minWidth: 80,
+            width: savedWidths['visitCount'] || 95,
+            hozAlign: "center",
+            headerHozAlign: "left",
+            resizable: true,
+            headerSort: true,
+            headerSortTristate: true,
+            headerSortStartingDir: "desc",
+            sorter: "number",
+            formatter: (cell) => {
+                const val = Number(cell.getValue()) || 0;
+                if (!val) return '<span class="text-muted" style="opacity:0.4;">-</span>';
+                return `<div style="display:inline-flex; align-items:center; justify-content:center; width:100%; text-align:center;"><span class="canvas-table-date-text" style="font-size:11px; color:var(--text-secondary); font-family:var(--font-mono, monospace);">${val}</span></div>`;
+            }
+        },
+        {
+            title: isZh ? "最近访问" : "Last Visited",
+            field: "lastVisitTime",
+            minWidth: 165,
+            width: savedWidths['lastVisitTime'] || 185,
+            hozAlign: "left",
+            headerHozAlign: "left",
+            resizable: true,
+            headerSort: true,
+            headerSortTristate: true,
+            headerSortStartingDir: "desc",
+            sorter: (a, b, aRow, bRow, column, dir) => {
+                const numA = Number(a) || 0;
+                const numB = Number(b) || 0;
+                if (numA === numB) return 0;
+                if (!numA) return dir === "desc" ? -1 : 1;
+                if (!numB) return dir === "desc" ? 1 : -1;
+                return numA - numB;
+            },
+            formatter: (cell) => {
+                const d = cell.getData();
+                const timeText = d.lastVisitTimeText || '';
+                if (!timeText) return '<span class="text-muted" style="opacity:0.4;">-</span>';
+                const query = (typeof searchUiState !== 'undefined' && searchUiState && searchUiState.query) || '';
+                const highlightedTime = (typeof highlightSearchKeywords === 'function' && query)
+                    ? highlightSearchKeywords(timeText, query)
+                    : escapeHtml(timeText);
+                return `<div class="canvas-table-date-cell" style="display:inline-flex; align-items:center; justify-content:flex-start; width:100%; text-align:left;"><span class="canvas-table-date-text" title="${escapeHtml(timeText)}">${highlightedTime}</span></div>`;
+            }
+        },
+        {
+            title: isZh ? "创建时间" : "Created At",
+            field: "dateAdded",
+            minWidth: 165,
+            width: savedWidths['dateAdded'] || 185,
+            hozAlign: "left",
+            headerHozAlign: "left",
+            resizable: true,
+            headerSort: true,
+            headerSortTristate: true,
+            headerSortStartingDir: "desc",
+            sorter: (a, b, aRow, bRow, column, dir) => {
+                const numA = Number(a) || 0;
+                const numB = Number(b) || 0;
+                if (numA === numB) return 0;
+                if (!numA) return dir === "desc" ? -1 : 1;
+                if (!numB) return dir === "desc" ? 1 : -1;
+                return numA - numB;
+            },
+            formatter: (cell) => {
+                const d = cell.getData();
+                const timeText = d.dateAddedText || '';
+                if (!timeText) return '<span class="text-muted" style="opacity:0.4;">-</span>';
+                const query = (typeof searchUiState !== 'undefined' && searchUiState && searchUiState.query) || '';
+                const highlightedTime = (typeof highlightSearchKeywords === 'function' && query)
+                    ? highlightSearchKeywords(timeText, query)
+                    : escapeHtml(timeText);
+                const datesList = getBookmarkItemCreationTimesList(d.rawItem || d);
+                let moreBtnHtml = '';
+                if (datesList.length > 1) {
+                    const remainCount = datesList.length - 1;
+                    moreBtnHtml = `<button type="button" class="canvas-grid-location-more-btn canvas-table-loc-more-btn canvas-table-date-more-btn" data-item-id="${escapeHtml(String((d && d.id) || ''))}" data-item-index="${escapeHtml(String((d && d.index) || ''))}" title="${escapeHtml(isZh ? `查看全部 ${datesList.length} 项创建时间` : `View all ${datesList.length} creation times`)}" aria-label="${escapeHtml(isZh ? `还有 ${remainCount} 项创建时间` : `${remainCount} more creation times`)}">+${remainCount}</button>`;
+                }
+                return `<div class="canvas-table-date-cell" style="display:inline-flex; align-items:center; justify-content:flex-start; width:100%; text-align:left;">${moreBtnHtml}<span class="canvas-table-date-text" title="${escapeHtml(timeText)}">${highlightedTime}</span></div>`;
+            },
+            cellClick: (e, cell) => {
+                if (handleCanvasTabulatorCellClickSelectionGuard(e, cell)) return;
+                const dateMoreBtn = e.target.closest('.canvas-table-date-more-btn, .canvas-grid-date-more-btn');
+                if (dateMoreBtn) {
+                    if (e._canvasHandled) return;
+                    e._canvasHandled = true;
+                    try {
+                        e.preventDefault();
+                        e.stopPropagation();
+                    } catch (_) { }
+                    const d = cell.getData();
+                    if (d) {
+                        dateMoreBtn._rowData = d;
+                        dateMoreBtn._tabRow = cell.getRow() ? (typeof cell.getRow().getElement === 'function' ? cell.getRow().getElement() : null) : null;
+                    }
+                    const itemId = String((d && d.id) || dateMoreBtn.getAttribute('data-item-id') || '').trim();
+                    const itemIndex = d ? d.index : -1;
+                    toggleGridItemDetailsBubble(dateMoreBtn, itemId, itemIndex);
                     return;
                 }
             }
