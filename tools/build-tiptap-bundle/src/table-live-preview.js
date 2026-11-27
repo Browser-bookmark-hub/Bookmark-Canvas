@@ -1,105 +1,118 @@
 import { Extension } from '@tiptap/core';
-import { DOMSerializer } from '@tiptap/pm/model';
 import { Plugin, PluginKey, TextSelection } from '@tiptap/pm/state';
 import { Decoration, DecorationSet } from '@tiptap/pm/view';
+import { buildTablePreviewDom } from './canvas-markdown-table.js';
 
 /**
- * Obsidian / Mermaid 同款 Markdown 表格实时预览（编辑态）：
- * - 光标/选区不在表格内时，隐藏原始可编辑表格并在原位显示带工具栏的预览表格；
- * - 单击保持选中态并展示三键工具栏（大图查看 / 编辑表格 / 退出）；
- * - 双击、点击编辑按钮、或用方向键从相邻块移入时自动进入表格单元格编辑；移出后恢复预览。
+ * Obsidian 风格的表格实时预览（与 Mermaid 同构）：
+ * - 光标/选区不在表格源码块内时，隐藏竖线源码并在原位渲染表格；
+ * - 点击预览（或方向键移入）后显示源码直接编辑；移出后重新渲染。
  * 预览只是视图装饰（Decoration），不进入文档、Markdown 与 HTML 序列化。
  */
 export const tableLivePreviewKey = new PluginKey('canvasTableLivePreview');
 
-const isTableNode = node => !!(node && node.type && node.type.name === 'table');
+const isMdTableBlock = node => node.type.name === 'canvasMarkdownTable';
 
-const hashHtml = (text) => {
-  let h = 0;
-  for (let i = 0; i < text.length; i++) h = ((h << 5) - h + text.charCodeAt(i)) | 0;
-  return (h >>> 0).toString(36);
-};
-
-function serializeTableNodeHtml(schema, node) {
-  if (!schema || !node || typeof document === 'undefined') return '';
-  try {
-    const serializer = DOMSerializer.fromSchema(schema);
-    const dom = serializer.serializeNode(node);
-    const tmp = document.createElement('div');
-    tmp.appendChild(dom);
-    const tableEl = tmp.querySelector('table');
-    if (!tableEl) return '';
-    tableEl.querySelectorAll('a[href]').forEach((a) => {
-      a.setAttribute('target', '_blank');
-      a.setAttribute('rel', 'noopener noreferrer');
-    });
-    return tableEl.outerHTML;
-  } catch (_) {
-    return '';
-  }
-}
-
-function buildTablePreviewDom(view, getPos, tableHtml) {
+function buildPreviewDom(view, getPos, source) {
   const wrapper = document.createElement('div');
-  wrapper.className = 'pele-diagram-container canvas-md-table-container table-live-preview';
-  wrapper.setAttribute('data-canvas-md-table', '1');
+  wrapper.className = 'canvas-md-table-live-preview';
+  // 模块层选中机制（__selectCanvasMermaidDiagram）以此属性区分表格与 Mermaid，决定工具栏文案与行为
+  wrapper.setAttribute('data-canvas-md-table', '');
   wrapper.contentEditable = 'false';
+  const table = buildTablePreviewDom(source);
+  if (table) {
+    wrapper.appendChild(table);
+  } else {
+    wrapper.classList.add('canvas-md-table-invalid');
+    const badge = document.createElement('div');
+    badge.className = 'canvas-md-table-invalid-badge';
+    badge.textContent = '表格格式不完整';
+    wrapper.appendChild(badge);
+  }
 
-  const scrollBox = document.createElement('div');
-  scrollBox.className = 'canvas-md-table-scroll';
-  scrollBox.innerHTML = tableHtml;
-  wrapper.appendChild(scrollBox);
-
-  // 进入表格单元格编辑：把光标放到表格第一个可编辑单元格内（装饰随之移除）
-  const editTable = () => {
-    const pos = typeof getPos === 'function' ? getPos() : null;
-    if (!Number.isInteger(pos) || !view.editable) return;
-    const node = view.state.doc.nodeAt(pos);
-    if (!node || !isTableNode(node)) return;
-    const sel = TextSelection.near(view.state.doc.resolve(pos + 1), 1);
-    const tr = view.state.tr.setSelection(sel);
+  // 光标定位：默认进源码开头；若点击了具体单元格，按行列映射到对应源码行（与观察态体验一致）
+  const placeCaret = (cellTarget) => {
+    const widgetPos = typeof getPos === 'function' ? getPos() : null;
+    if (!Number.isInteger(widgetPos) || !view.editable) return;
+    const node = view.state.doc.nodeAt(widgetPos);
+    if (!node || !isMdTableBlock(node)) return;
+    const tableStart = widgetPos;
+    let offset = 0;
+    if (cellTarget && Number.isInteger(cellTarget.tableRowIndex)) {
+      const lines = node.textContent.split('\n');
+      // 观察态/预览行索引含表头：row 0 = 源码第0行（header），body第i行 = 源码第i+2行（跳过定界行）
+      const rowIndex = cellTarget.tableRowIndex;
+      const lineIndex = rowIndex === 0 ? 0 : Math.min(rowIndex + 1, lines.length - 1);
+      for (let i = 0; i < lineIndex; i++) offset += lines[i].length + 1;
+      const lineText = lines[lineIndex] || '';
+      if (Number.isInteger(cellTarget.tableColIndex) && cellTarget.tableColIndex > 0) {
+        let pipeCount = 0;
+        for (let i = 0; i < lineText.length; i++) {
+          if (lineText[i] === '|') {
+            pipeCount++;
+            if (pipeCount > cellTarget.tableColIndex) { offset += i + 1; break; }
+          }
+        }
+      }
+    }
+    const caretPos = Math.min(tableStart + 1 + offset, tableStart + node.nodeSize - 1);
+    const tr = view.state.tr.setSelection(TextSelection.create(view.state.doc, caretPos));
     view.dispatch(tr.scrollIntoView());
     view.focus();
   };
+  const editSource = () => {
+    const deselect = typeof window !== 'undefined' ? window.__deselectCanvasMermaidDiagram : null;
+    if (typeof deselect === 'function') deselect(wrapper);
+    placeCaret(wrapper.__canvasLastTableCellTarget || null);
+  };
+  // 模块契约：__triggerDiagramParentEdit 通过此属性识别编辑态预览并直接进源码
+  wrapper.__mermaidEditSource = editSource;
+  wrapper.__canvasMdTableEditSource = editSource;
 
-  // 供画布三键工具栏「编辑表格」调用
-  wrapper.__mermaidEditSource = editTable;
-
+  const resolveCellTarget = (event) => {
+    if (!event || !event.target || !event.target.closest) return null;
+    const cellEl = event.target.closest('th, td');
+    const rowEl = cellEl ? cellEl.closest('tr') : null;
+    const tableEl = rowEl && wrapper.contains(rowEl) ? rowEl.closest('table') : null;
+    if (!cellEl || !rowEl || !tableEl) return null;
+    const allRows = Array.from(tableEl.querySelectorAll('tr'));
+    const rowIndex = allRows.indexOf(rowEl);
+    const colIndex = Array.from(rowEl.children).filter(c => c.tagName === 'TH' || c.tagName === 'TD').indexOf(cellEl);
+    if (rowIndex < 0 || colIndex < 0) return null;
+    return { tableRowIndex: rowIndex, tableColIndex: colIndex };
+  };
   const fromToolbarOrLink = event => !!(event.target && event.target.closest
-    && event.target.closest('.pele-diagram-toolbar, button, a[href], input'));
+    && event.target.closest('.pele-diagram-toolbar, a[href]'));
 
-  // 单击持续保持选中态并显示左上角三键工具栏；双击或点「编辑表格」进入表格编辑。
-  // mousedown 阻止默认行为，保持编辑器焦点，避免卡片/备注因失焦退出编辑。
-  wrapper.addEventListener('pointerdown', (event) => {
-    if (event.button !== 0 || fromToolbarOrLink(event)) return;
-    event.stopPropagation();
-  });
+  // mousedown 阻止默认行为，保持编辑器焦点与当前光标，避免卡片/备注因失焦退出编辑。
   wrapper.addEventListener('mousedown', (event) => {
     if (event.button !== 0 || fromToolbarOrLink(event)) return;
     event.preventDefault();
-    event.stopPropagation();
   });
+  // 与 Mermaid 一致：首次单击选中并显示左上角三键工具栏；再次单击已选中的表格进入源码。
   wrapper.addEventListener('click', (event) => {
     if (event.button !== 0 || fromToolbarOrLink(event)) return;
     event.preventDefault();
-    event.stopPropagation();
+    const cellTarget = resolveCellTarget(event);
+    if (cellTarget) wrapper.__canvasLastTableCellTarget = cellTarget;
     const select = typeof window !== 'undefined' ? window.__selectCanvasMermaidDiagram : null;
-    if (typeof select === 'function') {
-      select(wrapper);
+    if (wrapper.classList.contains('pele-selected') || typeof select !== 'function') {
+      editSource();
     } else {
-      editTable();
+      select(wrapper);
     }
   });
   wrapper.addEventListener('dblclick', (event) => {
     if (fromToolbarOrLink(event)) return;
     event.preventDefault();
-    event.stopPropagation();
-    editTable();
+    const cellTarget = resolveCellTarget(event);
+    if (cellTarget) wrapper.__canvasLastTableCellTarget = cellTarget;
+    editSource();
   });
-
   return wrapper;
 }
 
+// 光标所在文本块在 dir 方向上紧邻的块
 function adjacentBlock(state, dir) {
   const { $from } = state.selection;
   for (let depth = $from.depth; depth > 0; depth--) {
@@ -111,23 +124,18 @@ function adjacentBlock(state, dir) {
   return null;
 }
 
-const ARROW_DIRECTIONS = {
-  ArrowUp: ['up', -1],
-  ArrowLeft: ['left', -1],
-  ArrowDown: ['down', 1],
-  ArrowRight: ['right', 1],
-};
+const ARROW_DIRECTIONS = { ArrowUp: ['up', -1], ArrowLeft: ['left', -1], ArrowDown: ['down', 1], ArrowRight: ['right', 1] };
 
-function handleSelectedTablePreviewKey(view, event) {
+function handleSelectedPreviewKey(view, event) {
   if (event.key !== 'Escape' || event.isComposing) return false;
-  if (!view.dom.querySelector('.table-live-preview.pele-selected')) return false;
+  if (!view.dom.querySelector('.canvas-md-table-live-preview.pele-selected')) return false;
   const deselect = typeof window !== 'undefined' ? window.__deselectCanvasMermaidDiagram : null;
   if (typeof deselect === 'function') deselect();
-  else view.dom.querySelectorAll('.table-live-preview.pele-selected').forEach(el => el.classList.remove('pele-selected'));
+  else view.dom.querySelectorAll('.canvas-md-table-live-preview.pele-selected').forEach(el => el.classList.remove('pele-selected'));
   return true;
 }
 
-function handleArrowIntoTablePreview(view, event) {
+function handleArrowIntoPreview(view, event) {
   const direction = ARROW_DIRECTIONS[event.key];
   if (!direction || event.shiftKey || event.altKey || event.ctrlKey || event.metaKey || view.composing) return false;
   const { state } = view;
@@ -143,38 +151,53 @@ function handleArrowIntoTablePreview(view, event) {
     if (!atEdge) return false;
   }
   const target = adjacentBlock(state, dir);
-  if (!target || !isTableNode(target.node)) return false;
+  if (!target || !isMdTableBlock(target.node)) return false;
   const decorations = tableLivePreviewKey.getState(state);
   if (!decorations || decorations.find(target.pos, target.pos + target.node.nodeSize).length === 0) return false;
-  const anchorPos = dir > 0 ? target.pos + 1 : target.pos + target.node.nodeSize - 1;
-  const sel = TextSelection.near(state.doc.resolve(anchorPos), dir > 0 ? 1 : -1);
-  view.dispatch(state.tr.setSelection(sel).scrollIntoView());
+  const caret = dir > 0 ? target.pos + 1 : target.pos + target.node.nodeSize - 1;
+  view.dispatch(state.tr.setSelection(TextSelection.create(state.doc, caret)).scrollIntoView());
   return true;
 }
 
+const hashText = (text) => {
+  let h = 0;
+  for (let i = 0; i < text.length; i++) h = ((h << 5) - h + text.charCodeAt(i)) | 0;
+  return (h >>> 0).toString(36);
+};
+
+// 选区是否与节点范围相交
+const selectionIntersects = (selection, pos, nodeSize) => {
+  const nodeStart = pos;
+  const nodeEnd = pos + nodeSize;
+  return selection.from < nodeEnd && selection.to > nodeStart;
+};
+
 function buildDecorations(state) {
-  const { from, to } = state.selection;
   const decorations = [];
+  const { selection } = state;
   state.doc.descendants((node, pos) => {
-    if (!isTableNode(node)) return;
-    const contentStart = pos + 1;
-    const contentEnd = pos + node.nodeSize - 1;
-    if (from <= contentEnd && to >= contentStart) return false;
-    const tableHtml = serializeTableNodeHtml(state.schema, node);
-    if (!tableHtml) return false;
-    decorations.push(Decoration.node(pos, pos + node.nodeSize, { class: 'table-live-source-hidden' }));
-    decorations.push(Decoration.widget(pos, (view, getPos) => buildTablePreviewDom(view, getPos, tableHtml), {
-      side: -1,
-      key: `table-live-${hashHtml(tableHtml)}`,
-      ignoreSelection: true,
-      stopEvent: () => true,
-    }));
+    if (!isMdTableBlock(node)) return false;
+    if (selectionIntersects(selection, pos, node.nodeSize)) return false;
+    const source = node.textContent;
+    decorations.push(
+      // 隐藏源码文本
+      Decoration.node(pos, pos + node.nodeSize, {
+        class: 'canvas-md-table-source-hidden',
+        'data-canvas-md-table-hidden': '',
+      }),
+      Decoration.widget(pos, (view, getPos) => buildPreviewDom(view, getPos, source), {
+        key: `canvas-md-table:${hashText(source)}`,
+        side: -1,
+        ignoreSelection: true,
+        stopEvent: () => true,
+      })
+    );
     return false;
   });
   return DecorationSet.create(state.doc, decorations);
 }
 
-export default Extension.create({
+export const TableLivePreview = Extension.create({
   name: 'canvasTableLivePreview',
 
   addProseMirrorPlugins() {
@@ -187,25 +210,27 @@ export default Extension.create({
             (tr.docChanged || tr.selectionSet) ? buildDecorations(newState) : previous
           ),
         },
+        // 选中表格并不产生事务；之后任何移动光标/输入的事务都说明用户已转向别处，取消表格的选中（对齐 Mermaid）
         view: () => ({
           update: (view, prevState) => {
             if (view.state.selection.eq(prevState.selection) && view.state.doc.eq(prevState.doc)) return;
-            if (!view.dom.querySelector('.table-live-preview.pele-selected')) return;
+            if (!view.dom.querySelector('.canvas-md-table-live-preview.pele-selected')) return;
             const deselect = typeof window !== 'undefined' ? window.__deselectCanvasMermaidDiagram : null;
             if (typeof deselect === 'function') deselect();
-            else view.dom.querySelectorAll('.table-live-preview.pele-selected').forEach(el => el.classList.remove('pele-selected'));
+            else view.dom.querySelectorAll('.canvas-md-table-live-preview.pele-selected').forEach(el => el.classList.remove('pele-selected'));
           },
         }),
         props: {
-          decorations: state => tableLivePreviewKey.getState(state),
-          handleKeyDown: (view, event) => handleSelectedTablePreviewKey(view, event) || handleArrowIntoTablePreview(view, event),
+          decorations(state) {
+            return this.getState(state);
+          },
           handleDOMEvents: {
             // 文末是表格时，点击其下方空白处新起一行普通段落，便于继续输入
             mousedown: (view, event) => {
               if (event.button !== 0 || event.target !== view.dom || !view.editable) return false;
               const { doc, schema } = view.state;
               const last = doc.lastChild;
-              if (!last || !isTableNode(last) || !schema.nodes.paragraph) return false;
+              if (!last || last.type.name !== 'canvasMarkdownTable' || !schema.nodes.paragraph) return false;
               const children = Array.from(view.dom.children);
               for (let i = children.length - 1; i >= 0; i--) {
                 const rect = children[i].getBoundingClientRect();
@@ -223,8 +248,14 @@ export default Extension.create({
               return true;
             },
           },
+          handleKeyDown(view, event) {
+            if (handleSelectedPreviewKey(view, event)) return true;
+            return handleArrowIntoPreview(view, event);
+          },
         },
       }),
     ];
   },
 });
+
+export default TableLivePreview;

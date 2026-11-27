@@ -24,7 +24,7 @@ export default Extension.create({
         return true;
       },
       // 「恢复普通输入」在 Mermaid 代码块内：跳到图下方的一行继续普通输入；下方没有可输入的行时新建一个段落。
-      // 普通代码块不受影响（仍只清空待输入格式，不改块结构）。
+      // 普通代码块与表格不受影响（仍只清空待输入格式，不改块结构）。
       exitCodeBlockBelow: () => ({ editor, tr, dispatch }) => {
         if (!editor.isEditable || editor.view.composing) return false;
         const { $from, $to } = tr.selection;

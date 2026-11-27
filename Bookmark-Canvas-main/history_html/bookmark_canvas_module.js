@@ -15982,83 +15982,9 @@ function __renderMdNodeImpl(node, options = {}) {
 
     // 复制时转换为 Markdown 源码格式（而非渲染后的富文本）
     editor.addEventListener('copy', (e) => {
-        const selection = window.getSelection();
-        if (!selection || !selection.rangeCount) return;
-
-        // 获取选中内容的 HTML
-        const range = selection.getRangeAt(0);
-        const container = document.createElement('div');
-        container.appendChild(range.cloneContents());
-        const selectedHtml = container.innerHTML;
-
-        const isAll = __isSelectionAll(editor, selection);
-        const htmlSource = isAll ? __getCleanHtmlForStorage(editor) : selectedHtml;
-        if (!htmlSource) return;
-
-        // 全选整卡时优先复制节点 canonical markdown（统一来自 text）。
-        let finalSource = '';
-        if (isAll) {
-            if (editor.__tiptapInstance && typeof editor.__tiptapInstance.getMarkdown === 'function') {
-                finalSource = editor.__tiptapInstance.getMarkdown();
-            } else {
-                finalSource = __resolveCanvasNativeTextNodeBody(node);
-                if (!String(finalSource || '').trim()) {
-                    finalSource = __htmlToMarkdown(htmlSource);
-                }
-            }
-        } else {
-            finalSource = __htmlToMarkdown(htmlSource);
-        }
-
-        // 局部选择时，选中整行自动补充 Markdown 符号（如 - / # / >）
-        if (!isAll && selection.rangeCount > 0) {
-            const range = selection.getRangeAt(0);
-            const commonAncestor = range.commonAncestorContainer;
-            const blockEl = (commonAncestor.nodeType === 1 ? commonAncestor : commonAncestor.parentNode).closest('li, h1, h2, h3, h4, h5, h6, blockquote');
-
-            if (blockEl && editor.contains(blockEl)) {
-                const blockText = blockEl.textContent.trim();
-                const selectedText = selection.toString().trim();
-
-                // 如果选中的文本覆盖了整行（内容匹配），说明用户意图复制整行，补充 Markdown 符号
-                // 注意：这里做简单的全匹配判定
-                if (blockText && selectedText && blockText === selectedText) {
-                    const tag = blockEl.tagName;
-                    if (tag === 'LI') {
-                        const parent = blockEl.parentElement;
-                        if (parent && parent.tagName === 'OL') {
-                            const index = Array.from(parent.children).indexOf(blockEl) + 1;
-                            finalSource = `${index}. ${finalSource}`;
-                        } else {
-                            if (blockEl.classList.contains('md-task-item') || blockEl.getAttribute('data-type') === 'taskItem') {
-                                const cb = blockEl.querySelector('input[type="checkbox"]');
-                                const mark = cb && cb.checked ? '[x]' : '[ ]';
-                                finalSource = `- ${mark} ${finalSource}`;
-                            } else {
-                                finalSource = `- ${finalSource}`;
-                            }
-                        }
-                    } else if (tag === 'H1') finalSource = `# ${finalSource}`;
-                    else if (tag === 'H2') finalSource = `## ${finalSource}`;
-                    else if (tag === 'H3') finalSource = `### ${finalSource}`;
-                    else if (tag === 'H4') finalSource = `#### ${finalSource}`;
-                    else if (tag === 'H5') finalSource = `##### ${finalSource}`;
-                    else if (tag === 'H6') finalSource = `###### ${finalSource}`;
-                    else if (tag === 'BLOCKQUOTE') finalSource = `> ${finalSource}`;
-                }
-            }
-        }
-
-        const safeHtml = __normalizeCanvasRichHtml(htmlSource);
-        if (safeHtml) {
-            try { e.clipboardData.setData('text/html', safeHtml); } catch (_) { }
-            try { e.clipboardData.setData('application/x-bookmark-canvas-html', safeHtml); } catch (_) { }
-        }
-
-        e.preventDefault();
-        e.clipboardData.setData('text/plain', finalSource);
-        // 移除 HTML 格式，确保外部粘贴时使用 Markdown 源码
-        // e.clipboardData.setData('text/html', selectedHtml);
+        __handleCanvasMarkdownCopyEvent(e, editor, {
+            resolveAllMarkdown: () => __resolveCanvasNativeTextNodeBody(node)
+        });
     });
 
     const __insertTextAtSelection = (text) => {
@@ -17323,11 +17249,13 @@ function locateAndZoomToMdNode(nodeId, targetZoom = null) {
     savePanOffsetThrottled();
 }
 
-async function createMdNode(x, y, text = '') {
+async function createMdNode(x, y, text = '', options = {}) {
     const baseSize = getBlankNodeDefaultSize();
     const defaultColor = getBlankNodeDefaultColor();
     const id = `md-node-${++CanvasState.mdNodeCounter}`;
     const nativeText = __repairLegacyCanvasMarkdownSource(String(text == null ? '' : text));
+    const customW = (options && Number.isFinite(options.width) && options.width > 0) ? Math.round(options.width) : baseSize.width;
+    const customH = (options && Number.isFinite(options.height) && options.height > 0) ? Math.round(options.height) : baseSize.height;
     const initialPosition = getGridSnappedCanvasPosition(
         (typeof x === 'number' && isFinite(x)) ? x : 0,
         (typeof y === 'number' && isFinite(y)) ? y : 0
@@ -17336,8 +17264,8 @@ async function createMdNode(x, y, text = '') {
         id,
         x: initialPosition.x,
         y: initialPosition.y,
-        width: baseSize.width,
-        height: baseSize.height,
+        width: customW,
+        height: customH,
         text: nativeText,
         markdownSource: nativeText,
         subtype: CANVAS_PLUGIN_MARKDOWN_SUBTYPE,
@@ -17612,17 +17540,27 @@ function __sanitizeCanvasRichTextHtml(html) {
         return '';
     };
 
-    const sanitizeStyle = (styleText) => {
+    const sanitizeStyle = (styleText, tagName = '') => {
         const safe = [];
+        const tag = String(tagName || '').toLowerCase();
+        const isTableWidthTag = tag === 'table' || tag === 'col' || tag === 'colgroup' || tag === 'th' || tag === 'td';
         String(styleText || '').split(';').forEach((decl) => {
             const parts = decl.split(':');
             if (parts.length < 2) return;
             const prop = String(parts.shift() || '').trim().toLowerCase();
             const value = parts.join(':').trim();
             if (!prop || !value) return;
-            if (!/^(color|background-color|text-align|font-weight|font-style|text-decoration)$/.test(prop)) return;
-            if (/javascript:|expression\s*\(|url\s*\(/i.test(value)) return;
-            safe.push(`${prop}: ${value}`);
+            if (/^(color|background-color|text-align|font-weight|font-style|text-decoration)$/.test(prop)) {
+                if (/javascript:|expression\s*\(|url\s*\(/i.test(value)) return;
+                safe.push(`${prop}: ${value}`);
+                return;
+            }
+            // 保留表格与列宽节点的安全尺寸声明，使观察态、预览态与编辑态列宽 1:1 一致
+            if (isTableWidthTag && (prop === 'width' || prop === 'min-width')) {
+                if (/^(?:\d+(?:\.\d+)?(?:px|%)|auto)$/i.test(value)) {
+                    safe.push(`${prop}: ${value}`);
+                }
+            }
         });
         return safe.join('; ');
     };
@@ -17713,7 +17651,7 @@ function __sanitizeCanvasRichTextHtml(html) {
         }
 
         if (el.hasAttribute('style')) {
-            const safeStyle = sanitizeStyle(el.getAttribute('style'));
+            const safeStyle = sanitizeStyle(el.getAttribute('style'), tag);
             if (safeStyle) el.setAttribute('style', safeStyle);
             else el.removeAttribute('style');
         }
@@ -18124,7 +18062,12 @@ function __applyCanvasHighlightSyntax(rootEl) {
 }
 
 function __buildTiptapObservationInnerHtml(rawSource, preRenderedHtml = null, fromTiptapInstance = false) {
-    if (fromTiptapInstance && typeof preRenderedHtml === 'string' && preRenderedHtml.trim()) {
+    // tiptap 直出的 HTML 里文本表格是源码 <pre data-canvas-md-table>（编辑态形态），
+    // 直接采用会把竖线源码裸露在观察态、看起来像"没退出编辑"。
+    // 观察态必须走 renderStaticHTML——它含 pre→真实表格的转换，且与初始加载路径一致。
+    // 仅当源码为空（无从重渲染）时才回退到预渲染 HTML。
+    const hasPreTable = typeof preRenderedHtml === 'string' && preRenderedHtml.indexOf('data-canvas-md-table') !== -1;
+    if (fromTiptapInstance && typeof preRenderedHtml === 'string' && preRenderedHtml.trim() && !hasPreTable) {
         const sanitizedPre = __sanitizeCanvasRichTextHtml(preRenderedHtml);
         if (sanitizedPre) return sanitizedPre;
     }
@@ -19094,6 +19037,340 @@ function __isSelectionAll(editorEl, selection) {
     return !!fullText && selectedText === fullText;
 }
 
+function __cleanCanvasLiveDecorationsInDom(rootEl) {
+    if (!rootEl || !rootEl.querySelectorAll) return;
+    rootEl.querySelectorAll('.mermaid-live-preview, .table-live-preview, .pele-diagram-toolbar, .pele-diagram-error-badge').forEach((el) => el.remove());
+    rootEl.querySelectorAll('.mermaid-live-source-hidden, .table-live-source-hidden').forEach((el) => {
+        el.classList.remove('mermaid-live-source-hidden', 'table-live-source-hidden');
+    });
+}
+
+function __resolveCanvasSelectedTableClipboardPayload(wrapper) {
+    if (!wrapper || !wrapper.hasAttribute || !wrapper.hasAttribute('data-canvas-md-table')) return null;
+    if (typeof wrapper.__getCanvasTableClipboardPayload === 'function') {
+        try {
+            const payload = wrapper.__getCanvasTableClipboardPayload();
+            if (payload && payload.markdown) return payload;
+        } catch (_) { }
+    }
+    const tableEl = wrapper.querySelector('table');
+    if (!tableEl) return null;
+    const clone = tableEl.cloneNode(true);
+    __cleanCanvasLiveDecorationsInDom(clone);
+    const md = __htmlToMarkdown(clone.outerHTML, { treatHeadlessTableAsMarkdown: true });
+    if (!md) return null;
+    return { markdown: md, html: clone.outerHTML };
+}
+
+function __normalizeCopiedTableRangeContainer(tmpDiv, range) {
+    if (!tmpDiv || !range) return { isTableFragment: false };
+    __cleanCanvasLiveDecorationsInDom(tmpDiv);
+
+    // 先拆解克隆片段中可能带入的观察态表格外框包装节点，避免空容器遮蔽前导空行检测
+    Array.from(tmpDiv.querySelectorAll('.canvas-md-table-container, .canvas-md-table-wrap, .canvas-md-table-scroll')).forEach((wrap) => {
+        if (!wrap || !wrap.parentNode) return;
+        const frag = document.createDocumentFragment();
+        while (wrap.firstChild) frag.appendChild(wrap.firstChild);
+        wrap.parentNode.replaceChild(frag, wrap);
+    });
+
+    const isEmptyTableCellNode = (cell) => {
+        if (!cell) return false;
+        const txt = String(cell.textContent || '').replace(/[\s\u00A0\u200B]+/g, '');
+        return !txt && !cell.querySelector('img, svg, input');
+    };
+    const isEmptyTableRowNode = (row) => {
+        if (!row) return false;
+        const cellsInRow = Array.from(row.querySelectorAll('td, th')).filter(c => c.parentElement === row);
+        return cellsInRow.length === 0 || cellsInRow.every(isEmptyTableCellNode);
+    };
+    const getRowCellCount = (row) => row
+        ? Array.from(row.querySelectorAll('td, th')).filter(c => c.parentElement === row).length
+        : 0;
+    const removeRowAndEmptySection = (row) => {
+        if (!row) return;
+        const parent = row.parentElement;
+        row.remove();
+        if (parent && /^(THEAD|TBODY|TFOOT)$/.test(parent.tagName) && parent.querySelectorAll('tr').length === 0) {
+            parent.remove();
+        }
+    };
+
+    const endEl = (range.endContainer && range.endContainer.nodeType === 1)
+        ? range.endContainer
+        : (range.endContainer && range.endContainer.parentElement);
+    const startEl = (range.startContainer && range.startContainer.nodeType === 1)
+        ? range.startContainer
+        : (range.startContainer && range.startContainer.parentElement);
+    const endCell = endEl && endEl.closest ? endEl.closest('td, th') : null;
+    const startCell = startEl && startEl.closest ? startEl.closest('td, th') : null;
+    const startTr = startEl && startEl.closest ? startEl.closest('tr') : null;
+    const endTr = endEl && endEl.closest ? endEl.closest('tr') : null;
+    const sourceTable = (startEl && startEl.closest && startEl.closest('table'))
+        || (endEl && endEl.closest && endEl.closest('table'))
+        || null;
+    const sourceRows = sourceTable
+        ? Array.from(sourceTable.querySelectorAll('tr')).filter(r => r.closest('table') === sourceTable)
+        : [];
+
+    // 1. 起手边界修复：当拖拽/划选起点落在上一行（或上一格/表格头边界）末尾时，cloneContents() 往往会
+    // 在片段最前方夹带出一个全空 <thead><tr><th></th></tr></thead> 或残缺首格，导致复制上方多出一空行 `|  |  |`
+    const clonedRowsForStart = Array.from(tmpDiv.querySelectorAll('tr'));
+    if (clonedRowsForStart.length > 1 && isEmptyTableRowNode(clonedRowsForStart[0])) {
+        const firstRow = clonedRowsForStart[0];
+        const firstCount = getRowCellCount(firstRow);
+        const maxFollowingCount = Math.max(...clonedRowsForStart.slice(1).map(getRowCellCount), 0);
+        const priorSourceNonEmpty = (() => {
+            if (startTr && !isEmptyTableRowNode(startTr)) return true;
+            if (!startTr && endTr && sourceRows.length > 0) {
+                const endIdx = sourceRows.indexOf(endTr);
+                const prefixRows = endIdx > 0 ? sourceRows.slice(0, endIdx) : sourceRows.slice(0, 1);
+                return prefixRows.some(r => !isEmptyTableRowNode(r));
+            }
+            return false;
+        })();
+        const hasLeadingPartialGhostRow = (startTr && endTr && startTr !== endTr && (priorSourceNonEmpty || firstCount < getRowCellCount(startTr)))
+            || firstCount < maxFollowingCount
+            || priorSourceNonEmpty;
+        if (hasLeadingPartialGhostRow) {
+            removeRowAndEmptySection(firstRow);
+        }
+    } else if (startCell && endCell && startCell !== endCell) {
+        const allCellsStart = Array.from(tmpDiv.querySelectorAll('td, th'));
+        const firstCell = allCellsStart[0];
+        if (firstCell && isEmptyTableCellNode(firstCell)) {
+            const startLen = (range.startContainer && range.startContainer.nodeType === 3)
+                ? (range.startContainer.nodeValue || '').length
+                : (range.startContainer && range.startContainer.childNodes ? range.startContainer.childNodes.length : 0);
+            if (range.startOffset >= startLen) {
+                const parentRow = firstCell.parentElement && firstCell.parentElement.tagName === 'TR' ? firstCell.parentElement : null;
+                firstCell.remove();
+                if (parentRow && getRowCellCount(parentRow) === 0) {
+                    removeRowAndEmptySection(parentRow);
+                }
+            }
+        }
+    }
+
+    // 2. 结尾边界修复：若选区终点刚好贴到下一单元格/下一行的起点 (offset === 0) 或拖出到后一空行，去掉末尾幽灵单元格/空行
+    if (range.endOffset === 0) {
+        if (endCell && endCell !== startCell) {
+            const allCells = Array.from(tmpDiv.querySelectorAll('td, th'));
+            const lastCell = allCells[allCells.length - 1];
+            if (lastCell && isEmptyTableCellNode(lastCell)) {
+                const parentRow = lastCell.parentElement && lastCell.parentElement.tagName === 'TR' ? lastCell.parentElement : null;
+                lastCell.remove();
+                if (parentRow && getRowCellCount(parentRow) === 0) {
+                    removeRowAndEmptySection(parentRow);
+                }
+            }
+        } else if (endTr && endTr !== startTr) {
+            const rows = Array.from(tmpDiv.querySelectorAll('tr'));
+            const lastRow = rows[rows.length - 1];
+            if (rows.length > 1 && lastRow && isEmptyTableRowNode(lastRow)) {
+                removeRowAndEmptySection(lastRow);
+            }
+        }
+    }
+    const clonedRowsAfterEnd = Array.from(tmpDiv.querySelectorAll('tr'));
+    if (clonedRowsAfterEnd.length > 1 && isEmptyTableRowNode(clonedRowsAfterEnd[clonedRowsAfterEnd.length - 1])) {
+        const lastRow = clonedRowsAfterEnd[clonedRowsAfterEnd.length - 1];
+        const lastCount = getRowCellCount(lastRow);
+        const maxEarlierCount = Math.max(...clonedRowsAfterEnd.slice(0, -1).map(getRowCellCount), 0);
+        if (lastCount < maxEarlierCount || (endTr && !isEmptyTableRowNode(endTr))) {
+            removeRowAndEmptySection(lastRow);
+        }
+    }
+
+    // 清理残余的零单元格空 <tr></tr> 以及前后纯空白填充节点，避免产生前导或尾随空行
+    Array.from(tmpDiv.querySelectorAll('tr')).forEach((tr) => {
+        if (getRowCellCount(tr) === 0) {
+            removeRowAndEmptySection(tr);
+        }
+    });
+    const isIgnorableSpacer = (node) => {
+        if (!node) return false;
+        if (node.nodeType === 3) return !String(node.nodeValue || '').replace(/[\s\u00A0\u200B]+/g, '');
+        if (node.nodeType === 1) {
+            const t = node.tagName;
+            if (t === 'BR') return true;
+            if (t === 'P' || t === 'DIV') {
+                return !String(node.textContent || '').replace(/[\s\u00A0\u200B]+/g, '') && !node.querySelector('img, svg, input, table, td, th, tr');
+            }
+        }
+        return false;
+    };
+    while (tmpDiv.firstChild && isIgnorableSpacer(tmpDiv.firstChild)) {
+        tmpDiv.firstChild.remove();
+    }
+    while (tmpDiv.lastChild && isIgnorableSpacer(tmpDiv.lastChild)) {
+        tmpDiv.lastChild.remove();
+    }
+
+    const tableParts = tmpDiv.querySelectorAll('table, thead, tbody, tfoot, tr');
+    const cells = tmpDiv.querySelectorAll('td, th');
+    const isTableFragment = tableParts.length > 0 || cells.length >= 2;
+    if (!isTableFragment) return { isTableFragment: false };
+
+    // 裸露的 tr / td / th / tbody / thead 自动包回完整 <table>，使写入 text/html 时也能保持表格结构
+    if (!tmpDiv.querySelector('table') && cells.length >= 1) {
+        const tbl = document.createElement('table');
+        const tbody = document.createElement('tbody');
+        let pendingTr = null;
+        const flushTr = () => {
+            if (pendingTr) {
+                tbody.appendChild(pendingTr);
+                pendingTr = null;
+            }
+        };
+        Array.from(tmpDiv.childNodes).forEach((child) => {
+            if (!child || child.nodeType !== 1) return;
+            if (child.tagName === 'TD' || child.tagName === 'TH') {
+                if (!pendingTr) pendingTr = document.createElement('tr');
+                pendingTr.appendChild(child);
+            } else if (child.tagName === 'TR') {
+                flushTr();
+                tbody.appendChild(child);
+            } else if (/^(THEAD|TBODY|TFOOT)$/.test(child.tagName)) {
+                flushTr();
+                tbl.appendChild(child);
+            }
+        });
+        flushTr();
+        if (tbody.children.length > 0) tbl.appendChild(tbody);
+        if (tbl.querySelector('tr')) {
+            tmpDiv.innerHTML = '';
+            tmpDiv.appendChild(tbl);
+        }
+    }
+    return { isTableFragment: true };
+}
+
+function __handleCanvasMarkdownCopyEvent(e, containerEl, options = {}) {
+    if (!e || !containerEl) return;
+    const selection = window.getSelection();
+    const activeDiagram = typeof window !== 'undefined' ? window.__canvasActiveSelectedDiagram : null;
+
+    // 1. 当前处于观察态或预览态「整张表格选中」且无文本划选：直接复制整张表格的规范 Markdown 与 HTML
+    if ((!selection || !selection.rangeCount || selection.isCollapsed)
+        && activeDiagram
+        && activeDiagram.hasAttribute && activeDiagram.hasAttribute('data-canvas-md-table')
+        && containerEl.contains(activeDiagram)) {
+        const selectedTablePayload = __resolveCanvasSelectedTableClipboardPayload(activeDiagram);
+        if (selectedTablePayload && selectedTablePayload.markdown) {
+            const safeHtml = __normalizeCanvasRichHtml(selectedTablePayload.html || '');
+            if (safeHtml && e.clipboardData) {
+                try { e.clipboardData.setData('text/html', safeHtml); } catch (_) { }
+                try { e.clipboardData.setData('application/x-bookmark-canvas-html', safeHtml); } catch (_) { }
+            }
+            if (e.clipboardData) {
+                try { e.clipboardData.setData('text/plain', selectedTablePayload.markdown); } catch (_) { }
+            }
+            e.preventDefault();
+            return;
+        }
+    }
+
+    if (!selection || !selection.rangeCount) return;
+
+    const isAll = __isSelectionAll(containerEl, selection);
+    const tiptapInst = containerEl.__tiptapInstance;
+
+    // 2. 非全选时，若激活中的 Tiptap 持有 CellSelection / 表格切片，优先使用 ProseMirror 的结构化选区结果，
+    // 防止残缺的 window.getSelection() Range 丢失跨列/整行内容。
+    if (!isAll && tiptapInst && typeof tiptapInst.getClipboardSelectionPayload === 'function') {
+        const pmTablePayload = tiptapInst.getClipboardSelectionPayload();
+        if (pmTablePayload && pmTablePayload.markdown) {
+            const safeHtml = __normalizeCanvasRichHtml(pmTablePayload.html || '');
+            if (safeHtml && e.clipboardData) {
+                try { e.clipboardData.setData('text/html', safeHtml); } catch (_) { }
+                try { e.clipboardData.setData('application/x-bookmark-canvas-html', safeHtml); } catch (_) { }
+            }
+            if (e.clipboardData) {
+                try { e.clipboardData.setData('text/plain', pmTablePayload.markdown); } catch (_) { }
+            }
+            e.preventDefault();
+            return;
+        }
+    }
+
+    const range = selection.getRangeAt(0);
+    const tmpDiv = document.createElement('div');
+    tmpDiv.appendChild(range.cloneContents());
+    const tableRangeInfo = isAll ? { isTableFragment: false } : __normalizeCopiedTableRangeContainer(tmpDiv, range);
+    const selectedHtml = tmpDiv.innerHTML;
+
+    const htmlSource = isAll ? __getCleanHtmlForStorage(containerEl) : selectedHtml;
+    if (!htmlSource && !isAll) return;
+
+    let finalSource = '';
+    if (isAll) {
+        if (tiptapInst && typeof tiptapInst.getMarkdown === 'function') {
+            finalSource = tiptapInst.getMarkdown();
+        } else {
+            finalSource = (typeof options.resolveAllMarkdown === 'function')
+                ? options.resolveAllMarkdown(htmlSource)
+                : '';
+            if (!String(finalSource || '').trim() && htmlSource) {
+                finalSource = __htmlToMarkdown(htmlSource, { treatHeadlessTableAsMarkdown: true });
+            }
+        }
+    } else {
+        finalSource = __htmlToMarkdown(htmlSource, { treatHeadlessTableAsMarkdown: true });
+    }
+    if (tableRangeInfo.isTableFragment && typeof finalSource === 'string') {
+        finalSource = finalSource.replace(/^\n+/, '').replace(/\n+$/, '');
+    }
+    if (!finalSource && !htmlSource) return;
+
+    // 局部非表格选择时，选中整行自动补充 Markdown 符号（如 - / # / >）
+    if (!isAll && !tableRangeInfo.isTableFragment && selection.rangeCount > 0) {
+        const activeRange = selection.getRangeAt(0);
+        const commonAncestor = activeRange.commonAncestorContainer;
+        const ancestorEl = commonAncestor.nodeType === 1 ? commonAncestor : commonAncestor.parentNode;
+        const blockEl = ancestorEl && ancestorEl.closest ? ancestorEl.closest('li, h1, h2, h3, h4, h5, h6, blockquote') : null;
+
+        if (blockEl && containerEl.contains(blockEl) && !(blockEl.closest && blockEl.closest('table'))) {
+            const blockText = blockEl.textContent.trim();
+            const selectedText = selection.toString().trim();
+
+            if (blockText && selectedText && blockText === selectedText) {
+                const tag = blockEl.tagName;
+                if (tag === 'LI') {
+                    const parent = blockEl.parentElement;
+                    if (parent && parent.tagName === 'OL') {
+                        const index = Array.from(parent.children).indexOf(blockEl) + 1;
+                        finalSource = `${index}. ${finalSource}`;
+                    } else if (blockEl.classList.contains('md-task-item') || blockEl.getAttribute('data-type') === 'taskItem') {
+                        const cb = blockEl.querySelector('input[type="checkbox"]');
+                        const mark = cb && cb.checked ? '[x]' : '[ ]';
+                        finalSource = `- ${mark} ${finalSource}`;
+                    } else {
+                        finalSource = `- ${finalSource}`;
+                    }
+                } else if (tag === 'H1') finalSource = `# ${finalSource}`;
+                else if (tag === 'H2') finalSource = `## ${finalSource}`;
+                else if (tag === 'H3') finalSource = `### ${finalSource}`;
+                else if (tag === 'H4') finalSource = `#### ${finalSource}`;
+                else if (tag === 'H5') finalSource = `##### ${finalSource}`;
+                else if (tag === 'H6') finalSource = `###### ${finalSource}`;
+                else if (tag === 'BLOCKQUOTE') finalSource = `> ${finalSource}`;
+            }
+        }
+    }
+
+    const safeHtml = __normalizeCanvasRichHtml(htmlSource);
+    if (safeHtml && e.clipboardData) {
+        try { e.clipboardData.setData('text/html', safeHtml); } catch (_) { }
+        try { e.clipboardData.setData('application/x-bookmark-canvas-html', safeHtml); } catch (_) { }
+    }
+
+    e.preventDefault();
+    if (e.clipboardData) {
+        e.clipboardData.setData('text/plain', finalSource);
+    }
+}
+
 function __isHeadingNode(node) {
     return !!(node && node.nodeType === Node.ELEMENT_NODE && /^H[1-6]$/.test(node.tagName));
 }
@@ -19232,19 +19509,58 @@ function __focusTiptapMermaidCodeBlock(inst, target) {
     return true;
 }
 
+function __resolveCanvasTableCellTarget(wrapper, event) {
+    if (!wrapper || !event || !event.target || !event.target.closest) return null;
+    const cellEl = event.target.closest('th, td');
+    const rowEl = cellEl ? cellEl.closest('tr') : null;
+    const tableEl = rowEl ? rowEl.closest('table') : null;
+    if (!cellEl || !rowEl || !tableEl || !wrapper.contains(tableEl)) return null;
+    const allRows = Array.from(tableEl.querySelectorAll('tr')).filter(r => r.closest('table') === tableEl);
+    const rowIndex = allRows.indexOf(rowEl);
+    const rowCells = Array.from(rowEl.children).filter(c => c.tagName === 'TH' || c.tagName === 'TD');
+    const colIndex = rowCells.indexOf(cellEl);
+    if (rowIndex < 0 || colIndex < 0) return null;
+    return {
+        tableRowIndex: rowIndex,
+        tableColIndex: colIndex,
+        coords: (typeof event.clientX === 'number' && typeof event.clientY === 'number')
+            ? { left: event.clientX, top: event.clientY }
+            : null
+    };
+}
+
 function __focusTiptapTableNode(inst, target) {
     const doc = inst && inst.editor && inst.editor.state ? inst.editor.state.doc : null;
     if (!doc || !target || !Number.isInteger(target.tableIndex) || target.tableIndex < 0) return false;
     const candidates = [];
     doc.descendants((pmNode, pos) => {
-        if (pmNode.type && pmNode.type.name === 'table') {
-            candidates.push({ pos });
+        if (pmNode.type && pmNode.type.name === 'canvasMarkdownTable') {
+            candidates.push({ pos, node: pmNode });
             return false;
         }
     });
     const hit = candidates[target.tableIndex] || candidates[0] || null;
     if (!hit) return false;
-    inst.editor.commands.focus(hit.pos + 1, { scrollIntoView: false });
+
+    // 文本表格：观察态行索引映射到源码行（header=源码第0行，第1行是定界行，body第i行=源码第i+2行）
+    const lines = hit.node.textContent.split('\n');
+    const rowIndex = Number.isInteger(target.tableRowIndex) && target.tableRowIndex >= 0 ? target.tableRowIndex : 0;
+    const sourceLineIndex = rowIndex === 0 ? 0 : Math.min(rowIndex + 1, lines.length - 1);
+    let offset = 0;
+    for (let i = 0; i < sourceLineIndex; i++) offset += lines[i].length + 1;
+    // 列定位：粗略跳到该行第 N 个竖线单元格内
+    const lineText = lines[sourceLineIndex] || '';
+    if (Number.isInteger(target.tableColIndex) && target.tableColIndex > 0) {
+        let pipeCount = 0;
+        for (let i = 0; i < lineText.length; i++) {
+            if (lineText[i] === '|') {
+                pipeCount++;
+                if (pipeCount > target.tableColIndex) { offset += i + 1; break; }
+            }
+        }
+    }
+    const targetPos = Math.min(hit.pos + 1 + offset, hit.pos + hit.node.nodeSize - 1);
+    inst.focus(targetPos, { scrollIntoView: false });
     return true;
 }
 
@@ -19269,7 +19585,7 @@ function __focusTiptapAtEditTarget(inst, target) {
     inst.focus(null, { scrollIntoView: false });
 }
 
-function __triggerDiagramParentEdit(wrapper) {
+function __triggerDiagramParentEdit(wrapper, triggerEvent = null) {
     if (!wrapper) return;
 
     // 编辑态实时预览的图：直接把光标放进它自己的源码块（已在编辑中，无需再走卡片进入编辑流程）
@@ -19284,6 +19600,9 @@ function __triggerDiagramParentEdit(wrapper) {
         : null;
     const scrollParent = wrapper.closest('.md-canvas-editor, .temp-node-description, .permanent-section-tip') || wrapper.parentElement;
     const isMdTable = wrapper.hasAttribute('data-canvas-md-table');
+    const cellTarget = isMdTable
+        ? (__resolveCanvasTableCellTarget(wrapper, triggerEvent) || wrapper.__canvasLastTableCellTarget || null)
+        : null;
     const mermaidBlocks = (!isMdTable && scrollParent)
         ? Array.from(scrollParent.querySelectorAll('.pele-diagram-container:not([data-canvas-md-table]), pre > code[class*="mermaid" i]'))
         : [];
@@ -19295,12 +19614,16 @@ function __triggerDiagramParentEdit(wrapper) {
         : [];
 
     const editTarget = {
-        coords: wrapperRect ? { left: wrapperRect.left + 24, top: wrapperRect.top + 24 } : null,
+        coords: (cellTarget && cellTarget.coords)
+            ? cellTarget.coords
+            : (wrapperRect ? { left: wrapperRect.left + 24, top: wrapperRect.top + 24 } : null),
         offsetTop: wrapper.offsetTop || 0,
         scrollTop: scrollParent ? scrollParent.scrollTop : 0,
         source: isMdTable ? '' : (wrapper.getAttribute('data-mermaid-source') || ''),
         diagramIndex: isMdTable ? -1 : mermaidBlocks.indexOf(wrapper),
-        tableIndex: isMdTable ? tableBlocks.indexOf(wrapper) : -1
+        tableIndex: isMdTable ? tableBlocks.indexOf(wrapper) : -1,
+        tableRowIndex: cellTarget ? cellTarget.tableRowIndex : -1,
+        tableColIndex: cellTarget ? cellTarget.tableColIndex : -1
     };
 
     __deselectCanvasMermaidDiagram(wrapper);
@@ -20342,6 +20665,79 @@ function __openCanvasMermaidLightbox(wrapper) {
 function __bindCanvasMermaidSelectionClear() {
     if (typeof document === 'undefined' || document.__canvasMermaidSelectionBound) return;
     document.__canvasMermaidSelectionBound = true;
+
+    const getActiveSelectedTable = () => {
+        const active = typeof window !== 'undefined' ? window.__canvasActiveSelectedDiagram : activeSelectedDiagram;
+        if (!active || !active.hasAttribute || !active.hasAttribute('data-canvas-md-table')) return null;
+        if (!active.isConnected) {
+            __deselectCanvasMermaidDiagram(active);
+            return null;
+        }
+        return active;
+    };
+    const hasTextSelection = () => {
+        const sel = typeof window.getSelection === 'function' ? window.getSelection() : null;
+        return !!(sel && sel.rangeCount > 0 && !sel.isCollapsed);
+    };
+    const writePayloadToClipboard = (payload) => {
+        if (typeof navigator === 'undefined' || !navigator.clipboard || typeof navigator.clipboard.writeText !== 'function') return false;
+        const plain = String(payload && payload.markdown || '');
+        if (!plain) return false;
+        const safeHtml = __normalizeCanvasRichHtml(payload && payload.html || '');
+        const writePlain = () => {
+            try {
+                const result = navigator.clipboard.writeText(plain);
+                if (result && typeof result.catch === 'function') result.catch(() => {});
+            } catch (_) { }
+        };
+        try {
+            if (safeHtml
+                && typeof ClipboardItem !== 'undefined'
+                && typeof Blob !== 'undefined'
+                && typeof navigator.clipboard.write === 'function') {
+                const item = new ClipboardItem({
+                    'text/html': new Blob([safeHtml], { type: 'text/html' }),
+                    'text/plain': new Blob([plain], { type: 'text/plain' })
+                });
+                const result = navigator.clipboard.write([item]);
+                if (result && typeof result.catch === 'function') result.catch(writePlain);
+            } else {
+                writePlain();
+            }
+            return true;
+        } catch (_) {
+            writePlain();
+            return true;
+        }
+    };
+    const copySelectedTableWithClipboardApi = () => {
+        const active = getActiveSelectedTable();
+        if (!active) return false;
+        const payload = __resolveCanvasSelectedTableClipboardPayload(active);
+        if (!payload || !payload.markdown) return false;
+        return writePayloadToClipboard(payload);
+    };
+    const resolveTiptapInstanceFromTarget = (target) => {
+        let el = target && target.nodeType === 1 ? target : (target && target.parentElement);
+        while (el) {
+            if (el.__tiptapInstance) return el.__tiptapInstance;
+            el = el.parentElement;
+        }
+        el = document.activeElement;
+        while (el) {
+            if (el.__tiptapInstance) return el.__tiptapInstance;
+            el = el.parentElement;
+        }
+        return null;
+    };
+    const copyTiptapTableSelectionWithClipboardApi = (target) => {
+        const inst = resolveTiptapInstanceFromTarget(target);
+        if (!inst || typeof inst.getClipboardSelectionPayload !== 'function') return false;
+        const payload = inst.getClipboardSelectionPayload();
+        if (!payload || !payload.markdown) return false;
+        return writePayloadToClipboard(payload);
+    };
+
     // 捕获阶段监听：编辑器、卡片等会在冒泡阶段阻止 mousedown 传播（编辑态尤其如此），冒泡监听收不到点击
     document.addEventListener('mousedown', (e) => {
         const active = typeof window !== 'undefined' ? window.__canvasActiveSelectedDiagram : activeSelectedDiagram;
@@ -20350,6 +20746,21 @@ function __bindCanvasMermaidSelectionClear() {
         if (e.target && active.contains && active.contains(e.target)) return;
         if (e.target && e.target.closest && e.target.closest('.canvas-mermaid-lightbox-overlay')) return;
         __deselectCanvasMermaidDiagram();
+    }, true);
+    document.addEventListener('keydown', (e) => {
+        if (e.defaultPrevented) return;
+        const key = String(e.key || '').toLowerCase();
+        if ((key !== 'c' && e.code !== 'KeyC') || e.altKey || e.shiftKey) return;
+        const isMac = typeof isMacEnvironment === 'function'
+            ? isMacEnvironment()
+            : (typeof navigator !== 'undefined' && /Mac/i.test(navigator.platform || navigator.userAgent || ''));
+        if (isMac ? !e.metaKey : !e.ctrlKey) return;
+        const target = e.target;
+        if (target && target.closest && target.closest('input, textarea, select')) return;
+        if (hasTextSelection()) return;
+        if (!copyTiptapTableSelectionWithClipboardApi(target) && !copySelectedTableWithClipboardApi()) return;
+        e.preventDefault();
+        e.stopPropagation();
     }, true);
     document.addEventListener('keydown', (e) => {
         if (e.key === 'Escape') {
@@ -20362,6 +20773,25 @@ function __bindCanvasMermaidSelectionClear() {
                 __deselectCanvasMermaidDiagram();
             }
         }
+    });
+    document.addEventListener('copy', (e) => {
+        if (e.defaultPrevented) return;
+        const active = getActiveSelectedTable();
+        if (!active) return;
+        const target = e.target;
+        if (target && target.closest && target.closest('input, textarea')) return;
+        if (hasTextSelection()) return;
+        const payload = __resolveCanvasSelectedTableClipboardPayload(active);
+        if (!payload || !payload.markdown) return;
+        const safeHtml = __normalizeCanvasRichHtml(payload.html || '');
+        if (safeHtml && e.clipboardData) {
+            try { e.clipboardData.setData('text/html', safeHtml); } catch (_) { }
+            try { e.clipboardData.setData('application/x-bookmark-canvas-html', safeHtml); } catch (_) { }
+        }
+        if (e.clipboardData) {
+            try { e.clipboardData.setData('text/plain', payload.markdown); } catch (_) { }
+        }
+        e.preventDefault();
     });
 }
 
@@ -20514,7 +20944,6 @@ function enhanceCanvasMarkdownTables(containerEl) {
         }
         return false;
     };
-
     const tables = Array.from(containerEl.querySelectorAll('table'));
     tables.forEach((tableEl) => {
         if (!tableEl || isElementEditable(tableEl)) return;
@@ -20572,16 +21001,29 @@ function enhanceCanvasMarkdownTables(containerEl) {
             }
             e.preventDefault();
             e.stopPropagation();
-            __triggerDiagramParentEdit(wrapper);
+            const cellTarget = __resolveCanvasTableCellTarget(wrapper, e);
+            if (cellTarget) wrapper.__canvasLastTableCellTarget = cellTarget;
+            __triggerDiagramParentEdit(wrapper, e);
         });
         wrapper.addEventListener('click', (e) => {
             if (e.target && e.target.closest && e.target.closest('.pele-diagram-toolbar, button, a, input')) {
                 return;
             }
+            // 用户在观察态刚拖选了表格文字（准备 Ctrl/Cmd+C 复制）：保留文字选区，不触发容器选中或进入编辑
+            const sel = typeof window.getSelection === 'function' ? window.getSelection() : null;
+            if (sel && sel.rangeCount > 0 && !sel.isCollapsed && sel.anchorNode && wrapper.contains(sel.anchorNode)) {
+                return;
+            }
             e.preventDefault();
             e.stopPropagation();
-            // 单击持续保持选中态与三键工具栏；双击或点「编辑表格」再进入编辑
-            __selectCanvasMermaidDiagram(wrapper);
+            const cellTarget = __resolveCanvasTableCellTarget(wrapper, e);
+            if (cellTarget) wrapper.__canvasLastTableCellTarget = cellTarget;
+            // 与 Mermaid 一致：首次单击保持选中态与三键工具栏；再次单击已选中的表格则精准进入点击单元格编辑
+            if (wrapper.classList.contains('pele-selected')) {
+                __triggerDiagramParentEdit(wrapper, e);
+            } else {
+                __selectCanvasMermaidDiagram(wrapper);
+            }
         });
     });
 }
@@ -22992,73 +23434,13 @@ function __renderTempNodeImpl(section, options = {}) {
 
     // 复制时转换为 Markdown 源码格式（而非渲染后的富文本）
     descriptionText.addEventListener('copy', (e) => {
-        const selection = window.getSelection();
-        if (!selection || !selection.rangeCount) return;
-
-        const range = selection.getRangeAt(0);
-        const container = document.createElement('div');
-        container.appendChild(range.cloneContents());
-        const selectedHtml = container.innerHTML;
-
-        const isAll = __isSelectionAll(descriptionText, selection);
-        const htmlSource = isAll ? __getCleanHtmlForStorage(descriptionText) : selectedHtml;
-        if (!htmlSource && !isAll) return;
-
-        // 智能优化：选中整行自动补充 Markdown 符号
-        let finalSource = '';
-        if (isAll) {
-            if (descriptionText.__tiptapInstance && typeof descriptionText.__tiptapInstance.getMarkdown === 'function') {
-                finalSource = descriptionText.__tiptapInstance.getMarkdown();
-            } else {
-                finalSource = isEditingDesc
+        __handleCanvasMarkdownCopyEvent(e, descriptionText, {
+            resolveAllMarkdown: (htmlSource) => (
+                isEditingDesc
                     ? __normalizeCanvasMarkdownSource(__htmlToMarkdown(htmlSource)).trim()
-                    : __normalizeTempSectionDescriptionMarkdown(section);
-                if (!String(finalSource || '').trim() && htmlSource) {
-                    finalSource = __htmlToMarkdown(htmlSource);
-                }
-            }
-        } else {
-            finalSource = __htmlToMarkdown(htmlSource);
-        }
-        if (!finalSource && !htmlSource) return;
-
-        if (!isAll && selection.rangeCount > 0) {
-            const range = selection.getRangeAt(0);
-            const commonAncestor = range.commonAncestorContainer;
-            const blockEl = (commonAncestor.nodeType === 1 ? commonAncestor : commonAncestor.parentNode).closest('li, h1, h2, h3, h4, h5, h6, blockquote');
-            if (blockEl && descriptionText.contains(blockEl)) {
-                const blockText = blockEl.textContent.trim();
-                const selectedText = selection.toString().trim();
-                if (blockText && selectedText && blockText === selectedText) {
-                    const tag = blockEl.tagName;
-                    if (tag === 'LI') {
-                        const parent = blockEl.parentElement;
-                        if (parent && parent.tagName === 'OL') {
-                            const index = Array.from(parent.children).indexOf(blockEl) + 1;
-                            finalSource = `${index}. ${finalSource}`;
-                        } else {
-                            finalSource = (blockEl.classList.contains('md-task-item') || blockEl.getAttribute('data-type') === 'taskItem')
-                                ? `- ${blockEl.querySelector('input') && blockEl.querySelector('input').checked ? '[x]' : '[ ]'} ${finalSource}`
-                                : `- ${finalSource}`;
-                        }
-                    } else if (tag === 'H1') finalSource = `# ${finalSource}`;
-                    else if (tag === 'H2') finalSource = `## ${finalSource}`;
-                    else if (tag === 'H3') finalSource = `### ${finalSource}`;
-                    else if (tag === 'BLOCKQUOTE') finalSource = `> ${finalSource}`;
-                }
-            }
-        }
-
-        const safeHtml = __normalizeCanvasRichHtml(htmlSource);
-        if (safeHtml) {
-            try { e.clipboardData.setData('text/html', safeHtml); } catch (_) { }
-            try { e.clipboardData.setData('application/x-bookmark-canvas-html', safeHtml); } catch (_) { }
-        }
-
-        e.preventDefault();
-        e.clipboardData.setData('text/plain', finalSource);
-        // 移除 HTML 格式
-        // e.clipboardData.setData('text/html', selectedHtml);
+                    : __normalizeTempSectionDescriptionMarkdown(section)
+            )
+        });
     });
 
     descriptionControls.addEventListener('mousedown', (e) => {
@@ -27068,70 +27450,13 @@ function bindPermanentSectionTipBehavior(sectionEl) {
 
     // 复制时优先输出 Markdown 源码；全选时使用持久化 source
     tipText.addEventListener('copy', (e) => {
-        const selection = window.getSelection();
-        if (!selection || !selection.rangeCount) return;
-
-        const range = selection.getRangeAt(0);
-        const container = document.createElement('div');
-        container.appendChild(range.cloneContents());
-        const selectedHtml = container.innerHTML;
-
-        const isAll = __isSelectionAll(tipText, selection);
-        const htmlSource = isAll ? __getCleanHtmlForStorage(tipText) : selectedHtml;
-        if (!htmlSource && !isAll) return;
-
-        let finalSource = '';
-        if (isAll) {
-            if (tipText.__tiptapInstance && typeof tipText.__tiptapInstance.getMarkdown === 'function') {
-                finalSource = tipText.__tiptapInstance.getMarkdown();
-            } else {
-                finalSource = isEditingTip
+        __handleCanvasMarkdownCopyEvent(e, tipText, {
+            resolveAllMarkdown: (htmlSource) => (
+                isEditingTip
                     ? __normalizePermanentViewDescriptionMarkdown(__htmlToMarkdown(htmlSource))
-                    : readStoredTipSource();
-                if (!String(finalSource || '').trim() && htmlSource) {
-                    finalSource = __htmlToMarkdown(htmlSource);
-                }
-            }
-        } else {
-            finalSource = __htmlToMarkdown(htmlSource);
-        }
-        if (!finalSource && !htmlSource) return;
-
-        if (!isAll && selection.rangeCount > 0) {
-            const range = selection.getRangeAt(0);
-            const commonAncestor = range.commonAncestorContainer;
-            const blockEl = (commonAncestor.nodeType === 1 ? commonAncestor : commonAncestor.parentNode).closest('li, h1, h2, h3, h4, h5, h6, blockquote');
-            if (blockEl && tipText.contains(blockEl)) {
-                const blockText = blockEl.textContent.trim();
-                const selectedText = selection.toString().trim();
-                if (blockText && selectedText && blockText === selectedText) {
-                    const tag = blockEl.tagName;
-                    if (tag === 'LI') {
-                        const parent = blockEl.parentElement;
-                        if (parent && parent.tagName === 'OL') {
-                            const index = Array.from(parent.children).indexOf(blockEl) + 1;
-                            finalSource = `${index}. ${finalSource}`;
-                        } else {
-                            finalSource = (blockEl.classList.contains('md-task-item') || blockEl.getAttribute('data-type') === 'taskItem')
-                                ? `- ${blockEl.querySelector('input') && blockEl.querySelector('input').checked ? '[x]' : '[ ]'} ${finalSource}`
-                                : `- ${finalSource}`;
-                        }
-                    } else if (tag === 'H1') finalSource = `# ${finalSource}`;
-                    else if (tag === 'H2') finalSource = `## ${finalSource}`;
-                    else if (tag === 'H3') finalSource = `### ${finalSource}`;
-                    else if (tag === 'BLOCKQUOTE') finalSource = `> ${finalSource}`;
-                }
-            }
-        }
-
-        const safeHtml = __normalizeCanvasRichHtml(htmlSource);
-        if (safeHtml) {
-            try { e.clipboardData.setData('text/html', safeHtml); } catch (_) { }
-            try { e.clipboardData.setData('application/x-bookmark-canvas-html', safeHtml); } catch (_) { }
-        }
-
-        e.preventDefault();
-        e.clipboardData.setData('text/plain', finalSource);
+                    : readStoredTipSource()
+            )
+        });
     });
 
     // __mountMdCloneDescriptionEditor owns paste handling for every description editor.

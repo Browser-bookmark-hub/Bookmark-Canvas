@@ -228,25 +228,6 @@ test('clearing color or toggling the active format off does not enable an older 
   assert.deepEqual(groupMarks(editor.state.doc.firstChild.firstChild.marks), []);
 });
 
-test('formatting in a table changes only the selected cell and preserves columns after reload', () => {
-  const instance = create('| A | B |\n| --- | --- |\n| x \\| y | z |');
-  const editor = instance.rawEditor;
-  let from;
-  let to;
-  editor.state.doc.descendants((node, pos) => {
-    if (node.isText && node.text === 'x | y') { from = pos; to = pos + node.nodeSize; }
-  });
-  editor.commands.setTextSelection({ from, to });
-  editor.commands.setBold();
-  editor.commands.setHighlight();
-  const reloaded = create(instance.getMarkdown());
-  assert.deepEqual(json(reloaded.rawEditor.getJSON()), json(editor.getJSON()));
-  const cells = reloaded.container.querySelectorAll('td');
-  assert.equal(cells[0].textContent, 'x | y');
-  assert.equal(cells[0].querySelector('mark').textContent, 'x | y');
-  assert.equal(cells[0].querySelector('strong'), null);
-  assert.equal(cells[1].innerHTML, '<p>z</p>');
-});
 
 test('native format keyboard shortcuts use the same single-format command path', () => {
   const instance = create('text');

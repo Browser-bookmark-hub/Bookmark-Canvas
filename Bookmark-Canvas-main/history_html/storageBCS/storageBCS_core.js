@@ -3507,11 +3507,100 @@ function __stripZwsp(s) {
  */
 function __htmlToMarkdown(html, options = {}) {
     if (!html || typeof html !== 'string') return '';
+    const getHtmlTableCellAlign = (cell) => {
+        if (!cell || cell.nodeType !== Node.ELEMENT_NODE) return '';
+        const cellStyleAlign = String((cell.style && cell.style.textAlign) || '').trim().toLowerCase();
+        const cellAttrAlign = String(cell.getAttribute && cell.getAttribute('align') || '').trim().toLowerCase();
+        const direct = /^(left|center|right)$/.test(cellStyleAlign)
+            ? cellStyleAlign
+            : (/^(left|center|right)$/.test(cellAttrAlign) ? cellAttrAlign : '');
+        if (direct) return direct;
+        const onlyP = cell.children && cell.children.length === 1 && cell.firstElementChild && cell.firstElementChild.tagName === 'P'
+            ? cell.firstElementChild
+            : null;
+        if (!onlyP) return '';
+        const pStyleAlign = String((onlyP.style && onlyP.style.textAlign) || '').trim().toLowerCase();
+        const pAttrAlign = String(onlyP.getAttribute && onlyP.getAttribute('align') || '').trim().toLowerCase();
+        return /^(left|center|right)$/.test(pStyleAlign)
+            ? pStyleAlign
+            : (/^(left|center|right)$/.test(pAttrAlign) ? pAttrAlign : '');
+    };
+    const wrapBareHtmlTableParts = (containerEl) => {
+        if (!containerEl || !containerEl.childNodes) return;
+        const children = Array.from(containerEl.childNodes);
+        const isTablePart = (el) => {
+            if (!el || el.nodeType !== Node.ELEMENT_NODE) return false;
+            const t = el.tagName.toLowerCase();
+            return t === 'thead' || t === 'tbody' || t === 'tfoot' || t === 'tr' || t === 'th' || t === 'td';
+        };
+        const isCell = (el) => el && el.nodeType === Node.ELEMENT_NODE && (el.tagName === 'TD' || el.tagName === 'TH');
+        const isTr = (el) => el && el.nodeType === Node.ELEMENT_NODE && el.tagName === 'TR';
+        const isBlankText = (n) => n && n.nodeType === Node.TEXT_NODE && !String(n.textContent || '').trim();
+        let run = [];
+        const flushRun = () => {
+            if (!run.length) return;
+            const elems = run.filter(n => n.nodeType === Node.ELEMENT_NODE);
+            const hasRowOrSection = elems.some(el => !isCell(el));
+            const cellCount = elems.filter(isCell).length;
+            if (!hasRowOrSection && cellCount < 2) {
+                run = [];
+                return;
+            }
+            const firstNode = run[0];
+            const table = document.createElement('table');
+            const tbody = document.createElement('tbody');
+            let pendingRow = null;
+            const flushPendingRow = () => {
+                if (pendingRow) {
+                    tbody.appendChild(pendingRow);
+                    pendingRow = null;
+                }
+            };
+            if (firstNode.parentNode) {
+                firstNode.parentNode.insertBefore(table, firstNode);
+            }
+            run.forEach((n) => {
+                if (n.nodeType !== Node.ELEMENT_NODE) {
+                    if (n.parentNode) n.parentNode.removeChild(n);
+                    return;
+                }
+                const t = n.tagName.toLowerCase();
+                if (isCell(n)) {
+                    if (!pendingRow) pendingRow = document.createElement('tr');
+                    pendingRow.appendChild(n);
+                } else if (isTr(n)) {
+                    flushPendingRow();
+                    tbody.appendChild(n);
+                } else if (t === 'thead' || t === 'tbody' || t === 'tfoot') {
+                    flushPendingRow();
+                    if (tbody.children.length > 0) {
+                        table.appendChild(tbody.cloneNode(true));
+                        while (tbody.firstChild) tbody.removeChild(tbody.firstChild);
+                    }
+                    table.appendChild(n);
+                }
+            });
+            flushPendingRow();
+            if (tbody.children.length > 0) {
+                table.appendChild(tbody);
+            }
+            run = [];
+        };
+        children.forEach((node) => {
+            if (isTablePart(node) || (run.length > 0 && isBlankText(node))) {
+                run.push(node);
+            } else {
+                flushRun();
+            }
+        });
+        flushRun();
+    };
     const {
         trimResult = true,
         compactNewlines = false,
         paragraphBreaks = false,
-        hardLineBreaks = false
+        hardLineBreaks = false,
+        treatHeadlessTableAsMarkdown = false
     } = options;
     const paragraphSeparator = paragraphBreaks ? '\n\n' : '\n';
     const hardBreakSeparator = hardLineBreaks ? '  \n' : '\n';
@@ -3525,6 +3614,9 @@ function __htmlToMarkdown(html, options = {}) {
 
     const tmp = document.createElement('div');
     tmp.innerHTML = stripped;
+    if (treatHeadlessTableAsMarkdown) {
+        wrapBareHtmlTableParts(tmp);
+    }
 
     const processNode = (node) => {
         if (!node) return '';
@@ -3537,7 +3629,12 @@ function __htmlToMarkdown(html, options = {}) {
         }
         if (node.nodeType !== Node.ELEMENT_NODE) return '';
 
-        if (node.classList && (node.classList.contains('pele-diagram-error-badge') || node.classList.contains('pele-diagram-toolbar') || node.classList.contains('mermaid-live-preview'))) {
+        if (node.classList && (
+            node.classList.contains('pele-diagram-error-badge') ||
+            node.classList.contains('pele-diagram-toolbar') ||
+            node.classList.contains('mermaid-live-preview') ||
+            node.classList.contains('table-live-preview')
+        )) {
             return '';
         }
         if (node.hasAttribute && node.hasAttribute('data-mermaid-source')) {
@@ -3622,29 +3719,60 @@ function __htmlToMarkdown(html, options = {}) {
             case 'table': {
                 const rows = Array.from(node.querySelectorAll('tr')).filter(row => row.closest('table') === node);
                 if (!rows.length) return '';
-                const needsHtml = rows.some((row, rowIndex) => Array.from(row.children).some(cell =>
-                    cell.tagName !== (rowIndex === 0 ? 'TH' : 'TD') ||
-                    cell.colSpan > 1 || cell.rowSpan > 1 || cell.hasAttribute('colwidth') ||
-                    cell.hasAttribute('align') || cell.style.textAlign ||
-                    cell.querySelector('table, ul, ol, blockquote, pre, details, br, [style*="text-align"]') ||
-                    cell.querySelectorAll('p').length > 1
-                ));
-                if (needsHtml) return node.outerHTML + '\n\n';
-                const matrix = rows.map((r) => Array.from(r.children).map((c) =>
-                    processNode(c).replace(/[\r\n]+/g, ' ').trim().replace(/\|/g, '\\|')
-                ));
+                if (treatHeadlessTableAsMarkdown && rows.length > 1) {
+                    const isEmptyDomRow = (tr) => {
+                        const cs = Array.from(tr.children).filter(c => c.tagName === 'TH' || c.tagName === 'TD');
+                        if (!cs.length) return true;
+                        return cs.every(c => !String(c.textContent || '').replace(/[\s\u00A0\u200B]+/g, '') && !c.querySelector('img, svg, input'));
+                    };
+                    const getRowCellCount = (tr) => Array.from(tr.children).filter(c => c.tagName === 'TH' || c.tagName === 'TD').length;
+                    const maxRawCols = Math.max(...rows.map(getRowCellCount), 0);
+                    if (isEmptyDomRow(rows[0]) && getRowCellCount(rows[0]) < maxRawCols) {
+                        rows.shift();
+                    }
+                    if (rows.length > 1 && isEmptyDomRow(rows[rows.length - 1]) && getRowCellCount(rows[rows.length - 1]) < maxRawCols) {
+                        rows.pop();
+                    }
+                }
+                const hasComplexStructure = rows.some((row, rowIndex) => Array.from(row.children).some(cell => {
+                    const isValidTag = treatHeadlessTableAsMarkdown
+                        ? (cell.tagName === 'TH' || cell.tagName === 'TD')
+                        : (cell.tagName === (rowIndex === 0 ? 'TH' : 'TD'));
+                    if (!isValidTag) return true;
+                    if (cell.colSpan > 1 || cell.rowSpan > 1) return true;
+                    if (cell.querySelector('table, ul, ol, blockquote, pre, details, br')) return true;
+                    if (cell.querySelectorAll('p').length > 1) return true;
+                    return false;
+                }));
+                if (hasComplexStructure) return node.outerHTML + '\n\n';
+                const rowCells = rows.map(r => Array.from(r.children).filter(c => c.tagName === 'TH' || c.tagName === 'TD'));
+                const matrix = rowCells.map(cells => cells.map(c => {
+                    const onlyP = (treatHeadlessTableAsMarkdown && c.children && c.children.length === 1 && c.firstElementChild && c.firstElementChild.tagName === 'P')
+                        ? c.firstElementChild
+                        : null;
+                    const rawCellMd = onlyP
+                        ? Array.from(onlyP.childNodes).map(processNode).join('')
+                        : processNode(c);
+                    return rawCellMd.replace(/[\r\n]+/g, ' ').trim().replace(/\|/g, '\\|');
+                }));
                 const maxCols = Math.max(...matrix.map((r) => r.length), 0);
                 if (maxCols === 0) return '';
+                const firstRawCells = rowCells[0] || [];
+                const sepCells = [];
+                for (let i = 0; i < maxCols; i++) {
+                    const align = getHtmlTableCellAlign(firstRawCells[i]);
+                    sepCells.push(align === 'center' ? ':---:' : (align === 'right' ? '---:' : '---'));
+                }
                 const lines = [];
                 const firstRow = matrix[0] || [];
                 const headerCells = [];
                 for (let i = 0; i < maxCols; i++) headerCells.push(firstRow[i] || '');
                 lines.push('| ' + headerCells.join(' | ') + ' |');
-                lines.push('| ' + Array(maxCols).fill('---').join(' | ') + ' |');
+                lines.push('| ' + sepCells.join(' | ') + ' |');
                 for (let r = 1; r < matrix.length; r++) {
-                    const rowCells = [];
-                    for (let c = 0; c < maxCols; c++) rowCells.push(matrix[r][c] || '');
-                    lines.push('| ' + rowCells.join(' | ') + ' |');
+                    const cells = [];
+                    for (let c = 0; c < maxCols; c++) cells.push(matrix[r][c] || '');
+                    lines.push('| ' + cells.join(' | ') + ' |');
                 }
                 return lines.join('\n') + '\n\n';
             }

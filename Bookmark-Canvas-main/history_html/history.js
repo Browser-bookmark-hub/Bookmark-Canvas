@@ -17914,9 +17914,14 @@ function generateBookmarkExportHTMLFromTree(treeRoot) {
 }
 
 function escapeHtml(text) {
-    const div = document.createElement('div');
-    div.textContent = text;
-    return div.innerHTML;
+    // 返回值会被拼进 data-* 属性（如 data-node-title），必须转义引号：
+    // textContent/innerHTML 方式不转义引号（文本节点本不需要），但属性值里裸引号会提前闭合属性、截断内容
+    return String(text == null ? '' : text)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
 }
 
 function showLoading() {

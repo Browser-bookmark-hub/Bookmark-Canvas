@@ -5368,8 +5368,12 @@ html.side-panel-mode .perf-tri-state button {
     display: block;
     justify-content: flex-start;
     align-items: stretch;
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
     padding: 0;
-    margin: 6px 0;
+    margin: 0.4em 0;
     background-color: transparent;
     border-radius: 4px;
     overflow: visible;
@@ -5378,19 +5382,23 @@ html.side-panel-mode .perf-tri-state button {
 .pele-diagram-container.canvas-md-table-container > .canvas-md-table-scroll {
     width: 100%;
     max-width: 100%;
+    box-sizing: border-box;
     overflow-x: auto;
     overflow-y: visible;
 }
 
 .permanent-section-tip .pele-diagram-container.canvas-md-table-container > .canvas-md-table-scroll,
 .temp-node-description .pele-diagram-container.canvas-md-table-container > .canvas-md-table-scroll {
-    max-height: 220px;
-    overflow-y: auto;
+    max-height: none;
+    overflow-y: visible;
 }
 
 .permanent-section-tip .pele-diagram-container.canvas-md-table-container,
 .temp-node-description .pele-diagram-container.canvas-md-table-container {
+    width: 100%;
+    max-width: 100%;
     max-height: none;
+    min-width: 0;
     overflow: visible;
 }
 
@@ -5408,7 +5416,7 @@ html.side-panel-mode .perf-tri-state button {
     display: block !important;
     width: max-content !important;
     min-width: 640px !important;
-    max-width: 1480px !important;
+    max-width: none !important;
     overflow: visible !important;
     padding: 24px 28px !important;
     text-align: left;
@@ -5423,7 +5431,7 @@ html.side-panel-mode .perf-tri-state button {
     display: table !important;
     width: max-content !important;
     min-width: 100% !important;
-    max-width: 1424px !important;
+    max-width: none !important;
     border-collapse: collapse;
     border-spacing: 0;
     margin: 0;

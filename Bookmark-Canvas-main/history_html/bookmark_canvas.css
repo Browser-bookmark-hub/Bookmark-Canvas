@@ -6228,11 +6228,83 @@ html[lang="en"] .canvas-zoom-indicator #zoomLocateBtn>span {
 /* 富文本 / 空白栏目 / 永久与临时栏目说明框 Markdown 表格样式（深浅色主题完整边框） */
 .md-canvas-text .canvas-md-table-wrap,
 .md-wysiwyg-editor .canvas-md-table-wrap,
-.permanent-section-tip .canvas-md-table-wrap {
+.permanent-section-tip .canvas-md-table-wrap,
+.tiptap.ProseMirror .tableWrapper {
     width: 100%;
     max-width: 100%;
     overflow-x: auto;
-    margin: 6px 0;
+    margin: 0.4em 0;
+    box-sizing: border-box;
+}
+
+/* 文本表格源码编辑与实时预览（Mermaid 同构） */
+.tiptap.ProseMirror pre.canvas-md-table-source {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 0.86em;
+    line-height: 1.5;
+    background: rgba(15, 23, 42, 0.04);
+    border: 1px solid rgba(15, 23, 42, 0.12);
+    border-radius: 4px;
+    padding: 0.5em 0.7em;
+    margin: 0.4em 0;
+    /* 表格源码行常含长 URL（尤其搜索导出），必须像普通文本一样自动折行，
+       否则整行横向溢出挤成一片；逻辑行仍以 \n 分隔，编辑语义不变 */
+    white-space: pre-wrap;
+    word-break: break-all;
+    overflow-wrap: anywhere;
+    overflow-x: hidden;
+    tab-size: 4;
+}
+
+[data-theme="dark"] .tiptap.ProseMirror pre.canvas-md-table-source {
+    background: rgba(255, 255, 255, 0.05);
+    border-color: rgba(255, 255, 255, 0.14);
+}
+
+/* 通用 pre code 规则带 !important 的 white-space: pre 会击穿上面的折行设置，
+   表格源码必须显式夺回（长行自动折行，对齐普通文本的换行体验） */
+.tiptap.ProseMirror pre.canvas-md-table-source code {
+    white-space: pre-wrap !important;
+    word-break: break-all;
+    overflow-wrap: anywhere;
+}
+
+.tiptap.ProseMirror pre.canvas-md-table-source-hidden {
+    display: none;
+}
+
+.tiptap.ProseMirror .canvas-md-table-live-preview {
+    position: relative;
+    width: 100%;
+    max-width: 100%;
+    box-sizing: border-box;
+    overflow-x: auto;
+    margin: 0.4em 0;
+    cursor: default;
+    transition: outline-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.tiptap.ProseMirror .canvas-md-table-live-preview.pele-selected {
+    outline: 2px solid var(--accent-primary, #1877f2) !important;
+    outline-offset: 2px;
+    border-radius: 6px;
+}
+
+.tiptap.ProseMirror .canvas-md-table-live-preview > table {
+    margin: 0;
+    width: 100%;
+}
+
+.tiptap.ProseMirror .canvas-md-table-invalid-badge {
+    font-size: 0.8em;
+    color: rgba(220, 38, 38, 0.85);
+    padding: 0.2em 0.5em;
+}
+
+.tiptap.ProseMirror .table-live-preview {
+    width: 100%;
+    max-width: 100%;
+    box-sizing: border-box;
 }
 
 .md-canvas-text table,
@@ -6242,8 +6314,8 @@ html[lang="en"] .canvas-zoom-indicator #zoomLocateBtn>span {
     width: 100%;
     border-collapse: collapse;
     border-spacing: 0;
-    margin: 6px 0;
-    font-size: 12px;
+    margin: 0.4em 0;
+    font-size: 0.9em;
     line-height: 1.45;
     border: 1px solid rgba(15, 23, 42, 0.18);
     border-radius: 4px;
@@ -6252,8 +6324,15 @@ html[lang="en"] .canvas-zoom-indicator #zoomLocateBtn>span {
 
 .md-canvas-text .canvas-md-table-wrap > table,
 .md-wysiwyg-editor .canvas-md-table-wrap > table,
-.permanent-section-tip .canvas-md-table-wrap > table {
+.permanent-section-tip .canvas-md-table-wrap > table,
+.canvas-md-table-scroll > table {
     margin: 0;
+    width: 100%;
+}
+
+.tiptap.ProseMirror .tableWrapper > table {
+    margin: 0;
+    min-width: 100%;
 }
 
 .md-canvas-text th,
@@ -6265,11 +6344,12 @@ html[lang="en"] .canvas-zoom-indicator #zoomLocateBtn>span {
 .tiptap.ProseMirror th,
 .tiptap.ProseMirror td {
     border: 1px solid rgba(15, 23, 42, 0.16);
-    padding: 5px 8px;
+    padding: 0.36em 0.55em;
     text-align: left;
     vertical-align: top;
     word-break: break-word;
-    min-width: 48px;
+    overflow-wrap: anywhere;
+    min-width: 2.2em;
 }
 
 .md-canvas-text th p,
@@ -6330,6 +6410,18 @@ html[lang="en"] .canvas-zoom-indicator #zoomLocateBtn>span {
 [data-theme="dark"] .permanent-section-tip tbody tr:nth-child(even) td,
 [data-theme="dark"] .tiptap.ProseMirror tbody tr:nth-child(even) td {
     background: rgba(255, 255, 255, 0.03);
+}
+
+.tiptap.ProseMirror table tr th.selectedCell,
+.tiptap.ProseMirror table tr td.selectedCell {
+    background: rgba(37, 99, 235, 0.16);
+    box-shadow: inset 0 0 0 2px rgba(37, 99, 235, 0.38);
+}
+
+[data-theme="dark"] .tiptap.ProseMirror table tr th.selectedCell,
+[data-theme="dark"] .tiptap.ProseMirror table tr td.selectedCell {
+    background: rgba(96, 165, 250, 0.22);
+    box-shadow: inset 0 0 0 2px rgba(147, 197, 253, 0.42);
 }
 
 .md-canvas-text a,

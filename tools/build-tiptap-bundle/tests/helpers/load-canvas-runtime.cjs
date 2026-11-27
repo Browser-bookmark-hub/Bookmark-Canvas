@@ -47,9 +47,12 @@ module.exports = function loadCanvasRuntime({ platform } = {}) {
     '__resolveMarkdownSourceFromEditorHtml', '__normalizePermanentViewDescriptionMarkdown',
     '__clearCanvasDescriptionSelection', '__selectCanvasDescriptionContainer',
     '__bindCanvasDescriptionSelectionClear', '__isSelectionAll',
+    '__cleanCanvasLiveDecorationsInDom', '__resolveCanvasSelectedTableClipboardPayload',
+    '__normalizeCopiedTableRangeContainer', '__handleCanvasMarkdownCopyEvent',
     '__cleanupCanvasNodeTiptapInstances', 'bindPermanentSectionTipBehavior',
-    '__normalizeMermaidDiagramKeyword', 'renderCanvasMermaidDiagrams', '__deselectCanvasMermaidDiagram', '__selectCanvasMermaidDiagram',
-    '__focusTiptapMermaidCodeBlock', '__focusTiptapAtEditTarget',
+    '__normalizeMermaidDiagramKeyword', 'renderCanvasMermaidDiagrams', 'enhanceCanvasMarkdownTables',
+    '__deselectCanvasMermaidDiagram', '__selectCanvasMermaidDiagram',
+    '__focusTiptapMermaidCodeBlock', '__resolveCanvasTableCellTarget', '__focusTiptapTableNode', '__focusTiptapAtEditTarget',
     '__triggerDiagramParentEdit', '__getCanvasMermaidLightboxZoomKeyName', '__updateCanvasMermaidLightboxHint',
     '__ensureCanvasMermaidLightboxOverlay', '__openCanvasMermaidLightbox',
     '__bindCanvasMermaidSelectionClear',
@@ -119,7 +122,7 @@ module.exports = function loadCanvasRuntime({ platform } = {}) {
     function updateCanvasPopoverState() {}
     function __ensureMdNodeMarkdownProtocol() {}
     function __isCanvasNativeTextNode() { return false; }
-    function __deriveMdNodeMarkdownSource(node) { return node.text || ''; }
+    function __deriveMdNodeMarkdownSource(node) { return __repairLegacyCanvasMarkdownSource(node.text || ''); }
     function getBlankNodeDefaultSize() { return { width: 360, height: 280, minWidth: 100, minHeight: 100 }; }
     function applyElementMinimumSize() {}
     function getSectionMinimumSize() { return {}; }

@@ -93,11 +93,10 @@ test('HTML table conversion preserves pipe data and complex cell structure', () 
   const markdown = runtime.window.__htmlToMarkdown(html);
   assert.match(markdown, /x \\\| y/);
   const reloaded = create(markdown);
-  assert.deepEqual(Array.from(reloaded.container.querySelectorAll('td'), cell => cell.textContent), ['x | y', 'z']);
+  assert.ok(reloaded.getMarkdown().includes('x \\| y'), 'pipe data survives in table source');
   for (const rich of [
     '<table><tbody><tr><td colspan="2"><p>merged</p></td></tr></tbody></table>',
     '<table><tbody><tr><th><p>A</p></th></tr><tr><td><p>First</p><p>Second</p></td></tr></tbody></table>',
-    '<table><tbody><tr><th align="right"><p>A</p></th></tr><tr><td align="right"><p>Value</p></td></tr></tbody></table>',
     '<table><tbody><tr><td><p>No header</p></td></tr></tbody></table>',
     '<table><tbody><tr><th><p>A</p></th></tr><tr><td><p>First<br>Second</p></td></tr></tbody></table>',
   ]) {
@@ -106,6 +105,42 @@ test('HTML table conversion preserves pipe data and complex cell structure', () 
     assert.match(converted, /<table>/);
     assert.deepEqual(json(create(converted).rawEditor.getJSON()), json(instance.rawEditor.getJSON()));
   }
+});
+
+test('table layout-only HTML metadata degrades to portable GFM Markdown', () => {
+  const widthHtml = '<table><colgroup><col style="width: 120px;"><col style="width: 180px;"></colgroup><tbody><tr><th colwidth="120"><p>A</p></th><th colwidth="180"><p>B</p></th></tr><tr><td colwidth="120"><p>1</p></td><td colwidth="180"><p>2</p></td></tr></tbody></table>';
+  const widthMarkdown = runtime.window.__htmlToMarkdown(widthHtml);
+  assert.equal(widthMarkdown.trim(), '| A | B |\n| --- | --- |\n| 1 | 2 |');
+  assert.doesNotMatch(widthMarkdown, /<\/?table|colwidth|colgroup/i);
+
+  const alignHtml = '<table><tbody><tr><th align="right"><p>A</p></th><th><p>B</p></th></tr><tr><td align="right"><p>Value</p></td><td><p>Plain</p></td></tr></tbody></table>';
+  assert.equal(runtime.window.__htmlToMarkdown(alignHtml).trim(), '| A | B |\n| ---: | --- |\n| Value | Plain |');
+
+  const instance = create(runtime.window.__htmlToMarkdown(widthHtml));
+  const serialized = instance.rawEditor.storage.markdown.getMarkdown();
+  assert.equal(serialized.trim(), '| A | B |\n| --- | --- |\n| 1 | 2 |');
+  assert.doesNotMatch(serialized, /<\/?table|colwidth|colgroup/i);
+
+  const aligned = create('| A | B |\n| ---: | :---: |\n| 1 | 2 |');
+  assert.equal(aligned.rawEditor.storage.markdown.getMarkdown().trim(), '| A | B |\n| ---: | :---: |\n| 1 | 2 |');
+});
+
+test('legacy source repair preserves existing embedded HTML tables instead of migrating user data', () => {
+  const htmlTable = '<table><tbody><tr><th colwidth="120"><p>A</p></th><th colwidth="180"><p>B</p></th></tr><tr><td colwidth="120"><p>1</p></td><td colwidth="180"><p>2</p></td></tr></tbody></table>';
+  const source = `Intro\n\n${htmlTable}\n\nOutro`;
+  assert.equal(runtime.window.__repairLegacyCanvasMarkdownSource(source), source);
+
+  const fenced = `\`\`\`html\n${htmlTable}\n\`\`\``;
+  assert.equal(runtime.window.__repairLegacyCanvasMarkdownSource(fenced), fenced);
+
+  const contiguous = `<p>Top</p>${htmlTable}<p>After</p>`;
+  assert.equal(runtime.window.__repairLegacyCanvasMarkdownSource(contiguous), contiguous);
+
+  const complex = '<table><tbody><tr><td colspan="2"><p>merged</p></td></tr></tbody></table>';
+  assert.equal(runtime.window.__repairLegacyCanvasMarkdownSource(complex), complex);
+
+  const quoted = `> ${htmlTable}`;
+  assert.equal(runtime.window.__repairLegacyCanvasMarkdownSource(quoted), quoted);
 });
 
 test('aligned HTML conversion retains inline formatting', () => {

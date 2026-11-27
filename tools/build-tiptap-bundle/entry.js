@@ -19,7 +19,7 @@ import TaskList from '@tiptap/extension-task-list';
 import TaskItem from '@tiptap/extension-task-item';
 import Image from '@tiptap/extension-image';
 import Text from '@tiptap/extension-text';
-import { TableRow, TableCell, TableHeader } from '@tiptap/extension-table';
+import { DOMSerializer, Fragment, Slice } from '@tiptap/pm/model';
 import { Transform } from '@tiptap/pm/transform';
 import { Selection } from '@tiptap/pm/state';
 import Placeholder from '@tiptap/extension-placeholder';
@@ -27,7 +27,7 @@ import { Markdown } from 'tiptap-markdown';
 import markdownItMark from 'markdown-it-mark';
 import taskListPlugin from 'markdown-it-task-lists';
 import CanvasDetails from './src/canvas-details.js';
-import CanvasTable from './src/canvas-table.js';
+import CanvasMarkdownTable, { buildTablePreviewDom } from './src/canvas-markdown-table.js';
 import SingleInlineFormat from './src/single-inline-format.js';
 import PlainTyping from './src/plain-typing.js';
 import CanvasCode from './src/canvas-code.js';
@@ -511,12 +511,7 @@ function buildCanvasTiptapExtensions(options = {}) {
             allowBase64: true,
             inline: true,
         }),
-        CanvasTable.configure({
-            resizable: true,
-        }),
-        TableRow,
-        TableHeader,
-        TableCell,
+        CanvasMarkdownTable,
     ];
     if (!forStatic) {
         list.push(
@@ -704,6 +699,30 @@ class CanvasTiptapInstance {
     getHTML() {
         if (!this.editor || this.isDestroyed) return '';
         return this.editor.getHTML();
+    }
+
+    /**
+     * 获取当前 Tiptap 表格选区（CellSelection / 多格 / 整表）的规范 Markdown 与 HTML，
+     * 供外层 DOM copy 事件直接写入剪贴板，避免残缺 DOM Range 覆盖 ProseMirror 选区。
+     */
+    getClipboardSelectionPayload() {
+        // 表格现在是纯文本节点（canvasMarkdownTable），不存在单元格级选区，
+        // 原生文本复制天然无损，无需特殊序列化。保留方法仅为 API 兼容。
+        return null;
+    }
+
+    getTableMarkdownByPos(pos) {
+        if (!this.editor || this.isDestroyed || !this.editor.view || !Number.isInteger(pos)) return '';
+        try {
+            const view = this.editor.view;
+            const node = view.state.doc.nodeAt(pos);
+            if (!node || node.type.name !== 'table') return '';
+            const slice = new Slice(Fragment.from(node), 0, 0);
+            const md = view.someProp('clipboardTextSerializer', fn => fn(slice, view));
+            return typeof md === 'string' ? md.replace(/\n+$/, '') : '';
+        } catch (_) {
+            return '';
+        }
     }
 
     setHTML(html, emitUpdate = false) {
@@ -923,9 +942,18 @@ class CanvasTiptapInstance {
         return this.editor.chain().focus().unsetLink().run();
     }
 
-    insertTable(options = { rows: 3, cols: 3, withHeaderRow: true }) {
+    insertTable(options = {}) {
         if (!this.editor || this.isDestroyed) return false;
-        return this.editor.chain().focus().insertTable(options).run();
+        const rows = Math.max(1, (options && options.rows) || 3);
+        const cols = Math.max(1, (options && options.cols) || 3);
+        const header = '| ' + Array.from({ length: cols }, () => ' ').join(' | ') + ' |';
+        const delim = '| ' + Array.from({ length: cols }, () => '---').join(' | ') + ' |';
+        const body = Array.from({ length: rows - 1 }, () => '| ' + Array.from({ length: cols }, () => ' ').join(' | ') + ' |');
+        const source = [header, delim, ...body].join('\n');
+        const type = this.editor.schema.nodes.canvasMarkdownTable;
+        if (!type) return false;
+        const node = type.create({}, this.editor.schema.text(source));
+        return this.editor.chain().focus().insertContent(node).run();
     }
 
     toggleBulletList() {
@@ -1061,7 +1089,22 @@ const CanvasTiptapEngine = {
                 doc.firstChild.type &&
                 doc.firstChild.type.name === 'paragraph' &&
                 doc.firstChild.content.size === 0;
-            return isDocVisuallyEmpty ? '' : getHTMLFromFragment(doc.content, schema);
+            const html = isDocVisuallyEmpty ? '' : getHTMLFromFragment(doc.content, schema);
+            // 文本表格节点在静态输出中转回真正的 <table>（观察态渲染链路依赖表格结构）
+            if (html && html.indexOf('data-canvas-md-table') !== -1 && typeof document !== 'undefined') {
+                const tpl = document.createElement('div');
+                tpl.innerHTML = html;
+                tpl.querySelectorAll('pre[data-canvas-md-table]').forEach((pre) => {
+                    const table = buildTablePreviewDom(pre.textContent || '');
+                    if (!table) return;
+                    const wrap = document.createElement('div');
+                    wrap.className = 'canvas-md-table-wrap';
+                    wrap.appendChild(table);
+                    pre.replaceWith(wrap);
+                });
+                return tpl.innerHTML;
+            }
+            return html;
         } catch (e) {
             console.warn('[CanvasTiptapEngine] renderStaticHTML error:', e);
             return null;

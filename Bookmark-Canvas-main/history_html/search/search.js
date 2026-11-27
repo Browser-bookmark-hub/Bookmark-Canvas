@@ -4587,6 +4587,7 @@ function scheduleSearchTitleTooltip(targetEl, fullTitle, delayMs = 700, options 
 const CANVAS_SEARCH_EXPORT_JSON_MODE_KEY = 'bookmark_canvas_search_export_json_mode_v2';
 const CANVAS_SEARCH_EXPORT_JSON_FIELDS_KEY = 'bookmark_canvas_search_export_json_fields';
 const CANVAS_SEARCH_EXPORT_TABLE_EXCLUDED_COLS_PREFIX = 'bookmark_canvas_search_table_md_excluded_';
+const CANVAS_SEARCH_EXPORT_CSV_EXCLUDED_COLS_PREFIX = 'bookmark_canvas_search_table_csv_excluded_';
 const CANVAS_SEARCH_EXPORT_GRID_MD_FIELDS_KEY = 'bookmark_canvas_search_export_grid_md_fields';
 const CANVAS_SEARCH_EXPORT_MD_HTML_COLOR_KEY = 'bookmark_canvas_search_export_md_html_color';
 
@@ -4727,10 +4728,13 @@ function getSearchExportTableScopeKey() {
     return 'bookmark';
 }
 
-function getSearchExportTableExcludedColsSet(scopeKey = null) {
+function getSearchExportTableExcludedColsSet(scopeKey = null, formatType = 'md') {
     const key = scopeKey || getSearchExportTableScopeKey();
+    const prefix = formatType === 'csv'
+        ? CANVAS_SEARCH_EXPORT_CSV_EXCLUDED_COLS_PREFIX
+        : CANVAS_SEARCH_EXPORT_TABLE_EXCLUDED_COLS_PREFIX;
     try {
-        const raw = localStorage.getItem(`${CANVAS_SEARCH_EXPORT_TABLE_EXCLUDED_COLS_PREFIX}${key}`);
+        const raw = localStorage.getItem(`${prefix}${key}`);
         if (raw) {
             const parsed = JSON.parse(raw);
             if (Array.isArray(parsed)) return new Set(parsed.map(String));
@@ -4739,10 +4743,13 @@ function getSearchExportTableExcludedColsSet(scopeKey = null) {
     return new Set();
 }
 
-function saveSearchExportTableExcludedColsSet(set, scopeKey = null) {
+function saveSearchExportTableExcludedColsSet(set, scopeKey = null, formatType = 'md') {
     const key = scopeKey || getSearchExportTableScopeKey();
+    const prefix = formatType === 'csv'
+        ? CANVAS_SEARCH_EXPORT_CSV_EXCLUDED_COLS_PREFIX
+        : CANVAS_SEARCH_EXPORT_TABLE_EXCLUDED_COLS_PREFIX;
     try {
-        localStorage.setItem(`${CANVAS_SEARCH_EXPORT_TABLE_EXCLUDED_COLS_PREFIX}${key}`, JSON.stringify(Array.from(set)));
+        localStorage.setItem(`${prefix}${key}`, JSON.stringify(Array.from(set)));
     } catch (_) { }
 }
 
@@ -5469,43 +5476,60 @@ async function collectBookmarkExportTargetContext(targetCountOverride = null) {
     };
 
     if (isSel) {
-        for (const entry of visualRows) {
+        const domainPayloadByIndex = new Map();
+        const markCovered = (children) => {
+            if (!Array.isArray(children)) return;
+            for (const c of children) {
+                if (!c) continue;
+                if (c.type === 'folder') {
+                    markCovered(c.children);
+                } else {
+                    const cKey = (typeof getBookmarkItemContentKey === 'function') ? getBookmarkItemContentKey(c) : (c.url || c.id);
+                    const vKey = (typeof getBookmarkItemTagNoteVariantKey === 'function') ? getBookmarkItemTagNoteVariantKey(c) : '';
+                    coveredBookmarkKeys.add(`${cKey}::${vKey}`);
+                }
+            }
+        };
+
+        // 第一趟：先收集所有已选中的域名分组并记录覆盖范围，消除勾选先后顺序带来的重复导出
+        for (let idx = 0; idx < visualRows.length; idx++) {
+            const entry = visualRows[idx];
             if (!entry) continue;
             const norm = entry.rawItem || entry;
             const isDomainGroup = norm.type === 'domain-group' || entry.type === 'domain-group';
             if (isDomainGroup && typeof buildDomainGroupFolderPayload === 'function') {
                 const domainPayload = await buildDomainGroupFolderPayload(entry, isZh);
                 if (domainPayload) {
-                    bindMetaSource(domainPayload, entry);
-                    tempItems.push(domainPayload);
-                    const markCovered = (children) => {
-                        if (!Array.isArray(children)) return;
-                        for (const c of children) {
-                            if (!c) continue;
-                            if (c.type === 'folder') {
-                                markCovered(c.children);
-                            } else {
-                                const cKey = (typeof getBookmarkItemContentKey === 'function') ? getBookmarkItemContentKey(c) : (c.url || c.id);
-                                const vKey = (typeof getBookmarkItemTagNoteVariantKey === 'function') ? getBookmarkItemTagNoteVariantKey(c) : '';
-                                coveredBookmarkKeys.add(`${cKey}::${vKey}`);
-                            }
-                        }
-                    };
+                    domainPayloadByIndex.set(idx, domainPayload);
                     markCovered(domainPayload.children);
                 }
-            } else {
-                const unwrapped = (typeof unwrapSearchItemsForTempPayload === 'function')
-                    ? unwrapSearchItemsForTempPayload([norm], { preserveExplicitSelection: true })
-                    : [norm];
-                for (const u of unwrapped) {
-                    if (!u) continue;
-                    const cKey = (typeof getBookmarkItemContentKey === 'function') ? getBookmarkItemContentKey(u) : (u.url || u.id);
-                    const vKey = (typeof getBookmarkItemTagNoteVariantKey === 'function') ? getBookmarkItemTagNoteVariantKey(u) : '';
-                    const fullKey = `${cKey}::${vKey}`;
-                    if (coveredBookmarkKeys.has(fullKey)) continue;
-                    bindMetaSource(u, entry);
-                    tempItems.push(u);
-                }
+            }
+        }
+
+        // 第二趟：严格保持用户视觉列表顺序写入 tempItems
+        for (let idx = 0; idx < visualRows.length; idx++) {
+            const entry = visualRows[idx];
+            if (!entry) continue;
+            if (domainPayloadByIndex.has(idx)) {
+                const domainPayload = domainPayloadByIndex.get(idx);
+                bindMetaSource(domainPayload, entry);
+                tempItems.push(domainPayload);
+                continue;
+            }
+            const norm = entry.rawItem || entry;
+            const isDomainGroup = norm.type === 'domain-group' || entry.type === 'domain-group';
+            if (isDomainGroup) continue;
+            const unwrapped = (typeof unwrapSearchItemsForTempPayload === 'function')
+                ? unwrapSearchItemsForTempPayload([norm], { preserveExplicitSelection: true })
+                : [norm];
+            for (const u of unwrapped) {
+                if (!u) continue;
+                const cKey = (typeof getBookmarkItemContentKey === 'function') ? getBookmarkItemContentKey(u) : (u.url || u.id);
+                const vKey = (typeof getBookmarkItemTagNoteVariantKey === 'function') ? getBookmarkItemTagNoteVariantKey(u) : '';
+                const fullKey = `${cKey}::${vKey}`;
+                if (coveredBookmarkKeys.has(fullKey)) continue;
+                bindMetaSource(u, entry);
+                tempItems.push(u);
             }
         }
     } else if (filter === 'domain') {
@@ -5580,10 +5604,14 @@ function escapeMarkdownTableCellText(text) {
 }
 
 function escapeMarkdownLinkTitleText(text) {
+    // markdown 链接文本里 [ ] 会破坏链接语法，但标准做法是反斜杠转义（渲染后还原为原字符），
+    // 而不是换成全角——全角化会让导出的标题与原始书签标题不一致（备份数据失真）。
+    // 先转义反斜杠自身保证严格可逆。
     return String(text == null ? '' : text)
         .replace(/\r?\n+/g, ' ')
-        .replace(/\[/g, '［')
-        .replace(/\]/g, '］')
+        .replace(/\\/g, '\\\\')
+        .replace(/\[/g, '\\[')
+        .replace(/\]/g, '\\]')
         .trim();
 }
 
@@ -6008,29 +6036,38 @@ function extractSearchItemNoteColorsSummary(entry, isZh) {
     const notesList = (typeof getBookmarkItemNotesList === 'function')
         ? getBookmarkItemNotesList(raw || entry)
         : [];
-    const seen = new Set();
+    const seenNotes = new Set();
     const out = [];
-    const pushColor = (colorKey) => {
-        if (!colorKey) return;
-        const style = resolveSearchExportMdColorStyle(colorKey);
+    const pushNoteColor = (txt, colorKey) => {
+        const cleanTxt = String(txt || '').replace(/\r?\n+/g, ' ').trim();
+        if (!cleanTxt || seenNotes.has(cleanTxt)) return;
+        seenNotes.add(cleanTxt);
+        const style = resolveSearchExportMdColorStyle(colorKey || NOTE_COLOR_DEFAULT);
         const label = isZh ? style.zh : style.en;
-        if (label && !seen.has(label)) {
-            seen.add(label);
-            out.push(label);
-        }
+        if (label) out.push(label);
     };
-    if (notesList.length) {
-        notesList.forEach((n) => {
-            const txt = String((n && n.note) || (typeof n === 'string' ? n : '')).trim();
-            if (!txt) return;
-            pushColor((n && n.color) || NOTE_COLOR_DEFAULT);
-        });
-    } else if (typeof entry.note === 'string' && entry.note.trim()) {
-        pushColor(entry.noteColor || (raw && raw.noteColor) || NOTE_COLOR_DEFAULT);
-    } else if (raw && typeof raw.note === 'string' && raw.note.trim()) {
-        pushColor(raw.noteColor || NOTE_COLOR_DEFAULT);
+    notesList.forEach((n) => {
+        const txt = String((n && n.note) || (typeof n === 'string' ? n : '')).replace(/\r?\n+/g, ' ').trim();
+        if (!txt) return;
+        const colorKey = (n && typeof n === 'object' && n.color)
+            ? n.color
+            : ((entry && entry.noteColor) || (raw && raw.noteColor) || NOTE_COLOR_DEFAULT);
+        pushNoteColor(txt, colorKey);
+    });
+    if (!out.length) {
+        const directObj = (entry && entry.note && typeof entry.note === 'object')
+            ? entry.note
+            : ((raw && raw.note && typeof raw.note === 'object') ? raw.note : null);
+        const direct = directObj
+            ? (directObj.note || '')
+            : ((entry && entry.note) || (raw && raw.note) || '');
+        const colorKey = (directObj && directObj.color)
+            || (entry && entry.noteColor)
+            || (raw && raw.noteColor)
+            || NOTE_COLOR_DEFAULT;
+        pushNoteColor(direct, colorKey);
     }
-    return out.join(', ');
+    return out.join(' ; ');
 }
 
 function formatTableRowCellCsvText(rowData, field, isZh) {
@@ -6059,12 +6096,14 @@ function formatTableRowCellCsvText(rowData, field, isZh) {
 
 function buildSearchTableCsv(visualRows, isZh) {
     const allCols = getActiveTableExportDataColumns();
-    const excluded = getSearchExportTableExcludedColsSet();
+    const excluded = getSearchExportTableExcludedColsSet(null, 'csv');
     let baseCols = allCols.filter(c => !excluded.has(c.field));
     if (!baseCols.length) baseCols = allCols;
     if (!baseCols.length) return '';
 
     const rows = Array.isArray(visualRows) ? visualRows : [];
+    const allColsHasUrl = allCols.some(c => c.field === 'url');
+    const urlExcludedByUser = excluded.has('url');
     const hasUrlCol = baseCols.some(c => c.field === 'url');
     const hasNonDomainRow = rows.some((row) => {
         const raw = (row && row.rawItem) || row;
@@ -6074,7 +6113,7 @@ function buildSearchTableCsv(visualRows, isZh) {
     const cols = [];
     baseCols.forEach((c) => {
         cols.push(c);
-        if (c.field === 'title' && !hasUrlCol && hasNonDomainRow) {
+        if (c.field === 'title' && !hasUrlCol && !allColsHasUrl && !urlExcludedByUser && hasNonDomainRow) {
             cols.push({ field: 'url', title: isZh ? '网址' : 'URL' });
         }
         if (c.field === 'note') {
@@ -6613,14 +6652,22 @@ async function handleSearchExportAction(actionType) {
         const blankSize = (typeof window.CanvasModule.getBlankNodeDefaultSize === 'function')
             ? window.CanvasModule.getBlankNodeDefaultSize()
             : { width: 320, height: 220 };
-        const pos = getCanvasViewportCenterForTemp(blankSize.width || 320, blankSize.height || 220);
+        let targetW = blankSize.width || 320;
+        let targetH = blankSize.height || 220;
+        if (context.isTableView) {
+            const visibleCols = getActiveTableExportDataColumns().filter(c => !getSearchExportTableExcludedColsSet(null, 'md').has(c.field));
+            const colCount = visibleCols.length || getActiveTableExportDataColumns().length || 4;
+            targetW = Math.min(680, Math.max(targetW, colCount * 115));
+            targetH = Math.min(460, Math.max(targetH, 130 + context.visualRows.length * 36));
+        }
+        const pos = getCanvasViewportCenterForTemp(targetW, targetH);
 
         hideSearchExportConfigPopover();
         hideTempSectionBubble(true);
         hideSearchResultsPanel();
         if (isSel) exitCanvasSearchSelectionMode({ silent: true });
 
-        const createdId = await window.CanvasModule.createMdNode(pos.x, pos.y, markdown);
+        const createdId = await window.CanvasModule.createMdNode(pos.x, pos.y, markdown, context.isTableView ? { width: targetW, height: targetH } : undefined);
         if (createdId) {
             await locateNewlyCreatedMdNode(createdId);
             showCanvasToastSafe(
@@ -7011,20 +7058,24 @@ function getOrCreateSearchExportConfigPopover() {
                     e.preventDefault();
                     e.stopPropagation();
                     const field = tableColBtn.getAttribute('data-table-col');
+                    const colFormat = currentExportConfigPopoverType === 'csv' ? 'csv' : 'md';
                     const allCols = getActiveTableExportDataColumns();
-                    const excluded = getSearchExportTableExcludedColsSet();
+                    const excluded = getSearchExportTableExcludedColsSet(null, colFormat);
                     const includedCount = allCols.filter(c => !excluded.has(c.field)).length;
                     if (!excluded.has(field)) {
                         if (includedCount <= 1) {
                             const isZh = (typeof currentLang !== 'undefined' ? currentLang : 'zh_CN') === 'zh_CN';
-                            showCanvasToastSafe(isZh ? 'Markdown 表格至少保留 1 列' : 'Keep at least 1 column', 'warning', 1400);
+                            const msg = isZh
+                                ? (colFormat === 'csv' ? 'CSV 表格至少保留 1 列' : 'Markdown 表格至少保留 1 列')
+                                : 'Keep at least 1 column';
+                            showCanvasToastSafe(msg, 'warning', 1400);
                             return;
                         }
                         excluded.add(field);
                     } else {
                         excluded.delete(field);
                     }
-                    saveSearchExportTableExcludedColsSet(excluded);
+                    saveSearchExportTableExcludedColsSet(excluded, null, colFormat);
                     renderSearchExportConfigPopoverBody();
                     return;
                 }
@@ -7032,7 +7083,8 @@ function getOrCreateSearchExportConfigPopover() {
                 if (selectAllColsBtn) {
                     e.preventDefault();
                     e.stopPropagation();
-                    saveSearchExportTableExcludedColsSet(new Set());
+                    const colFormat = currentExportConfigPopoverType === 'csv' ? 'csv' : 'md';
+                    saveSearchExportTableExcludedColsSet(new Set(), null, colFormat);
                     renderSearchExportConfigPopoverBody();
                     return;
                 }
@@ -7095,13 +7147,13 @@ function renderSearchExportConfigPopoverBody() {
     } else if (isTableView && currentExportConfigPopoverType === 'csv') {
         titleText = isZh ? 'CSV 表格 · 导出列选择' : 'CSV Table · Columns';
         const cols = getActiveTableExportDataColumns();
-        const excluded = getSearchExportTableExcludedColsSet();
+        const excluded = getSearchExportTableExcludedColsSet(null, 'csv');
         const selectedCount = cols.filter(c => !excluded.has(c.field)).length;
         const csvScopeNote = isZh
-            ? '注：导出文件自带 UTF-8 BOM（Excel 打开不乱码）；标签以行内颜色文字保留，备注自动附带独立「备注颜色」列，书签自动附带独立「网址」列；文件夹与域名不含内部子元素。'
-            : 'Note: Exported .csv includes UTF-8 BOM for Excel; tags keep inline color names, notes add a standalone Note Color column, bookmarks add a standalone URL column, and folders/domains exclude nested items.';
+            ? '注：导出文件自带 UTF-8 BOM（Excel 打开不乱码）；标签以行内颜色文字保留，勾选备注时自动附带独立「备注颜色」列（与备注顺序一一对应），文件夹与域名不含内部子元素。'
+            : 'Note: Exported .csv includes UTF-8 BOM for Excel; tags keep inline color names, Note includes an aligned Note Color column, and folders/domains exclude nested items.';
         bodyHtml = `
-            <div class="canvas-export-config-hint">${escapeHtml(isZh ? '与表格视图共享当前列序与排序，可按需勾选包含列：' : 'Shares current table column order & sort; toggle columns below:')}</div>
+            <div class="canvas-export-config-hint">${escapeHtml(isZh ? '与表格视图共享当前列序与排序，独立保存 CSV 勾选列：' : 'Shares current table column order & sort with independent CSV selection:')}</div>
             <div class="canvas-export-pills-wrap">
                 ${cols.map(c => {
                     const on = !excluded.has(c.field);
@@ -7117,7 +7169,7 @@ function renderSearchExportConfigPopoverBody() {
     } else if (isTableView) {
         titleText = isZh ? 'Markdown 表格 · 导出列选择' : 'Markdown Table · Columns';
         const cols = getActiveTableExportDataColumns();
-        const excluded = getSearchExportTableExcludedColsSet();
+        const excluded = getSearchExportTableExcludedColsSet(null, 'md');
         const selectedCount = cols.filter(c => !excluded.has(c.field)).length;
         const htmlColorOn = getSearchExportMdHtmlColorEnabled();
         const mdScopeNote = isZh
@@ -7417,9 +7469,12 @@ function getSearchTempBubbleScopeBadgeText(isZh, isSel) {
         const n = getSearchExportScopeCount('custom');
         return isZh ? `自定 (${n})` : `Custom (${n})`;
     }
-    const visibleAll = (typeof searchUiState !== 'undefined' && searchUiState && Array.isArray(searchUiState.resultAll))
-        ? searchUiState.resultAll.filter(r => r && (r.type === 'bookmark-group' || r.type === 'bookmark-item' || r.type === 'domain-group')).length
-        : 0;
+    let visibleAll = 0;
+    if (typeof collectScopedGridCandidatePool === 'function') {
+        visibleAll = collectScopedGridCandidatePool().length;
+    } else if (typeof searchUiState !== 'undefined' && searchUiState && Array.isArray(searchUiState.resultAll)) {
+        visibleAll = searchUiState.resultAll.filter(r => r && !r.domainChild && !r.isChild && (r.type === 'bookmark-group' || r.type === 'bookmark-item' || r.type === 'domain-group')).length;
+    }
     return isZh ? (visibleAll ? `全部 (${visibleAll})` : '全部') : (visibleAll ? `All (${visibleAll})` : 'All');
 }
 
@@ -7646,10 +7701,14 @@ function showTempSectionBubble(targetBtn, options = {}) {
                 e.preventDefault();
                 e.stopPropagation();
                 const input = bubble.querySelector('#canvasTempCustomInput');
-                const val = input ? parseInt(input.value, 10) : NaN;
+                const rawVal = input ? String(input.value || '').trim() : '';
+                const val = /^\d+$/.test(rawVal) ? parseInt(rawVal, 10) : NaN;
                 if (!Number.isFinite(val) || val <= 0) {
                     showCanvasToastSafe(langZh ? '请输入有效的正整数' : 'Enter a valid positive number', 'warning', 1600);
-                    if (input) input.focus();
+                    if (input) {
+                        input.focus();
+                        input.select();
+                    }
                     return;
                 }
                 canvasSearchExportScope = 'custom';
@@ -7675,11 +7734,19 @@ function showTempSectionBubble(targetBtn, options = {}) {
                 e.stopPropagation();
                 const customInput = bubble.querySelector('#canvasTempCustomInput');
                 const customWrap = bubble.querySelector('#canvasTempCustomInputWrap');
-                if (canvasSearchExportScope === 'custom' && customWrap && customWrap.classList.contains('visible') && customInput) {
-                    const parsed = parseInt(customInput.value, 10);
-                    if (Number.isFinite(parsed) && parsed > 0) {
-                        canvasSearchExportCustomCount = parsed;
+                if (!isCanvasSearchSelectionModeActive() && canvasSearchExportScope === 'custom' && customWrap && customWrap.classList.contains('visible') && customInput) {
+                    const rawVal = String(customInput.value || '').trim();
+                    const parsed = /^\d+$/.test(rawVal) ? parseInt(rawVal, 10) : NaN;
+                    if (!Number.isFinite(parsed) || parsed <= 0) {
+                        showCanvasToastSafe(langZh ? '请输入有效的正整数' : 'Enter a valid positive number', 'warning', 1600);
+                        customInput.focus();
+                        customInput.select();
+                        return;
                     }
+                    canvasSearchExportCustomCount = parsed;
+                    customWrap.classList.remove('visible');
+                    syncSearchTempBubbleScopeUi(bubble);
+                    repositionTempSectionBubble();
                 }
                 handleSearchExportAction(actionBtn.getAttribute('data-export-action'));
                 return;
@@ -7693,10 +7760,12 @@ function showTempSectionBubble(targetBtn, options = {}) {
             if (e.key === 'Enter') {
                 e.preventDefault();
                 e.stopPropagation();
-                const val = parseInt(customInput.value, 10);
+                const rawVal = String(customInput.value || '').trim();
+                const val = /^\d+$/.test(rawVal) ? parseInt(rawVal, 10) : NaN;
                 if (!Number.isFinite(val) || val <= 0) {
                     showCanvasToastSafe(langZh ? '请输入有效的正整数' : 'Enter a valid positive number', 'warning', 1600);
                     customInput.focus();
+                    customInput.select();
                     return;
                 }
                 canvasSearchExportScope = 'custom';
@@ -8587,7 +8656,14 @@ function getOrCreateGridDetailsBubble() {
                                 origText.textContent = (typeof currentLang !== 'undefined' && currentLang === 'zh_CN') ? '已复制！' : 'Copied!';
                                 setTimeout(() => { origText.textContent = old; }, 1500);
                             }
-                        }).catch(() => { });
+                        }).catch(() => {
+                            const origText = copyBtn.querySelector('span');
+                            if (origText) {
+                                const old = origText.textContent;
+                                origText.textContent = (typeof currentLang !== 'undefined' && currentLang === 'zh_CN') ? '复制失败' : 'Copy failed';
+                                setTimeout(() => { origText.textContent = old; }, 1500);
+                            }
+                        });
                     }
                     return;
                 }
