@@ -6225,6 +6225,113 @@ html[lang="en"] .canvas-zoom-indicator #zoomLocateBtn>span {
     margin: 4px 0;
 }
 
+/* 富文本 / 空白栏目 / 永久与临时栏目说明框 Markdown 表格样式（深浅色主题完整边框） */
+.md-canvas-text .canvas-md-table-wrap,
+.md-wysiwyg-editor .canvas-md-table-wrap,
+.permanent-section-tip .canvas-md-table-wrap {
+    width: 100%;
+    max-width: 100%;
+    overflow-x: auto;
+    margin: 6px 0;
+}
+
+.md-canvas-text table,
+.md-wysiwyg-editor table,
+.permanent-section-tip table,
+.tiptap.ProseMirror table {
+    width: 100%;
+    border-collapse: collapse;
+    border-spacing: 0;
+    margin: 6px 0;
+    font-size: 12px;
+    line-height: 1.45;
+    border: 1px solid rgba(15, 23, 42, 0.18);
+    border-radius: 4px;
+    white-space: normal;
+}
+
+.md-canvas-text .canvas-md-table-wrap > table,
+.md-wysiwyg-editor .canvas-md-table-wrap > table,
+.permanent-section-tip .canvas-md-table-wrap > table {
+    margin: 0;
+}
+
+.md-canvas-text th,
+.md-canvas-text td,
+.md-wysiwyg-editor th,
+.md-wysiwyg-editor td,
+.permanent-section-tip th,
+.permanent-section-tip td,
+.tiptap.ProseMirror th,
+.tiptap.ProseMirror td {
+    border: 1px solid rgba(15, 23, 42, 0.16);
+    padding: 5px 8px;
+    text-align: left;
+    vertical-align: top;
+    word-break: break-word;
+    min-width: 48px;
+}
+
+.md-canvas-text th p,
+.md-canvas-text td p,
+.md-wysiwyg-editor th p,
+.md-wysiwyg-editor td p,
+.permanent-section-tip th p,
+.permanent-section-tip td p,
+.tiptap.ProseMirror th p,
+.tiptap.ProseMirror td p {
+    margin: 0;
+}
+
+.md-canvas-text th,
+.md-wysiwyg-editor th,
+.permanent-section-tip th,
+.tiptap.ProseMirror th {
+    font-weight: 600;
+    background: rgba(15, 23, 42, 0.05);
+    color: var(--text-primary, #0f172a);
+}
+
+.md-canvas-text tbody tr:nth-child(even) td,
+.md-wysiwyg-editor tbody tr:nth-child(even) td,
+.permanent-section-tip tbody tr:nth-child(even) td,
+.tiptap.ProseMirror tbody tr:nth-child(even) td {
+    background: rgba(15, 23, 42, 0.02);
+}
+
+[data-theme="dark"] .md-canvas-text table,
+[data-theme="dark"] .md-wysiwyg-editor table,
+[data-theme="dark"] .permanent-section-tip table,
+[data-theme="dark"] .tiptap.ProseMirror table {
+    border-color: rgba(255, 255, 255, 0.22);
+}
+
+[data-theme="dark"] .md-canvas-text th,
+[data-theme="dark"] .md-canvas-text td,
+[data-theme="dark"] .md-wysiwyg-editor th,
+[data-theme="dark"] .md-wysiwyg-editor td,
+[data-theme="dark"] .permanent-section-tip th,
+[data-theme="dark"] .permanent-section-tip td,
+[data-theme="dark"] .tiptap.ProseMirror th,
+[data-theme="dark"] .tiptap.ProseMirror td {
+    border-color: rgba(255, 255, 255, 0.2);
+}
+
+[data-theme="dark"] .md-canvas-text th,
+[data-theme="dark"] .md-wysiwyg-editor th,
+[data-theme="dark"] .permanent-section-tip th,
+[data-theme="dark"] .tiptap.ProseMirror th {
+    background: rgba(255, 255, 255, 0.08);
+    color: var(--text-primary, #f1f5f9);
+}
+
+[data-theme="dark"] .md-canvas-text tbody tr:nth-child(even) td,
+[data-theme="dark"] .md-wysiwyg-editor tbody tr:nth-child(even) td,
+[data-theme="dark"] .permanent-section-tip tbody tr:nth-child(even) td,
+[data-theme="dark"] .tiptap.ProseMirror tbody tr:nth-child(even) td {
+    background: rgba(255, 255, 255, 0.03);
+}
+
 .md-canvas-text a,
 .md-wysiwyg-editor a {
     color: #2563eb;

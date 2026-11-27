@@ -17630,9 +17630,17 @@ function __sanitizeCanvasRichTextHtml(html) {
     const tpl = document.createElement('template');
     tpl.innerHTML = raw;
 
-    // Mermaid 渲染产物是纯视图层：还原为源码代码块（与只读视图渲染前完全一致），交互控件与报错徽章不入库
-    tpl.content.querySelectorAll('.mermaid-live-preview, .pele-diagram-toolbar, .pele-diagram-error-badge').forEach((el) => el.remove());
-    tpl.content.querySelectorAll('.mermaid-live-source-hidden').forEach((el) => el.classList.remove('mermaid-live-source-hidden'));
+    // Mermaid / Markdown 表格渲染外框与交互控件均为纯视图层：还原为纯净源码，交互控件与报错徽章不入库
+    tpl.content.querySelectorAll('.mermaid-live-preview, .table-live-preview, .pele-diagram-toolbar, .pele-diagram-error-badge').forEach((el) => el.remove());
+    tpl.content.querySelectorAll('.mermaid-live-source-hidden, .table-live-source-hidden').forEach((el) => {
+        el.classList.remove('mermaid-live-source-hidden', 'table-live-source-hidden');
+    });
+    tpl.content.querySelectorAll('.canvas-md-table-container, .canvas-md-table-wrap').forEach((wrap) => {
+        const innerTable = wrap.querySelector('table');
+        if (innerTable) {
+            wrap.replaceWith(innerTable);
+        }
+    });
     tpl.content.querySelectorAll('[data-mermaid-source]').forEach((el) => {
         const pre = document.createElement('pre');
         const code = document.createElement('code');
@@ -17866,8 +17874,48 @@ function __renderMarkdownToCanvasRichHtml(markdownText, options = {}) {
             listMode = '';
         };
 
-        lines.forEach((lineRaw) => {
-            const line = String(lineRaw || '');
+        const splitMdTableRow = (rowStr) => {
+            let s = String(rowStr || '').trim();
+            if (s.startsWith('|')) s = s.slice(1);
+            if (s.endsWith('|') && !s.endsWith('\\|')) s = s.slice(0, -1);
+            const cells = [];
+            let cur = '';
+            for (let k = 0; k < s.length; k++) {
+                if (s[k] === '\\' && k + 1 < s.length && s[k + 1] === '|') {
+                    cur += '|';
+                    k += 1;
+                } else if (s[k] === '|') {
+                    cells.push(cur.trim());
+                    cur = '';
+                } else {
+                    cur += s[k];
+                }
+            }
+            cells.push(cur.trim());
+            return cells;
+        };
+
+        const isMdTableSeparatorLine = (sepStr) => {
+            const t = String(sepStr || '').trim();
+            if (!t || !t.includes('-')) return false;
+            return /^\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)+\|?$/.test(t)
+                || /^\|\s*:?-{3,}:?\s*\|$/.test(t);
+        };
+
+        const parseMdTableAligns = (sepStr) => {
+            return splitMdTableRow(sepStr).map((cell) => {
+                const c = cell.trim();
+                const left = c.startsWith(':');
+                const right = c.endsWith(':');
+                if (left && right) return 'center';
+                if (right) return 'right';
+                if (left) return 'left';
+                return '';
+            });
+        };
+
+        for (let i = 0; i < lines.length; i++) {
+            const line = String(lines[i] || '');
             const trimmed = line.trim();
 
             if (/^```/.test(trimmed)) {
@@ -17880,18 +17928,52 @@ function __renderMarkdownToCanvasRichHtml(markdownText, options = {}) {
                     inCodeBlock = false;
                     codeLines.length = 0;
                 }
-                return;
+                continue;
             }
 
             if (inCodeBlock) {
                 codeLines.push(line);
-                return;
+                continue;
             }
 
             if (!trimmed) {
                 closeList();
                 html += '<div><br></div>';
-                return;
+                continue;
+            }
+
+            // GFM Markdown Table block: header line containing '|' + separator line '---'
+            if (trimmed.includes('|') && i + 1 < lines.length && isMdTableSeparatorLine(lines[i + 1])) {
+                closeList();
+                const headerCells = splitMdTableRow(line);
+                const aligns = parseMdTableAligns(lines[i + 1]);
+                const colCount = Math.max(headerCells.length, aligns.length);
+                let tableHtml = '<div class="canvas-md-table-wrap"><table><thead><tr>';
+                for (let c = 0; c < colCount; c++) {
+                    const alignAttr = aligns[c] ? ` style="text-align:${aligns[c]};"` : '';
+                    tableHtml += `<th${alignAttr}>${renderSafeHtmlToolSource(headerCells[c] || '')}</th>`;
+                }
+                tableHtml += '</tr></thead><tbody>';
+                i += 2;
+                while (i < lines.length) {
+                    const rowRaw = String(lines[i] || '');
+                    const rowTrim = rowRaw.trim();
+                    if (!rowTrim || !rowTrim.includes('|')) {
+                        i -= 1;
+                        break;
+                    }
+                    const rowCells = splitMdTableRow(rowRaw);
+                    tableHtml += '<tr>';
+                    for (let c = 0; c < colCount; c++) {
+                        const alignAttr = aligns[c] ? ` style="text-align:${aligns[c]};"` : '';
+                        tableHtml += `<td${alignAttr}>${renderSafeHtmlToolSource(rowCells[c] || '')}</td>`;
+                    }
+                    tableHtml += '</tr>';
+                    i += 1;
+                }
+                tableHtml += '</tbody></table></div>';
+                html += tableHtml;
+                continue;
             }
 
             const headingMatch = line.match(/^\s*(#{1,6})\s+(.+)$/);
@@ -17899,20 +17981,20 @@ function __renderMarkdownToCanvasRichHtml(markdownText, options = {}) {
                 closeList();
                 const level = Math.min(6, headingMatch[1].length);
                 html += `<h${level}>${renderSafeHtmlToolSource(headingMatch[2])}</h${level}>`;
-                return;
+                continue;
             }
 
             if (/^\s*(?:-{3,}|={3,}|\*{3,})\s*$/.test(line)) {
                 closeList();
                 html += '<hr>';
-                return;
+                continue;
             }
 
             const quoteMatch = line.match(/^\s*>\s?(.*)$/);
             if (quoteMatch) {
                 closeList();
                 html += `<blockquote>${renderSafeHtmlToolSource(quoteMatch[1])}</blockquote>`;
-                return;
+                continue;
             }
 
             const ulMatch = line.match(/^\s*[-*+]\s+(.+)$/);
@@ -17923,7 +18005,7 @@ function __renderMarkdownToCanvasRichHtml(markdownText, options = {}) {
                     listMode = 'ul';
                 }
                 html += `<li>${renderSafeHtmlToolSource(ulMatch[1])}</li>`;
-                return;
+                continue;
             }
 
             const olMatch = line.match(/^\s*\d+\.\s+(.+)$/);
@@ -17934,7 +18016,7 @@ function __renderMarkdownToCanvasRichHtml(markdownText, options = {}) {
                     listMode = 'ol';
                 }
                 html += `<li>${renderSafeHtmlToolSource(olMatch[1])}</li>`;
-                return;
+                continue;
             }
 
             closeList();
@@ -17942,7 +18024,7 @@ function __renderMarkdownToCanvasRichHtml(markdownText, options = {}) {
             html += /^<(?:center|p)\b/i.test(renderedLine.trim())
                 ? renderedLine
                 : `<div>${renderedLine}</div>`;
-        });
+        }
 
         if (inCodeBlock) {
             html += `<pre><code>${escapeHtml(codeLines.join('\n'))}</code></pre>`;
@@ -18324,11 +18406,11 @@ function __getCleanHtmlForStorage(editorEl) {
     targetRoot.querySelectorAll('br[data-md-auto-br]').forEach(el => {
         try { el.remove(); } catch (_) { }
     });
-    targetRoot.querySelectorAll('.mermaid-live-preview, .pele-diagram-toolbar, .pele-diagram-error-badge').forEach(el => {
+    targetRoot.querySelectorAll('.mermaid-live-preview, .table-live-preview, .pele-diagram-toolbar, .pele-diagram-error-badge').forEach(el => {
         try { el.remove(); } catch (_) { }
     });
-    targetRoot.querySelectorAll('.mermaid-live-source-hidden').forEach(el => {
-        try { el.classList.remove('mermaid-live-source-hidden'); } catch (_) { }
+    targetRoot.querySelectorAll('.mermaid-live-source-hidden, .table-live-source-hidden').forEach(el => {
+        try { el.classList.remove('mermaid-live-source-hidden', 'table-live-source-hidden'); } catch (_) { }
     });
     return targetRoot.innerHTML;
 }
@@ -19068,10 +19150,11 @@ function __selectCanvasMermaidDiagram(wrapper) {
     const existingToolbar = wrapper.querySelector('.pele-diagram-toolbar');
     if (existingToolbar) existingToolbar.remove();
 
+    const isMdTable = wrapper.hasAttribute('data-canvas-md-table');
     const toolbar = document.createElement('div');
     toolbar.className = 'pele-diagram-toolbar';
     toolbar.setAttribute('role', 'toolbar');
-    toolbar.setAttribute('aria-label', 'Mermaid 图表工具栏');
+    toolbar.setAttribute('aria-label', isMdTable ? 'Markdown 表格工具栏' : 'Mermaid 图表工具栏');
 
     ['pointerdown', 'mousedown', 'click', 'dblclick'].forEach((evt) => {
         toolbar.addEventListener(evt, (e) => {
@@ -19085,8 +19168,8 @@ function __selectCanvasMermaidDiagram(wrapper) {
     const previewBtn = document.createElement('button');
     previewBtn.type = 'button';
     previewBtn.className = 'pele-diagram-toolbar-btn pele-btn-preview';
-    previewBtn.title = '预览大图 (进入缩放微画布)';
-    previewBtn.setAttribute('aria-label', '预览大图');
+    previewBtn.title = isMdTable ? '大图查看表格 (进入缩放微画布)' : '预览大图 (进入缩放微画布)';
+    previewBtn.setAttribute('aria-label', isMdTable ? '大图查看表格' : '预览大图');
     previewBtn.innerHTML = PELE_ICON_PREVIEW_SVG;
     previewBtn.addEventListener('click', (e) => {
         e.preventDefault();
@@ -19095,12 +19178,12 @@ function __selectCanvasMermaidDiagram(wrapper) {
     });
     toolbar.appendChild(previewBtn);
 
-    // 2. 编辑源码（纯 SVG 图标，与标题栏按钮风格一致）
+    // 2. 编辑源码 / 编辑表格（纯 SVG 图标，与标题栏按钮风格一致）
     const editBtn = document.createElement('button');
     editBtn.type = 'button';
     editBtn.className = 'pele-diagram-toolbar-btn pele-btn-edit';
-    editBtn.title = '编辑源码 (进入卡片编辑)';
-    editBtn.setAttribute('aria-label', '编辑源码');
+    editBtn.title = isMdTable ? '编辑表格 (进入卡片编辑)' : '编辑源码 (进入卡片编辑)';
+    editBtn.setAttribute('aria-label', isMdTable ? '编辑表格' : '编辑源码');
     editBtn.innerHTML = PELE_ICON_EDIT_SVG;
     editBtn.addEventListener('click', (e) => {
         e.preventDefault();
@@ -19149,8 +19232,27 @@ function __focusTiptapMermaidCodeBlock(inst, target) {
     return true;
 }
 
+function __focusTiptapTableNode(inst, target) {
+    const doc = inst && inst.editor && inst.editor.state ? inst.editor.state.doc : null;
+    if (!doc || !target || !Number.isInteger(target.tableIndex) || target.tableIndex < 0) return false;
+    const candidates = [];
+    doc.descendants((pmNode, pos) => {
+        if (pmNode.type && pmNode.type.name === 'table') {
+            candidates.push({ pos });
+            return false;
+        }
+    });
+    const hit = candidates[target.tableIndex] || candidates[0] || null;
+    if (!hit) return false;
+    inst.editor.commands.focus(hit.pos + 1, { scrollIntoView: false });
+    return true;
+}
+
 function __focusTiptapAtEditTarget(inst, target) {
     if (!inst) return;
+    if (target && Number.isInteger(target.tableIndex) && target.tableIndex >= 0) {
+        try { if (__focusTiptapTableNode(inst, target)) return; } catch (_) { }
+    }
     if (target && typeof target.source === 'string' && target.source.trim()) {
         try { if (__focusTiptapMermaidCodeBlock(inst, target)) return; } catch (_) { }
     }
@@ -19181,16 +19283,24 @@ function __triggerDiagramParentEdit(wrapper) {
         ? wrapper.getBoundingClientRect()
         : null;
     const scrollParent = wrapper.closest('.md-canvas-editor, .temp-node-description, .permanent-section-tip') || wrapper.parentElement;
-    const mermaidBlocks = scrollParent
-        ? Array.from(scrollParent.querySelectorAll('.pele-diagram-container, pre > code[class*="mermaid" i]'))
+    const isMdTable = wrapper.hasAttribute('data-canvas-md-table');
+    const mermaidBlocks = (!isMdTable && scrollParent)
+        ? Array.from(scrollParent.querySelectorAll('.pele-diagram-container:not([data-canvas-md-table]), pre > code[class*="mermaid" i]'))
+        : [];
+    const tableBlocks = (isMdTable && scrollParent)
+        ? Array.from(scrollParent.querySelectorAll('.canvas-md-table-container, table')).filter((el) => {
+            if (el.tagName === 'TABLE' && el.closest('.canvas-md-table-container')) return false;
+            return true;
+        })
         : [];
 
     const editTarget = {
         coords: wrapperRect ? { left: wrapperRect.left + 24, top: wrapperRect.top + 24 } : null,
         offsetTop: wrapper.offsetTop || 0,
         scrollTop: scrollParent ? scrollParent.scrollTop : 0,
-        source: wrapper.getAttribute('data-mermaid-source') || '',
-        diagramIndex: mermaidBlocks.indexOf(wrapper)
+        source: isMdTable ? '' : (wrapper.getAttribute('data-mermaid-source') || ''),
+        diagramIndex: isMdTable ? -1 : mermaidBlocks.indexOf(wrapper),
+        tableIndex: isMdTable ? tableBlocks.indexOf(wrapper) : -1
     };
 
     __deselectCanvasMermaidDiagram(wrapper);
@@ -19315,8 +19425,9 @@ function __ensureCanvasMermaidLightboxOverlay() {
         overlay.addEventListener('contextmenu', (e) => {
             e.preventDefault();
         });
-        // 浮层内点击不转移焦点：从编辑态打开预览时，卡片/备注不会因失焦而退出编辑
+        // 浮层内点击不转移焦点：从编辑态打开预览时，卡片/备注不会因失焦而退出编辑（允许点击表格内的超链接）
         overlay.addEventListener('mousedown', (e) => {
+            if (e.target && e.target.closest && e.target.closest('a[href]')) return;
             e.preventDefault();
         });
         overlay.addEventListener('dragstart', (e) => {
@@ -19336,61 +19447,100 @@ function __ensureCanvasMermaidLightboxOverlay() {
 
 function __openCanvasMermaidLightbox(wrapper) {
     if (!wrapper) return;
-    const svg = wrapper.querySelector('svg');
-    if (!svg) return;
+    __deselectCanvasMermaidDiagram(wrapper);
+
+    const isTableLightbox = wrapper.hasAttribute('data-canvas-md-table');
+    const table = isTableLightbox ? wrapper.querySelector('table') : null;
+    const svg = !isTableLightbox ? wrapper.querySelector('svg') : null;
+    if (!svg && !table) return;
 
     const overlay = __ensureCanvasMermaidLightboxOverlay();
     const viewport = overlay.querySelector('.canvas-mermaid-lightbox-viewport');
     const content = overlay.querySelector('.canvas-mermaid-lightbox-content');
     const zoomDisplay = overlay.querySelector('.canvas-mermaid-lightbox-zoom-display');
 
-    __deselectCanvasMermaidDiagram(wrapper);
-
     content.innerHTML = '';
 
     // 核心画纸底板（Sheet），外层包裹 .pele-diagram-container 保证深浅色主题、高对比度徽章与字体无缝原生继承
     const sheet = document.createElement('div');
-    sheet.className = 'pele-diagram-container pele-lightbox-sheet';
-    const clonedSvg = svg.cloneNode(true);
-    clonedSvg.classList.add('pele-lightbox-cloned-svg');
-    sheet.appendChild(clonedSvg);
-    content.appendChild(sheet);
+    sheet.className = isTableLightbox
+        ? 'pele-diagram-container pele-lightbox-sheet pele-lightbox-table-sheet'
+        : 'pele-diagram-container pele-lightbox-sheet';
 
-    let svgW = 800;
-    let svgH = 600;
+    let sheetTotalW = 896;
+    let sheetTotalH = 672;
 
-    if (clonedSvg.viewBox && clonedSvg.viewBox.baseVal && clonedSvg.viewBox.baseVal.width > 0) {
-        svgW = clonedSvg.viewBox.baseVal.width;
-        svgH = clonedSvg.viewBox.baseVal.height;
-    } else {
-        const vbAttr = clonedSvg.getAttribute && clonedSvg.getAttribute('viewBox');
-        if (vbAttr) {
-            const parts = vbAttr.trim().split(/[\s,]+/).map(Number);
-            if (parts.length === 4 && parts[2] > 0 && parts[3] > 0) {
-                svgW = parts[2];
-                svgH = parts[3];
-            }
+    if (svg) {
+        const clonedSvg = svg.cloneNode(true);
+        clonedSvg.classList.add('pele-lightbox-cloned-svg');
+        sheet.appendChild(clonedSvg);
+        content.appendChild(sheet);
+
+        let svgW = 800;
+        let svgH = 600;
+
+        if (clonedSvg.viewBox && clonedSvg.viewBox.baseVal && clonedSvg.viewBox.baseVal.width > 0) {
+            svgW = clonedSvg.viewBox.baseVal.width;
+            svgH = clonedSvg.viewBox.baseVal.height;
         } else {
-            const attrW = parseFloat(clonedSvg.getAttribute && clonedSvg.getAttribute('width'));
-            const attrH = parseFloat(clonedSvg.getAttribute && clonedSvg.getAttribute('height'));
-            if (attrW > 0 && attrH > 0) {
-                svgW = attrW;
-                svgH = attrH;
-            } else if (svg.clientWidth > 0 && svg.clientHeight > 0) {
-                svgW = svg.clientWidth;
-                svgH = svg.clientHeight;
+            const vbAttr = clonedSvg.getAttribute && clonedSvg.getAttribute('viewBox');
+            if (vbAttr) {
+                const parts = vbAttr.trim().split(/[\s,]+/).map(Number);
+                if (parts.length === 4 && parts[2] > 0 && parts[3] > 0) {
+                    svgW = parts[2];
+                    svgH = parts[3];
+                }
+            } else {
+                const attrW = parseFloat(clonedSvg.getAttribute && clonedSvg.getAttribute('width'));
+                const attrH = parseFloat(clonedSvg.getAttribute && clonedSvg.getAttribute('height'));
+                if (attrW > 0 && attrH > 0) {
+                    svgW = attrW;
+                    svgH = attrH;
+                } else if (svg.clientWidth > 0 && svg.clientHeight > 0) {
+                    svgW = svg.clientWidth;
+                    svgH = svg.clientHeight;
+                }
             }
         }
+
+        clonedSvg.style.maxWidth = 'none';
+        clonedSvg.style.maxHeight = 'none';
+        clonedSvg.style.width = `${svgW}px`;
+        clonedSvg.style.height = `${svgH}px`;
+
+        // 画纸左右 48px*2、上下 36px*2 留白
+        sheetTotalW = svgW + 96;
+        sheetTotalH = svgH + 72;
+    } else if (table) {
+        const clonedTable = table.cloneNode(true);
+        clonedTable.classList.add('pele-lightbox-cloned-table');
+        clonedTable.removeAttribute('style');
+        clonedTable.querySelectorAll('colgroup').forEach((cg) => cg.remove());
+        clonedTable.querySelectorAll('th, td').forEach((cell) => {
+            cell.removeAttribute('colwidth');
+            if (cell.style && cell.style.width) cell.style.width = '';
+            if (cell.style && cell.style.minWidth) cell.style.minWidth = '';
+        });
+        clonedTable.querySelectorAll('a[href]').forEach((a) => {
+            a.setAttribute('target', '_blank');
+            a.setAttribute('rel', 'noopener noreferrer');
+        });
+        sheet.appendChild(clonedTable);
+        content.appendChild(sheet);
+        // 初始占位，实际尺寸会在 overlay 激活后由 refreshTableSheetBounds 动态读取真实渲染宽高
+        sheetTotalW = Math.max(640, (table.scrollWidth || table.offsetWidth || 720) + 64);
+        sheetTotalH = Math.max(240, (table.scrollHeight || table.offsetHeight || 360) + 56);
     }
 
-    clonedSvg.style.maxWidth = 'none';
-    clonedSvg.style.maxHeight = 'none';
-    clonedSvg.style.width = `${svgW}px`;
-    clonedSvg.style.height = `${svgH}px`;
-
-    // 画纸左右 48px*2、上下 36px*2 留白
-    const sheetTotalW = svgW + 96;
-    const sheetTotalH = svgH + 72;
+    const refreshTableSheetBounds = () => {
+        if (!isTableLightbox) return;
+        const sw = sheet.offsetWidth || sheet.scrollWidth;
+        const sh = sheet.offsetHeight || sheet.scrollHeight;
+        if (sw > 0 && sh > 0) {
+            sheetTotalW = sw;
+            sheetTotalH = sh;
+        }
+    };
 
     let scale = 1;
     let translateX = 0;
@@ -19668,6 +19818,7 @@ function __openCanvasMermaidLightbox(wrapper) {
 
     const fitToView = (animate = true) => {
         cancelAllZoomAnimations();
+        refreshTableSheetBounds();
         const vpRect = (viewport.getBoundingClientRect && viewport.getBoundingClientRect()) || {};
         const vpW = vpRect.width || (typeof window !== 'undefined' ? window.innerWidth : 1000) || 1000;
         const vpH = vpRect.height || (typeof window !== 'undefined' ? window.innerHeight : 800) || 800;
@@ -19677,7 +19828,8 @@ function __openCanvasMermaidLightbox(wrapper) {
         const availH = Math.max(200, vpH - marginY * 2);
 
         const fitScale = Math.min(availW / sheetTotalW, availH / sheetTotalH);
-        const targetS = Math.max(0.15, Math.min(5.0, fitScale));
+        const maxFitScale = isTableLightbox ? 1.15 : 5.0;
+        const targetS = Math.max(0.15, Math.min(maxFitScale, fitScale));
         const targetX = (vpW - sheetTotalW * targetS) / 2;
         const targetY = (vpH - sheetTotalH * targetS) / 2;
 
@@ -19693,6 +19845,7 @@ function __openCanvasMermaidLightbox(wrapper) {
 
     const resetToActual = () => {
         cancelAllZoomAnimations();
+        refreshTableSheetBounds();
         const vpRect = (viewport.getBoundingClientRect && viewport.getBoundingClientRect()) || {};
         const vpW = vpRect.width || (typeof window !== 'undefined' ? window.innerWidth : 1000) || 1000;
         const vpH = vpRect.height || (typeof window !== 'undefined' ? window.innerHeight : 800) || 800;
@@ -19728,10 +19881,20 @@ function __openCanvasMermaidLightbox(wrapper) {
     __updateCanvasMermaidLightboxHint(overlay);
 
     sheet.setAttribute('draggable', 'false');
-    clonedSvg.setAttribute('draggable', 'false');
+    const lightboxTarget = sheet.querySelector('.pele-lightbox-cloned-svg, .pele-lightbox-cloned-table');
+    if (lightboxTarget) {
+        lightboxTarget.setAttribute('draggable', 'false');
+    }
 
     // 打开时无缝自适应居中，无需动画滑动延迟
     fitToView(false);
+    if (isTableLightbox && typeof requestAnimationFrame === 'function') {
+        requestAnimationFrame(() => {
+            if (overlay.classList.contains('active')) {
+                fitToView(false);
+            }
+        });
+    }
 
     if (overlay.__cleanupListeners) {
         overlay.__cleanupListeners();
@@ -19763,7 +19926,7 @@ function __openCanvasMermaidLightbox(wrapper) {
             helpPopover.style.display = 'none';
             if (helpBtn) helpBtn.classList.remove('active');
         }
-        if (e.target && e.target.closest && e.target.closest('.canvas-mermaid-lightbox-header, button, input, select, textarea')) return;
+        if (e.target && e.target.closest && e.target.closest('.canvas-mermaid-lightbox-header, button, input, select, textarea, a[href]')) return;
         // 支持左键 (0)、中键 (1)、Mac Ctrl+单击/右键 (2)
         if (e.button !== undefined && e.button !== 0 && e.button !== 1 && e.button !== 2) return;
 
@@ -20338,9 +20501,95 @@ function renderCanvasMermaidDiagrams(containerEl) {
     });
 }
 
+function enhanceCanvasMarkdownTables(containerEl) {
+    if (!containerEl || typeof containerEl.querySelectorAll !== 'function') return;
+    const isElementEditable = (el) => {
+        let curr = el;
+        while (curr && curr.nodeType === 1) {
+            if (curr.contentEditable === 'true' || (curr.getAttribute && curr.getAttribute('contenteditable') === 'true') || curr.__tiptapInstance) {
+                return true;
+            }
+            if (curr === containerEl) break;
+            curr = curr.parentElement;
+        }
+        return false;
+    };
+
+    const tables = Array.from(containerEl.querySelectorAll('table'));
+    tables.forEach((tableEl) => {
+        if (!tableEl || isElementEditable(tableEl)) return;
+        if (tableEl.closest('.pele-lightbox-sheet')) return;
+
+        let wrapper = tableEl.closest('.canvas-md-table-container');
+        if (!wrapper) {
+            const existingWrap = tableEl.closest('.canvas-md-table-wrap');
+            if (existingWrap && existingWrap.parentNode) {
+                wrapper = existingWrap;
+                wrapper.classList.add('pele-diagram-container', 'canvas-md-table-container');
+            } else if (tableEl.parentNode) {
+                wrapper = document.createElement('div');
+                wrapper.className = 'canvas-md-table-wrap pele-diagram-container canvas-md-table-container';
+                tableEl.parentNode.insertBefore(wrapper, tableEl);
+                wrapper.appendChild(tableEl);
+            }
+        }
+        if (!wrapper) return;
+
+        // 独立横向滚动容器：横向滚宽表格时，左上角悬浮三键工具栏保持固定在可视区域不滚出视野
+        if (!tableEl.parentElement || !tableEl.parentElement.classList.contains('canvas-md-table-scroll')) {
+            const scrollBox = document.createElement('div');
+            scrollBox.className = 'canvas-md-table-scroll';
+            if (tableEl.parentNode) {
+                tableEl.parentNode.insertBefore(scrollBox, tableEl);
+                scrollBox.appendChild(tableEl);
+            }
+        }
+
+        wrapper.setAttribute('data-canvas-md-table', '1');
+        if (wrapper.__canvasMdTableBound) return;
+        wrapper.__canvasMdTableBound = true;
+
+        wrapper.querySelectorAll('a[href]').forEach((a) => {
+            a.setAttribute('target', '_blank');
+            a.setAttribute('rel', 'noopener noreferrer');
+        });
+
+        wrapper.addEventListener('pointerdown', (e) => {
+            if (e.target && e.target.closest && e.target.closest('.pele-diagram-toolbar, button, a, input')) {
+                return;
+            }
+            e.stopPropagation();
+        });
+        wrapper.addEventListener('mousedown', (e) => {
+            if (e.target && e.target.closest && e.target.closest('.pele-diagram-toolbar, button, a, input')) {
+                return;
+            }
+            e.stopPropagation();
+        });
+        wrapper.addEventListener('dblclick', (e) => {
+            if (e.target && e.target.closest && e.target.closest('.pele-diagram-toolbar, button, a, input')) {
+                return;
+            }
+            e.preventDefault();
+            e.stopPropagation();
+            __triggerDiagramParentEdit(wrapper);
+        });
+        wrapper.addEventListener('click', (e) => {
+            if (e.target && e.target.closest && e.target.closest('.pele-diagram-toolbar, button, a, input')) {
+                return;
+            }
+            e.preventDefault();
+            e.stopPropagation();
+            // 单击持续保持选中态与三键工具栏；双击或点「编辑表格」再进入编辑
+            __selectCanvasMermaidDiagram(wrapper);
+        });
+    });
+}
+
 function __postProcessCanvasObservationDom(containerEl) {
     if (!containerEl) return;
     try { renderCanvasMermaidDiagrams(containerEl); } catch (_) { }
+    try { enhanceCanvasMarkdownTables(containerEl); } catch (_) { }
     try { __applyHeadingCollapse(containerEl); } catch (_) { }
 }
 

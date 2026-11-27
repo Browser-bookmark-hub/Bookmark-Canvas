@@ -5363,6 +5363,131 @@ html.side-panel-mode .perf-tri-state button {
     box-shadow: 0 28px 72px rgba(0, 0, 0, 0.65), 0 6px 24px rgba(0, 0, 0, 0.4);
 }
 
+/* Markdown 表格复用 Mermaid 管线：卡片内容器与全屏微画布表格底板 */
+.pele-diagram-container.canvas-md-table-container {
+    display: block;
+    justify-content: flex-start;
+    align-items: stretch;
+    padding: 0;
+    margin: 6px 0;
+    background-color: transparent;
+    border-radius: 4px;
+    overflow: visible;
+}
+
+.pele-diagram-container.canvas-md-table-container > .canvas-md-table-scroll {
+    width: 100%;
+    max-width: 100%;
+    overflow-x: auto;
+    overflow-y: visible;
+}
+
+.permanent-section-tip .pele-diagram-container.canvas-md-table-container > .canvas-md-table-scroll,
+.temp-node-description .pele-diagram-container.canvas-md-table-container > .canvas-md-table-scroll {
+    max-height: 220px;
+    overflow-y: auto;
+}
+
+.permanent-section-tip .pele-diagram-container.canvas-md-table-container,
+.temp-node-description .pele-diagram-container.canvas-md-table-container {
+    max-height: none;
+    overflow: visible;
+}
+
+[data-theme="dark"] .pele-diagram-container.canvas-md-table-container {
+    background-color: transparent;
+}
+
+.pele-diagram-container.canvas-md-table-container.pele-selected {
+    outline: 2px solid var(--accent-primary, #1877f2) !important;
+    outline-offset: 2px;
+    border-radius: 6px;
+}
+
+.canvas-mermaid-lightbox-content .pele-lightbox-table-sheet {
+    display: block !important;
+    width: max-content !important;
+    min-width: 640px !important;
+    max-width: 1480px !important;
+    overflow: visible !important;
+    padding: 24px 28px !important;
+    text-align: left;
+    color: var(--text-primary, #0f172a);
+}
+
+[data-theme="dark"] .canvas-mermaid-lightbox-content .pele-lightbox-table-sheet {
+    color: var(--text-primary, #e4e6eb);
+}
+
+.canvas-mermaid-lightbox-content table.pele-lightbox-cloned-table {
+    display: table !important;
+    width: max-content !important;
+    min-width: 100% !important;
+    max-width: 1424px !important;
+    border-collapse: collapse;
+    border-spacing: 0;
+    margin: 0;
+    font-size: 13px;
+    line-height: 1.5;
+    border: 1px solid rgba(15, 23, 42, 0.18);
+    white-space: normal;
+}
+
+.canvas-mermaid-lightbox-content table.pele-lightbox-cloned-table th,
+.canvas-mermaid-lightbox-content table.pele-lightbox-cloned-table td {
+    border: 1px solid rgba(15, 23, 42, 0.16);
+    padding: 7px 12px;
+    text-align: left;
+    vertical-align: top;
+    word-break: break-word;
+    max-width: 420px;
+}
+
+.canvas-mermaid-lightbox-content table.pele-lightbox-cloned-table th p,
+.canvas-mermaid-lightbox-content table.pele-lightbox-cloned-table td p {
+    margin: 0 !important;
+}
+
+.canvas-mermaid-lightbox-content table.pele-lightbox-cloned-table th {
+    font-weight: 600;
+    background: rgba(15, 23, 42, 0.05);
+    color: var(--text-primary, #0f172a);
+    white-space: nowrap;
+}
+
+.canvas-mermaid-lightbox-content table.pele-lightbox-cloned-table tbody tr:nth-child(even) td {
+    background: rgba(15, 23, 42, 0.02);
+}
+
+.canvas-mermaid-lightbox-content table.pele-lightbox-cloned-table a[href] {
+    color: #2563eb;
+    text-decoration: underline;
+    cursor: pointer !important;
+    pointer-events: auto !important;
+}
+
+[data-theme="dark"] .canvas-mermaid-lightbox-content table.pele-lightbox-cloned-table {
+    border-color: rgba(255, 255, 255, 0.22);
+}
+
+[data-theme="dark"] .canvas-mermaid-lightbox-content table.pele-lightbox-cloned-table th,
+[data-theme="dark"] .canvas-mermaid-lightbox-content table.pele-lightbox-cloned-table td {
+    border-color: rgba(255, 255, 255, 0.2);
+}
+
+[data-theme="dark"] .canvas-mermaid-lightbox-content table.pele-lightbox-cloned-table th {
+    background: rgba(255, 255, 255, 0.08);
+    color: var(--text-primary, #f1f5f9);
+}
+
+[data-theme="dark"] .canvas-mermaid-lightbox-content table.pele-lightbox-cloned-table tbody tr:nth-child(even) td {
+    background: rgba(255, 255, 255, 0.03);
+}
+
+[data-theme="dark"] .canvas-mermaid-lightbox-content table.pele-lightbox-cloned-table a[href] {
+    color: #60a5fa;
+}
+
 .canvas-mermaid-lightbox-content svg.pele {
     display: block;
     max-width: none !important;
@@ -5406,16 +5531,19 @@ html.side-panel-mode .perf-tri-state button {
 }
 
 
-/* Mermaid 编辑态实时预览：光标不在代码块内时隐藏源码、原位显示渲染图；点击图进入源码 */
-.ProseMirror pre.mermaid-live-source-hidden {
+/* Mermaid / Markdown 表格编辑态实时预览：光标不在块内时隐藏源码、原位显示预览；点击保持选中，双击/编辑/方向键进入编辑 */
+.ProseMirror pre.mermaid-live-source-hidden,
+.ProseMirror .table-live-source-hidden {
     display: none !important;
 }
 
-.ProseMirror .mermaid-live-preview {
-    cursor: text;
+.ProseMirror .mermaid-live-preview,
+.ProseMirror .table-live-preview {
+    cursor: default;
 }
 
-.ProseMirror .mermaid-live-preview:hover {
+.ProseMirror .mermaid-live-preview:hover,
+.ProseMirror .table-live-preview:hover {
     outline: 1px dashed var(--section-color, var(--accent-primary, #1877f2));
     outline-offset: -1px;
 }

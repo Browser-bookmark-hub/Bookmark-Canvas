@@ -6981,14 +6981,23 @@ html.side-panel-mode .canvas-bookmark-type-toggle.is-domain-active .canvas-bookm
 }
 
 .canvas-export-row-title-group {
-    display: inline-flex;
+    display: flex;
     align-items: center;
-    gap: 5px;
+    justify-content: flex-start;
+    gap: 6px;
     min-width: 0;
+    flex: 1;
 }
 
 .canvas-export-row-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 16px;
+    height: 16px;
     font-size: 12px;
+    line-height: 1;
+    text-align: center;
     flex-shrink: 0;
 }
 
@@ -7000,10 +7009,15 @@ html.side-panel-mode .canvas-bookmark-type-toggle.is-domain-active .canvas-bookm
     color: #0ea5e9;
 }
 
+.canvas-export-row-icon.is-csv {
+    color: #16a34a;
+}
+
 .canvas-export-row-label {
     font-size: 12px;
     font-weight: 500;
     color: var(--text-primary);
+    text-align: left;
     white-space: nowrap;
 }
 
