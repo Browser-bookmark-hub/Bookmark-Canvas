@@ -4406,34 +4406,32 @@ body.canvas-popover-active .md-align-popover {
     box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3), 0 0 0 4px rgba(231, 76, 60, 0.15);
 }
 
-/* ==================== 批量操作面板次级提示徽标（模版） ==================== */
+/* ==================== 批量操作面板次级提示徽标（模版）—— 中性灰样式 ==================== */
+/* 高度必须不超过面板项文字行（横向布局 11px×1.2≈13.2px），否则作为弹性子项会把整行撑高、
+   破坏按钮等高——右键菜单文字行较高无此问题，故紧凑化只作用于批量面板 */
 .batch-action-panel .context-menu-item .sub-badge {
     display: inline-block;
     margin-left: 6px;
-    padding: 1px 6px;
-    border-radius: 10px;
+    padding: 1px 5px;
+    border-radius: 7px;
     font-size: 10px;
-    line-height: 1.4;
-    background: rgba(37, 99, 235, 0.15);
-    color: var(--accent-primary);
-    cursor: pointer;
-    user-select: none;
-    font-weight: 500;
+    line-height: 1.1;
+    background: var(--bg-tertiary, rgba(0, 0, 0, 0.06));
+    color: var(--text-secondary);
 }
 
 [data-theme="dark"] .batch-action-panel .context-menu-item .sub-badge {
-    background: rgba(96, 165, 250, 0.2);
-    color: #60a5fa;
+    background: rgba(255, 255, 255, 0.08);
 }
 
-.batch-action-panel .context-menu-item .sub-badge:hover {
-    background: var(--accent-primary);
-    color: white !important;
+.batch-action-panel .context-menu-item .sub-badge[data-sub-action] {
+    cursor: pointer;
+    user-select: none;
 }
 
-[data-theme="dark"] .batch-action-panel .context-menu-item .sub-badge:hover {
-    background: #60a5fa;
-    color: #0f172a !important;
+.batch-action-panel .context-menu-item .sub-badge[data-sub-action]:hover {
+    background: var(--accent-light, rgba(0, 0, 0, 0.08));
+    color: var(--accent-primary, var(--text-primary));
 }
 
 /* 布局调整：支持徽标在右侧对齐 */
