@@ -104,6 +104,7 @@ https://raw.githubusercontent.com/Browser-bookmark-hub/Bookmark-Canvas/main/Book
 
 - [x] 🔄 **设置分离与伴随上下文输出（半✅ 阶段性进展）**：已支持一键复制侧边栏锚点视野（`visibleRange`，`type: "bookmark-canvas-anchor"`）；后续规划独立 `setting.json` 持久化，以及按需导出只读「时空上下文」（访问热度、锚点视野、置顶/折叠状态），赋能 [Bookmark Research](https://github.com/Browser-bookmark-hub/Bookmark-Research) 且保持核心 `.canvas`/`.json` 数据纯净。
 - [x] 🔄 **性能与内存架构演进（阶段性进展）**：已完成大树懒加载、强制回流治理、低细节降级与视野外 DOM 虚拟化；后续研究「壳肉分离」（按视口按需加载 `bcs:section` 与释放 JS 内存）及低细节缩放阈值滞回防闪烁。详见 [`../路线图与架构演进思考.md`](../%E8%B7%AF%E7%BA%BF%E5%9B%BE%E4%B8%8E%E6%9E%B6%E6%9E%84%E6%BC%94%E8%BF%9B%E6%80%9D%E8%80%83.md)。
+- [ ] **存储协议与创建时间溯源演进**：临时栏目 schema 升级已在实验分支沉淀验证性参考实现（主分支维持妥协八不动）；画布元素（空白卡、卡片组、连接线）创建时间溯源倾向外挂账本而非格式内嵌字段，须经导入导出保真评审。详见 [`../路线图与架构演进思考.md`](../%E8%B7%AF%E7%BA%BF%E5%9B%BE%E4%B8%8E%E6%9E%B6%E6%9E%84%E6%BC%94%E8%BF%9B%E6%80%9D%E8%80%83.md)。
 - [ ] **语言增加与界面适配**：在简中/英文外继续补齐更多语言文案与排版测试（翻译 README 可放于 [`./`](./)）。详见 [`../限制与妥协.md`](../%E9%99%90%E5%88%B6%E4%B8%8E%E5%A6%A5%E5%8D%8F.md)。
 - [ ] **限制、妥协与外部变化跟踪**：坚持范围边界（不做附件管理器或第二个 Obsidian），并持续跟踪 Chrome / Edge 书签 API、GitHub 哈希规范及浏览器协同能力变化。见 [`../限制与妥协.md`](../%E9%99%90%E5%88%B6%E4%B8%8E%E5%A6%A5%E5%8D%8F.md) 与 [`../后续跟踪-浏览器根模型与GitHub哈希.md`](../%E5%90%8E%E7%BB%AD%E8%B7%9F%E8%B8%AA-%E6%B5%8F%E8%A7%88%E5%99%A8%E6%A0%B9%E6%A8%A1%E5%9E%8B%E4%B8%8EGitHub%E5%93%88%E5%B8%8C.md)。
 

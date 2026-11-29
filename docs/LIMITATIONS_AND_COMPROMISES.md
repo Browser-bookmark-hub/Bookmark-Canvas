@@ -319,3 +319,22 @@ In the bookmark ecosystem, [Bookmark Record and Recommend](https://github.com/Br
 
 
 
+
+### 10. Full in-memory residency of JS state; no viewport-driven memory paging for heavy users yet
+
+❌ **Main-branch deliberate compromise: off-screen content is only lazy-loaded, virtualized, and detail-degraded at the DOM layer. The JS memory layer still reads every `bcs:section:<id>` shard at startup and keeps it resident; viewport-driven memory paging for heavy users (very large canvases) is deliberately not implemented yet.**
+
+#### Current boundary
+
+- The DOM layer already supports viewport virtualization and low-detail pruning (`lowDetailDomPruned`), so first paint and interaction stay fast for typical canvas sizes;
+- However, the JS memory layer reads all shards upfront during the startup pipeline in `storageBCS_core.js`, with all `items` resident in memory by default. Memory usage grows linearly with content volume — for heavy users, loading everything at once is "fast" but can easily exhaust available memory;
+- This is a **deliberately accepted** boundary: the product is not designed for heavy users at this stage.
+
+#### Why memory paging is not done now
+
+- Viewport-driven memory paging involves a chain of high-risk coordinated changes: save guards ensuring "unloaded shards never overwrite disk", refactoring over a hundred synchronous iteration sites over `CanvasState.tempSections` (fallback saves, search slicing, directory tree, provenance, exports), and routing cross-section global queries to the index layer. Pushing this prematurely costs far more stability than it gains;
+- As with Compromise 8, we prefer an explicit, honest boundary over importing irreversible breakage risk into production.
+
+#### Evolution direction
+
+Tracked in the roadmap as "shell-vs-payload memory separation" (`bcs:canvas` shell summaries, viewport-driven `items` paging, off-screen hibernation returning memory to GC, global queries consolidated into IndexedDB indexes). See [ROADMAP_AND_ARCHITECTURE_OUTLOOK.md](ROADMAP_AND_ARCHITECTURE_OUTLOOK.md).
