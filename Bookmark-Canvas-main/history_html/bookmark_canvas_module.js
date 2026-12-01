@@ -125,6 +125,7 @@ const CanvasState = {
         zoomDeltaTimer: null,
         lastZoomInputMode: 'wheel',
         lastZoomInputTime: 0,
+        lastSignatureTime: 0,
         isPinchGestureActive: false,
         gestureEventsSupported: false,
         // 触摸板横向滚动防误触状态
@@ -2404,7 +2405,7 @@ const SCROLLING_ZOOM_SPEED_BOOST = 1.35;
 const TRACKPAD_ZOOM_RATE_MIN = 0.4;
 const TRACKPAD_ZOOM_RATE_MAX = 3.0;
 const TRACKPAD_ZOOM_RATE_DEFAULT = 1.0;
-const CANVAS_PAN_RATE_MIN = 0.4;
+const CANVAS_PAN_RATE_MIN = 0.1;
 const CANVAS_PAN_RATE_MAX = 3.0;
 const CANVAS_PAN_RATE_DEFAULT = 1.0;
 const TRACKPAD_ZOOM_BASE_SENSITIVITY = 0.012;
@@ -2431,16 +2432,20 @@ const ZOOM_INPUT_MODE_STICKY_MS = 180;
 const ZOOM_INPUT_CTRL_SYNTH_PINCH_DELTA_MAX = 6;
 const DISCRETE_WHEEL_EVENT_DELTA_MIN = 24;
 const CANVAS_WHEEL_LINE_PIXEL = 12;
-const WINDOWS_LINUX_WHEEL_PAN_SPEED_FACTOR = 0.5;
+const WINDOWS_LINUX_WHEEL_PAN_SPEED_FACTOR = 0.45;
+const MAC_WHEEL_PAN_SPEED_FACTOR = 0.5;
 const WINDOWS_LINUX_WHEEL_PAN_MAX_PER_FRAME = 160;
 const WINDOWS_LINUX_WHEEL_PAN_PUMP_MIN_RESIDUAL = 0.35;
 const WINDOWS_LINUX_WHEEL_PAN_EXPONENTIAL_DRAIN = 0.14;
+const WHEEL_PAN_PUMP_DECAY_TAU_MS = 56;
+const WHEEL_PAN_PUMP_MAX_DT_MS = 32;
 const WINDOWS_LINUX_WHEEL_ZOOM_MAX_FACTOR_PER_FRAME = 1.10;
 const WINDOWS_LINUX_WHEEL_ZOOM_PUMP_SPEED = 0.001;
 
 let winWheelPanAccumX = 0;
 let winWheelPanAccumY = 0;
 let winWheelPanPumpFrame = null;
+let winWheelPanPumpLastAt = 0;
 
 let winWheelZoomAccumDelta = 0;
 let winWheelZoomPumpFrame = null;
@@ -36266,16 +36271,77 @@ function __getCanvasWheelPanTailCompensation(axis) {
     return __getCanvasPanTailCompensation(rate);
 }
 
+function __isMacDiscretePanWheelEvent(event) {
+    if (!CANVAS_RUNTIME_PLATFORM.isMac || !event) return false;
+    const mode = Number(event.deltaMode);
+    if (mode === 1 || mode === 2) return true;
+    if (mode !== 0) return false;
+
+    const absDeltaX = Math.abs(Number(event.deltaX) || 0);
+    const absDeltaY = Math.abs(Number(event.deltaY) || 0);
+    const primaryDelta = absDeltaY > 0 ? absDeltaY : absDeltaX;
+    if (!Number.isFinite(primaryDelta) || primaryDelta <= 0) return false;
+
+    const singleAxis = (absDeltaX === 0 && absDeltaY > 0) || (absDeltaY === 0 && absDeltaX > 0);
+    const isInteger = Number.isInteger(absDeltaX) && Number.isInteger(absDeltaY);
+    if (!singleAxis || !isInteger) return false;
+
+    if (primaryDelta >= DISCRETE_WHEEL_EVENT_DELTA_MIN) return true;
+
+    const axisWheelDelta = absDeltaY > 0
+        ? Math.abs(Number(event.wheelDeltaY) || 0)
+        : Math.abs(Number(event.wheelDeltaX) || 0);
+    if (axisWheelDelta >= 120 && (axisWheelDelta % 120 === 0)) return true;
+
+    if (primaryDelta >= 1 || event.shiftKey) {
+        const state = CanvasState.touchpadState;
+        const lastSigAt = Number(state && state.lastSignatureTime) || 0;
+        const insideTrackpadStream = lastSigAt > 0 && (Date.now() - lastSigAt) < 350;
+        if (event.shiftKey || !insideTrackpadStream) return true;
+    }
+
+    return false;
+}
+
 function __isCanvasDiscretePanWheelEvent(event) {
     if (!event) return false;
-    return __isLikelyCanvasDiscreteWheelEvent(event);
+    if (__isLikelyCanvasDiscreteWheelEvent(event)) return true;
+    return __isMacDiscretePanWheelEvent(event);
+}
+
+function __hasCanvasTouchpadPanSignature(event, normalizedWheel = null) {
+    if (!event || event.shiftKey || Number(event.deltaMode) !== 0) return false;
+    if (__isCanvasDiscretePanWheelEvent(event) || __isCanvasDiscreteWheelEvent(event)) return false;
+    const rawAbsX = Math.abs(Number(event.deltaX) || 0);
+    const rawAbsY = Math.abs(Number(event.deltaY) || 0);
+    const primaryDelta = rawAbsY > 0 ? rawAbsY : rawAbsX;
+    if (!Number.isFinite(primaryDelta) || primaryDelta <= 0) return false;
+    const hasFractional = (rawAbsX > 0 && !Number.isInteger(rawAbsX))
+        || (rawAbsY > 0 && !Number.isInteger(rawAbsY));
+    if (hasFractional || (rawAbsX > 0 && rawAbsY > 0)) {
+        return true;
+    }
+    void normalizedWheel;
+    return false;
 }
 
 function __shouldTreatMacWheelAsTouchpad(event, normalizedWheel) {
     if (!CANVAS_RUNTIME_PLATFORM.isMac || !event) return true;
     if (__isCanvasTouchpadPinch(event)) return true;
+    if (event.shiftKey) return false;
     if (__isCanvasDiscretePanWheelEvent(event)) return false;
+    void normalizedWheel;
     return true;
+}
+
+function __isCanvasPanTouchpadInput(event, normalizedWheel = null) {
+    if (!event || event.shiftKey) return false;
+    const deltas = normalizedWheel || __normalizeCanvasWheelEventDeltas(event);
+    let isTouchpad = __isCanvasTouchpadLikeScrollInput(event, deltas);
+    if (isTouchpad && !__shouldTreatMacWheelAsTouchpad(event, deltas)) {
+        isTouchpad = false;
+    }
+    return isTouchpad;
 }
 
 function __shouldPreferSnappyCanvasPan(isTouchpad, wheelVerticalPanRate, wheelHorizontalPanRate, trackpadPanRate) {
@@ -41383,7 +41449,10 @@ function markScrolling() {
             (CanvasState.scrollState.vertical?.dragging ||
             CanvasState.scrollState.horizontal?.dragging ||
             CanvasState.scrollState.activeDragAxis);
-        if (CanvasState.isPanning || isDraggingScrollbar || (CanvasState.dragState && CanvasState.dragState.isDragging)) {
+        if (CanvasState.isPanning || isDraggingScrollbar || (CanvasState.dragState && CanvasState.dragState.isDragging) || winWheelPanPumpFrame) {
+            if (winWheelPanPumpFrame) {
+                scrollStopTimer = null;
+            }
             return;
         }
 
@@ -41723,60 +41792,83 @@ function __cancelCanvasScrollAnimationFrame() {
 
 function __startWinWheelPanPump() {
     if (winWheelPanPumpFrame) return;
+    winWheelPanPumpLastAt = 0;
 
     const pump = () => {
         winWheelPanPumpFrame = null;
+        const now = __getCanvasTrackpadZoomPerfNow();
+        const dt = winWheelPanPumpLastAt > 0
+            ? Math.max(1, Math.min(WHEEL_PAN_PUMP_MAX_DT_MS, now - winWheelPanPumpLastAt))
+            : 16.67;
+        winWheelPanPumpLastAt = now;
+
         const residualX = WINDOWS_LINUX_WHEEL_PAN_PUMP_MIN_RESIDUAL
             * Math.min(1, getCanvasWheelHorizontalPanRate());
         const residualY = WINDOWS_LINUX_WHEEL_PAN_PUMP_MIN_RESIDUAL
             * Math.min(1, getCanvasWheelVerticalPanRate());
-        if (Math.abs(winWheelPanAccumX) < residualX &&
-            Math.abs(winWheelPanAccumY) < residualY) {
+
+        const tauX = Math.max(4, WHEEL_PAN_PUMP_DECAY_TAU_MS / __getCanvasWheelPanTailCompensation('horizontal'));
+        const tauY = Math.max(4, WHEEL_PAN_PUMP_DECAY_TAU_MS / __getCanvasWheelPanTailCompensation('vertical'));
+        const drainX = Math.min(0.92, 1 - Math.exp(-dt / tauX));
+        const drainY = Math.min(0.92, 1 - Math.exp(-dt / tauY));
+
+        let stepX = winWheelPanAccumX * drainX;
+        let stepY = winWheelPanAccumY * drainY;
+        const nextRemX = winWheelPanAccumX - stepX;
+        const nextRemY = winWheelPanAccumY - stepY;
+        const isFinalSettle = Math.abs(nextRemX) < residualX && Math.abs(nextRemY) < residualY;
+
+        if (isFinalSettle) {
+            stepX = winWheelPanAccumX;
+            stepY = winWheelPanAccumY;
             winWheelPanAccumX = 0;
             winWheelPanAccumY = 0;
-            return;
+        } else {
+            winWheelPanAccumX = nextRemX;
+            winWheelPanAccumY = nextRemY;
         }
 
-        const drainX = Math.min(
-            0.9,
-            WINDOWS_LINUX_WHEEL_PAN_EXPONENTIAL_DRAIN * __getCanvasWheelPanTailCompensation('horizontal')
-        );
-        const drainY = Math.min(
-            0.9,
-            WINDOWS_LINUX_WHEEL_PAN_EXPONENTIAL_DRAIN * __getCanvasWheelPanTailCompensation('vertical')
-        );
-        const stepX = winWheelPanAccumX * drainX;
-        const stepY = winWheelPanAccumY * drainY;
+        if (stepX !== 0 || stepY !== 0) {
+            CanvasState.scrollAnimation.source = 'direct';
+            CanvasState.panOffsetX += stepX;
+            CanvasState.panOffsetY += stepY;
+            CanvasState.scrollAnimation.targetX = CanvasState.panOffsetX;
+            CanvasState.scrollAnimation.targetY = CanvasState.panOffsetY;
 
-        winWheelPanAccumX -= stepX;
-        winWheelPanAccumY -= stepY;
+            if (CanvasState.dragState && CanvasState.dragState.wheelScrollEnabled &&
+                (CanvasState.dragState.dragSource === 'temp-node' || CanvasState.dragState.dragSource === 'permanent-section')) {
+                adjustDragReferenceForPan(
+                    stepX,
+                    stepY,
+                    CanvasState.dragState.lastClientX,
+                    CanvasState.dragState.lastClientY
+                );
+            }
 
-        CanvasState.scrollAnimation.source = 'direct';
-        CanvasState.panOffsetX += stepX;
-        CanvasState.panOffsetY += stepY;
-        CanvasState.scrollAnimation.targetX = CanvasState.panOffsetX;
-        CanvasState.scrollAnimation.targetY = CanvasState.panOffsetY;
-
-        if (CanvasState.dragState && CanvasState.dragState.wheelScrollEnabled &&
-            (CanvasState.dragState.dragSource === 'temp-node' || CanvasState.dragState.dragSource === 'permanent-section')) {
-            adjustDragReferenceForPan(
-                stepX,
-                stepY,
-                CanvasState.dragState.lastClientX,
-                CanvasState.dragState.lastClientY
-            );
+            applyPanOffsetFast();
+            __scheduleLightweightScrollbarUpdate();
         }
 
-        applyPanOffsetFast();
-        updateScrollbarThumbsLightweight();
-
-        if (Math.abs(winWheelPanAccumX) >= residualX ||
-            Math.abs(winWheelPanAccumY) >= residualY) {
+        if (!isFinalSettle && (Math.abs(winWheelPanAccumX) >= residualX || Math.abs(winWheelPanAccumY) >= residualY)) {
             winWheelPanPumpFrame = requestAnimationFrame(pump);
         } else {
             winWheelPanAccumX = 0;
             winWheelPanAccumY = 0;
+            winWheelPanPumpLastAt = 0;
             scheduleScrollUpdate();
+            savePanOffsetThrottled();
+            const isDraggingScrollbar = CanvasState.scrollState &&
+                (CanvasState.scrollState.vertical?.dragging ||
+                CanvasState.scrollState.horizontal?.dragging ||
+                CanvasState.scrollState.activeDragAxis);
+            if (!scrollStopTimer && isScrolling && !CanvasState.isPanning && !isDraggingScrollbar && !(CanvasState.dragState && CanvasState.dragState.isDragging)) {
+                isScrolling = false;
+                try {
+                    const ws = document.getElementById('canvasWorkspace');
+                    if (ws) ws.classList.remove('is-scrolling');
+                } catch (_) { }
+                onScrollStop();
+            }
         }
     };
     winWheelPanPumpFrame = requestAnimationFrame(pump);
@@ -41802,6 +41894,7 @@ function __cancelCanvasWheelPanMotion() {
     }
     winWheelPanAccumX = 0;
     winWheelPanAccumY = 0;
+    winWheelPanPumpLastAt = 0;
     cancelInertiaScroll();
     stopScrollbarReleaseTransition();
     stopScrollbarTrackClickAnimation();
@@ -46372,7 +46465,7 @@ function shouldHandleCustomScroll(event) {
     if (descTarget || tipTarget) {
         const now = Date.now();
         const recentCanvasScroll = CanvasState.lastCanvasScrollTime && (now - CanvasState.lastCanvasScrollTime < 180);
-        const isTouchpad = __isCanvasTouchpadLikeScrollInput(event);
+        const isTouchpad = __isCanvasPanTouchpadInput(event);
         if ((isTouchpad && CanvasState.touchpadState.isScrolling) || CanvasState.inertiaState.isActive || recentCanvasScroll) {
             return true;
         }
@@ -46404,7 +46497,7 @@ function shouldHandleCustomScroll(event) {
         }
 
         // 检测是否为触控板双指滑动
-        const isTouchpad = __isCanvasTouchpadLikeScrollInput(event);
+        const isTouchpad = __isCanvasPanTouchpadInput(event);
 
         // 触摸板横向滚动防误触：如果已锁定为横向滚动模式，直接拦截给画布
         if (isTouchpad && CanvasState.touchpadState.horizontalScrollLocked) {
@@ -46508,11 +46601,11 @@ function handleCanvasCustomScroll(event) {
     }
 
     // 检测是否为触控板（触控板的 delta 值较小且连续，deltaMode 通常为 0）
-    let isTouchpad = __isCanvasTouchpadLikeScrollInput(event, normalizedWheel);
-    if (isTouchpad && !__shouldTreatMacWheelAsTouchpad(event, normalizedWheel)) {
-        isTouchpad = false;
+    const isTouchpad = __isCanvasPanTouchpadInput(event, normalizedWheel);
+    const isDiscretePanWheel = !isTouchpad && __isCanvasDiscretePanWheelEvent(event);
+    if (isTouchpad && __hasCanvasTouchpadPanSignature(event, normalizedWheel) && CanvasState.touchpadState) {
+        CanvasState.touchpadState.lastSignatureTime = Date.now();
     }
-    const isDiscretePanWheel = __isCanvasDiscretePanWheelEvent(event);
     // While dragging a card, preserve horizontal trackpad momentum through
     // the drag surface. Vertical momentum remains on the native stream.
     const dragTrackpadHorizontalInertia = isDraggingCanvasNode && isTouchpad && (
@@ -46588,8 +46681,12 @@ function handleCanvasCustomScroll(event) {
                 scrollFactor = reducedStep + (restoredStep - reducedStep) * progress;
             }
         }
-        if (CANVAS_RUNTIME_WINDOWS_LIKE && isDiscretePanWheel) {
-            scrollFactor *= WINDOWS_LINUX_WHEEL_PAN_SPEED_FACTOR;
+        if (CANVAS_RUNTIME_WINDOWS_LIKE) {
+            if (isDiscretePanWheel || event.shiftKey) {
+                scrollFactor *= WINDOWS_LINUX_WHEEL_PAN_SPEED_FACTOR;
+            }
+        } else {
+            scrollFactor *= MAC_WHEEL_PAN_SPEED_FACTOR;
         }
     }
 
@@ -46627,6 +46724,7 @@ function handleCanvasCustomScroll(event) {
         }
 
         const useSmoothPan = __shouldSmoothCanvasWheelPan(event, isTouchpad);
+        const useDiscreteWheelPump = !useSmoothPan && !isTouchpad && CANVAS_RUNTIME_WINDOWS_LIKE && isDiscretePanWheel;
         if (useSmoothPan) {
             const baseTargetX = (CanvasState.scrollAnimation.frameId && Number.isFinite(CanvasState.scrollAnimation.targetX))
                 ? CanvasState.scrollAnimation.targetX
@@ -46641,45 +46739,54 @@ function handleCanvasCustomScroll(event) {
             if (!CanvasState.scrollAnimation.frameId) {
                 CanvasState.scrollAnimation.frameId = requestAnimationFrame(runScrollAnimation);
             }
-        } else {
-            if (CANVAS_RUNTIME_WINDOWS_LIKE && isDiscretePanWheel && CanvasState.scrollAnimation.frameId) {
+        } else if (useDiscreteWheelPump) {
+            if (CanvasState.scrollAnimation.frameId) {
                 cancelAnimationFrame(CanvasState.scrollAnimation.frameId);
                 CanvasState.scrollAnimation.frameId = null;
                 CanvasState.scrollAnimation.targetX = CanvasState.panOffsetX;
                 CanvasState.scrollAnimation.targetY = CanvasState.panOffsetY;
                 CanvasState.scrollAnimation.source = null;
             }
-            if (CANVAS_RUNTIME_WINDOWS_LIKE && isDiscretePanWheel) {
-                winWheelPanAccumX += panDeltaX;
-                winWheelPanAccumY += panDeltaY;
-                __startWinWheelPanPump();
+            winWheelPanAccumX += panDeltaX;
+            winWheelPanAccumY += panDeltaY;
+            __startWinWheelPanPump();
+        } else {
+            if (winWheelPanPumpFrame) {
+                cancelAnimationFrame(winWheelPanPumpFrame);
+                winWheelPanPumpFrame = null;
+            }
+            winWheelPanPumpLastAt = 0;
+            const pendingPumpX = winWheelPanAccumX;
+            const pendingPumpY = winWheelPanAccumY;
+            winWheelPanAccumX = 0;
+            winWheelPanAccumY = 0;
+            const totalPanX = panDeltaX + pendingPumpX;
+            const totalPanY = panDeltaY + pendingPumpY;
+            CanvasState.panOffsetX += totalPanX;
+            CanvasState.panOffsetY += totalPanY;
+            if (isDraggingCanvasNode &&
+                (CanvasState.dragState.dragSource === 'temp-node' || CanvasState.dragState.dragSource === 'permanent-section')) {
+                // A wheel event is not a pointer-position update. Some mouse-wheel
+                // implementations report a stale client position here, which makes a
+                // dragged card briefly lose its cursor attachment during pan.
+                adjustDragReferenceForPan(
+                    totalPanX,
+                    totalPanY,
+                    CanvasState.dragState.lastClientX,
+                    CanvasState.dragState.lastClientY
+                );
+            }
+            if (preferSnappyPan) {
+                __syncCanvasPanVisualImmediate();
             } else {
-                CanvasState.panOffsetX += panDeltaX;
-                CanvasState.panOffsetY += panDeltaY;
-                if (isDraggingCanvasNode &&
-                    (CanvasState.dragState.dragSource === 'temp-node' || CanvasState.dragState.dragSource === 'permanent-section')) {
-                    // A wheel event is not a pointer-position update. Some mouse-wheel
-                    // implementations report a stale client position here, which makes a
-                    // dragged card briefly lose its cursor attachment during pan.
-                    adjustDragReferenceForPan(
-                        panDeltaX,
-                        panDeltaY,
-                        CanvasState.dragState.lastClientX,
-                        CanvasState.dragState.lastClientY
-                    );
-                }
-                if (preferSnappyPan) {
-                    __syncCanvasPanVisualImmediate();
-                } else {
-                    CanvasState.scrollAnimation.source = 'direct';
-                    scheduleScrollUpdate();
-                }
+                CanvasState.scrollAnimation.source = 'direct';
+                scheduleScrollUpdate();
             }
         }
         if (__isCanvasWinInputDebugEnabled()) {
             __logCanvasWinInput('wheel-pan-apply', {
                 event: __snapshotCanvasWheelEvent(event),
-                route: useSmoothPan ? 'smooth-pan-animation' : 'direct-pan',
+                route: useSmoothPan ? 'smooth-pan-animation' : (useDiscreteWheelPump ? 'discrete-wheel-pump' : 'direct-pan'),
                 scrollFactor: __roundCanvasDebugNumber(scrollFactor, 5),
                 panDeltaX: __roundCanvasDebugNumber(panDeltaX, 4),
                 panDeltaY: __roundCanvasDebugNumber(panDeltaY, 4),
@@ -50076,7 +50183,12 @@ function openCanvasOtherSettingsModal() {
 
 function closeCanvasOtherSettingsModal() {
     const modal = document.getElementById('canvasOtherSettingsModal');
-    if (modal) modal.style.display = 'none';
+    if (modal) {
+        if (typeof modal._flushOtherSave === 'function') {
+            try { modal._flushOtherSave(); } catch (_) { }
+        }
+        modal.style.display = 'none';
+    }
 }
 
 function saveCanvasOtherSettings(options = {}) {
@@ -51288,7 +51400,7 @@ function createCanvasOtherSettingsModal() {
                     <div class="detail-section-title">${isEn ? '1. Pan Scroll Speed' : '1. 平面滚动速率调节'}</div>
                     <div class="other-settings-fields-row">
                         <div class="other-settings-field">
-                            <div class="other-settings-field-label">${isEn ? 'Vertical' : '垂直'}</div>
+                            <div class="other-settings-field-label">${isEn ? 'Vertical <span class="other-field-subnote">(Wheel)</span>' : '垂直<span class="other-field-subnote">（滚轮）</span>'}</div>
                             <div class="other-settings-field-control">
                                 <input
                                     type="number"
@@ -51302,7 +51414,7 @@ function createCanvasOtherSettingsModal() {
                             </div>
                         </div>
                         <div class="other-settings-field">
-                            <div class="other-settings-field-label">${isEn ? 'Horizontal (Shift)' : '水平(Shift)'}</div>
+                            <div class="other-settings-field-label">${isEn ? 'Horizontal (Shift) <span class="other-field-subnote">(Wheel)</span>' : '水平(Shift)<span class="other-field-subnote">（滚轮）</span>'}</div>
                             <div class="other-settings-field-control">
                                 <input
                                     type="number"
@@ -51316,7 +51428,7 @@ function createCanvasOtherSettingsModal() {
                             </div>
                         </div>
                         <div class="other-settings-field">
-                            <div class="other-settings-field-label">${isEn ? 'Trackpad' : '触控板'}</div>
+                            <div class="other-settings-field-label">${isEn ? 'Trackpad <span class="other-field-subnote">(Two-finger)</span>' : '触控板<span class="other-field-subnote">（双指滑动）</span>'}</div>
                             <div class="other-settings-field-control">
                                 <input
                                     type="number"
@@ -51488,13 +51600,27 @@ function createCanvasOtherSettingsModal() {
     if (closeBtn) closeBtn.addEventListener('click', closeCanvasOtherSettingsModal);
     const createDebouncedSaver = (delay) => {
         let timer = null;
-        return () => {
+        const schedule = () => {
             if (timer) clearTimeout(timer);
-            timer = setTimeout(() => saveCanvasOtherSettings({ close: false }), delay);
+            timer = setTimeout(() => {
+                timer = null;
+                saveCanvasOtherSettings({ close: false });
+            }, delay);
         };
+        schedule.flush = () => {
+            if (!timer) return;
+            clearTimeout(timer);
+            timer = null;
+            saveCanvasOtherSettings({ close: false });
+        };
+        return schedule;
     };
     const scheduleOtherSave = createDebouncedSaver(180);
     const scheduleOtherCurveSave = createDebouncedSaver(320);
+    modal._flushOtherSave = () => {
+        scheduleOtherSave.flush();
+        scheduleOtherCurveSave.flush();
+    };
     const defaultToggle = modal.querySelector('#otherUseDefaultZoomCurve');
     const colorFollowToggle = modal.querySelector('#otherTempColorFollow');
     const unlockSyncToggle = modal.querySelector('#otherTempColorUnlockSync');
@@ -51521,12 +51647,22 @@ function createCanvasOtherSettingsModal() {
             );
             input.value = String(Math.round(normalized));
         };
+        input.addEventListener('input', () => {
+            const parsed = parseFloat(input.value);
+            if (Number.isFinite(parsed) && parsed >= CANVAS_PAN_RATE_MIN * 100) {
+                scheduleOtherSave();
+            }
+        });
         input.addEventListener('change', () => {
             normalizePanRateInput();
             scheduleOtherSave();
         });
         input.addEventListener('blur', () => {
+            const prevValue = input.value;
             normalizePanRateInput();
+            if (input.value !== prevValue) {
+                scheduleOtherSave();
+            }
         });
         input.addEventListener('keydown', (event) => {
             if (event.key === 'Enter') {
