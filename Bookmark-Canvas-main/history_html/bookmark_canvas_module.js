@@ -1043,6 +1043,9 @@ function saveSharedState(key, value, options = {}) {
     try {
         const payload = asJSON ? JSON.stringify(value) : String(value);
         localStorage.setItem(key, payload);
+        if (typeof __invalidateCanvasZoomConfigCache === 'function') {
+            __invalidateCanvasZoomConfigCache(key);
+        }
         return true;
     } catch (_) {
         return false;
@@ -1414,9 +1417,15 @@ let smoothWheelZoomOptions = null;
 let trackpadZoomInertiaFrame = null;
 let trackpadZoomInertiaVelocity = 0;
 let trackpadZoomInertiaLastInputTime = 0;
+let trackpadZoomInertiaLastStepTime = 0;
+let trackpadZoomInertiaSamples = [];
+let trackpadZoomAuthZoom = null;
+let trackpadZoomLastApplyTime = 0;
 let trackpadZoomInertiaCenterX = null;
 let trackpadZoomInertiaCenterY = null;
 let trackpadZoomInertiaOptions = null;
+let lightweightScrollbarFrame = null;
+let lightweightScrollbarLastAt = 0;
 // [Fix-v7] Windows 滚轮缩放方向锁 + 排队事件过滤运行时状态
 let winWheelZoomDirLockSign = 0;           // 当前锁定方向 (+1 放大 / -1 缩小 / 0 无锁)
 let winWheelZoomDirLockTime = 0;           // 锁定开始时间戳 (performance.now)
@@ -2400,11 +2409,22 @@ const CANVAS_PAN_RATE_MAX = 3.0;
 const CANVAS_PAN_RATE_DEFAULT = 1.0;
 const TRACKPAD_ZOOM_BASE_SENSITIVITY = 0.012;
 const TRACKPAD_ZOOM_MAX_LOG_STEP = Math.log(1.35);
-const TRACKPAD_ZOOM_INERTIA_START_DELAY_MS = 22;
-const TRACKPAD_ZOOM_INERTIA_DAMPING = 0.86;
-const TRACKPAD_ZOOM_INERTIA_MIN_LOG_DELTA = 0.00075;
-const TRACKPAD_ZOOM_INERTIA_MAX_LOG_STEP = 0.028;
-const TRACKPAD_ZOOM_INERTIA_INPUT_BLEND = 0.64;
+const TRACKPAD_ZOOM_SYNC_APPLY_MIN_INTERVAL_MS = 4;
+const TRACKPAD_ZOOM_PREDICT_DELAY_MS = 10;
+const TRACKPAD_ZOOM_PREDICT_LEAD_MAX_MS = 14;
+const TRACKPAD_ZOOM_PREDICT_LEAD_MAX_LOG = 0.025;
+const TRACKPAD_ZOOM_PREDICT_STEP_GAIN = 0.65;
+const TRACKPAD_ZOOM_INERTIA_START_DELAY_MS = 28;
+const TRACKPAD_ZOOM_INERTIA_SAMPLE_WINDOW_MS = 75;
+const TRACKPAD_ZOOM_INERTIA_MAX_GAP_MS = 90;
+const TRACKPAD_ZOOM_INERTIA_MIN_SPAN_MS = 24;
+const TRACKPAD_ZOOM_INERTIA_SINGLE_SAMPLE_SPAN_MS = 38;
+const TRACKPAD_ZOOM_INERTIA_VELOCITY_GAIN = 0.58;
+const TRACKPAD_ZOOM_INERTIA_MAX_LOG_VEL_PER_MS = 0.0022;
+const TRACKPAD_ZOOM_INERTIA_MIN_START_VEL_PER_MS = 0.00028;
+const TRACKPAD_ZOOM_INERTIA_DECAY_TAU_MS = 96;
+const TRACKPAD_ZOOM_INERTIA_STOP_VEL_PER_MS = 0.000035;
+const TRACKPAD_ZOOM_INERTIA_MAX_LOG_STEP = 0.045;
 const ZOOM_INPUT_TOUCHPAD_DELTA_MAX = 10;
 const ZOOM_INPUT_WHEEL_DELTA_MIN = 24;
 const ZOOM_INPUT_MODE_STICKY_MS = 180;
@@ -4142,6 +4162,7 @@ _Tip: This card can be freely edited or deleted_
 - **\`双指捏合\`**：缩放画布
 - **\`Ctrl + 双指滑动\`**：缩放（兼容侧边栏）
 - **\`双指滑动\`**：拖动画布
+- **💡 小提示**：双指一直贴住触控板连续变向（如画圈）可能掉帧（Web 平台限制），推荐「一下一下」间隔滑动，或用 \`空格 / Ctrl + 左键\` 拖动
 
 ---
 
@@ -4204,6 +4225,7 @@ _快捷键可在左上角「管理」中自定义_
 - **\`Pinch gesture\`**: Zoom canvas
 - **\`Ctrl + swipe\`**: Zoom (Sidebar compatible)
 - **\`Two-finger swipe\`**: Drag canvas
+- **💡 Tip**: Keeping two fingers down while continuously changing direction (e.g. circling) may drop frames (web platform limit) — swipe in short strokes, or use \`Space / Ctrl + Left Click\` to drag instead
 
 ---
 
@@ -4368,6 +4390,7 @@ _Shortcuts can be customized in the "Manage" button at top-left_
 <li><strong><code>双指捏合</code></strong>：缩放画布</li>
 <li><strong><code>Ctrl + 双指滑动</code></strong>：缩放（兼容侧边栏）</li>
 <li><strong><code>双指滑动</code></strong>：拖动画布</li>
+<li><strong>💡 小提示</strong>：双指一直贴住触控板连续变向（如画圈）可能掉帧（Web 平台限制），推荐「一下一下」间隔滑动，或用 <code>空格 / Ctrl + 左键</code> 拖动</li>
 </ul>
 
 <hr>
@@ -4429,6 +4452,7 @@ _Shortcuts can be customized in the "Manage" button at top-left_
 <li><strong><code>Pinch gesture</code></strong>: Zoom canvas</li>
 <li><strong><code>Ctrl + swipe</code></strong>: Zoom (Sidebar compatible)</li>
 <li><strong><code>Two-finger swipe</code></strong>: Drag canvas</li>
+<li><strong>💡 Tip</strong>: Keeping two fingers down while continuously changing direction (e.g. circling) may drop frames (web platform limit) — swipe in short strokes, or use <code>Space / Ctrl + Left Click</code> to drag instead</li>
 </ul>
 
 <hr>
@@ -8645,6 +8669,7 @@ function bindCanvasFloatingToolbarControls() {
             content.classList.add('animate-zoom');
             setTimeout(() => content.classList.remove('animate-zoom'), 300);
         }
+        __cancelCanvasActiveZoomGesture('zoom-step-button');
         __cancelCanvasWheelPanMotion();
         setCanvasZoom(CanvasState.zoom * factor);
     };
@@ -8711,6 +8736,15 @@ function setupCanvasZoomAndPan() {
     workspace.addEventListener('pointerenter', (e) => {
         ensureCanvasInputFocus();
         syncCanvasCtrlStateWithEvent(e);
+        try {
+            getCachedCanvasWorkspaceRect(workspace, false);
+            getCachedWorkspaceSize(false);
+            getCanvasOtherSettings();
+            if (!cachedZoomValueEl || !cachedZoomValueEl.isConnected) {
+                cachedZoomValueEl = document.getElementById('zoomValue');
+                cachedZoomValueText = cachedZoomValueEl ? (cachedZoomValueEl.textContent || '') : '';
+            }
+        } catch (_) { }
     });
 
     __logCanvasWinInput('wheel-debug-init', {
@@ -8790,9 +8824,12 @@ function setupCanvasZoomAndPan() {
         const lastZoomTime = CanvasState.touchpadState?.lastZoomInputTime || 0;
         const workspaceEl = document.getElementById('canvasWorkspace');
         const isZoomingActive = workspaceEl && (workspaceEl.classList.contains('is-zooming') || workspaceEl._zoomEndTimer);
-        const hasRecentZoom = isZoomingActive || (now - lastZoomTime < 300);
+        const recentZoomGuardMs = CanvasState.zoomOccurredWithModifier ? 300 : 140;
+        const hasRecentZoom = CanvasState.zoomOccurredWithModifier
+            ? (isZoomingActive || (now - lastZoomTime < 300))
+            : ((now - lastZoomTime) < recentZoomGuardMs);
 
-        // 如果近期有缩放，且当前不是任何缩放控制输入，说明是释放修饰键后的惯性滚动，直接拦截
+        // 如果近期有缩放，且当前不是任何缩放控制输入，说明是刚结束缩放的残留滚动，直接拦截
         if (hasRecentZoom && !isCustomCtrlKeyPressed(e) && !e.metaKey && !__isCanvasTouchpadPinch(e)) {
             e.preventDefault();
             __cancelCanvasActiveZoomGesture('ctrl-key-release-wheel-inertia');
@@ -8848,6 +8885,10 @@ function setupCanvasZoomAndPan() {
             __cancelCanvasWheelPanMotion();
 
             const wasZooming = workspace.classList.contains('is-zooming');
+            if (!wasZooming) {
+                __invalidateCanvasZoomConfigCache();
+            }
+            __canvasZoomGestureCacheActive = true;
             const workspaceRect = getCachedCanvasWorkspaceRect(workspace, !wasZooming);
 
             // [OPT] 缩放开始：进入高性能模式
@@ -8882,7 +8923,7 @@ function setupCanvasZoomAndPan() {
             // 设置新的结束检测（延长至 400ms，防止滚轮间隙导致频繁的状态切换重排）
             workspace._zoomEndTimer = setTimeout(() => {
                 workspace._zoomEndTimer = null;
-                if (!winWheelZoomPumpFrame) {
+                if (!winWheelZoomPumpFrame && !trackpadZoomInertiaFrame) {
                     __onCanvasZoomEndCleanup();
                 }
             }, 400);
@@ -8927,9 +8968,15 @@ function setupCanvasZoomAndPan() {
             // 如果有 pendingZoomRequest，说明上一帧的缩放还没渲染出来。
             // 此时必须基于 pending 的目标值继续累积，否则中间的高频滚动事件会被丢弃（因为 CanvasState.zoom 没变）。
             const smoothWheelTargetZoom = isWindowsLikeDiscreteWheelZoom ? null : __getCanvasSmoothWheelZoomTarget();
-            const baseZoomForCalc = Number.isFinite(smoothWheelTargetZoom)
-                ? smoothWheelTargetZoom
-                : (pendingZoomRequest ? pendingZoomRequest.zoom : CanvasState.zoom);
+            const isPinchContinuation = isPinch
+                && Number.isFinite(trackpadZoomAuthZoom)
+                && trackpadZoomInertiaLastInputTime > 0
+                && ((__getCanvasTrackpadZoomPerfNow() - trackpadZoomInertiaLastInputTime) <= 120);
+            const baseZoomForCalc = isPinchContinuation
+                ? trackpadZoomAuthZoom
+                : (Number.isFinite(smoothWheelTargetZoom)
+                    ? smoothWheelTargetZoom
+                    : (pendingZoomRequest ? pendingZoomRequest.zoom : CanvasState.zoom));
 
             const base = (CanvasState.baseZoom && CanvasState.baseZoom > 0) ? CanvasState.baseZoom : 1;
             const displayZoomForCalc = baseZoomForCalc / base;
@@ -9023,12 +9070,24 @@ function setupCanvasZoomAndPan() {
                     : 1
             };
             if (isTouchpad) {
-                __cancelCanvasTrackpadZoomInertia();
-                zoomOptions.isTouchpad = true;
-                __queueCanvasSmoothWheelZoom(newZoom, mouseX, mouseY, zoomOptions);
+                __cancelCanvasSmoothWheelZoom();
+                const pinchNow = __getCanvasTrackpadZoomPerfNow();
+                if (isPinch) {
+                    trackpadZoomAuthZoom = newZoom;
+                    __pushCanvasTrackpadZoomInertiaFromFactor(zoomFactor, mouseX, mouseY, zoomOptions);
+                } else {
+                    __cancelCanvasTrackpadZoomInertia();
+                }
+                if (CANVAS_RUNTIME_WINDOWS_LIKE || (isPinch && (pinchNow - trackpadZoomLastApplyTime) >= TRACKPAD_ZOOM_SYNC_APPLY_MIN_INTERVAL_MS)) {
+                    __cancelCanvasPendingZoomUpdate();
+                    trackpadZoomLastApplyTime = pinchNow;
+                    setCanvasZoom(newZoom, mouseX, mouseY, zoomOptions);
+                } else {
+                    scheduleZoomUpdate(newZoom, mouseX, mouseY, zoomOptions);
+                }
                 if (__isCanvasWinInputDebugEnabled()) {
                     __logCanvasWinInput('wheel-zoom-apply', {
-                        route: 'touchpad-smooth',
+                        route: isPinch ? 'touchpad-direct-inertia' : 'touchpad-direct',
                         targetZoom: __roundCanvasDebugNumber(newZoom, 5),
                         centerX: __roundCanvasDebugNumber(mouseX, 2),
                         centerY: __roundCanvasDebugNumber(mouseY, 2),
@@ -9307,6 +9366,9 @@ function setupCanvasZoomAndPan() {
     // 空格/Control + 鼠标拖动画布（Obsidian方式）
     workspace.addEventListener('mousedown', (e) => {
         syncCanvasCtrlStateWithEvent(e);
+        if (trackpadZoomInertiaFrame) {
+            __cancelCanvasActiveZoomGesture('mousedown');
+        }
         if (CanvasState.isSpacePressed || CanvasState.isCtrlPressed) {
             // 如果按住的是 Ctrl，且点击的是卡片/栏目内部，不触发画布平移（因为这是移动卡片的操作）
             if (CanvasState.isCtrlPressed && !CanvasState.isSpacePressed) {
@@ -10773,6 +10835,7 @@ function locateToPermanentSection(targetZoom = null) {
         console.warn('[Canvas] 找不到永久栏目或工作区');
         return;
     }
+    if (trackpadZoomInertiaFrame) __cancelCanvasActiveZoomGesture('locate');
 
     const zoom = __resolveCanvasLocateZoom(targetZoom);
     if (zoom !== CanvasState.zoom) {
@@ -10823,6 +10886,7 @@ function __updateLastAutoRecordAnchor() {
 function locateToIntroCardsCenter() {
     const workspace = document.getElementById('canvasWorkspace');
     if (!workspace) return false;
+    if (trackpadZoomInertiaFrame) __cancelCanvasActiveZoomGesture('locate');
 
     // 计算 offsetY (与 createInitialDemoTemplate 逻辑一致)
     let permCenterY = 110;
@@ -10878,6 +10942,7 @@ function navigateToViewport(anchor) {
     if (!anchor) return false;
     const workspace = document.getElementById('canvasWorkspace');
     if (!workspace) return false;
+    if (trackpadZoomInertiaFrame) __cancelCanvasActiveZoomGesture('locate');
 
     const zoom = clampCanvasZoom(anchor.zoom || 1.0);
     setCanvasZoom(zoom, null, null, { recomputeBounds: false, skipScrollbarUpdate: true });
@@ -10908,6 +10973,7 @@ function locateToElement(el, targetZoom = null) {
     if (!el) return;
     const workspace = document.getElementById('canvasWorkspace');
     if (!workspace) return;
+    if (trackpadZoomInertiaFrame) __cancelCanvasActiveZoomGesture('locate');
     let zoom;
     if (targetZoom === 'fit') {
         const wsW = workspace.clientWidth || window.innerWidth;
@@ -19675,25 +19741,30 @@ function __updateCanvasMermaidLightboxHint(overlay) {
     const zoomKey = (typeof canvasShortcuts !== 'undefined' && (canvasShortcuts.ctrlKey || canvasShortcuts.ctrl)) || 'Control';
     const showShiftScroll = zoomKey !== 'Shift';
 
-    const lines = isZh
+    const rows = isZh
         ? [
-            `${zoomKeyName} + 滚轮 / 双指捏合：缩放`,
-            `鼠标拖拽 / 滚轮：平移${showShiftScroll ? ' · Shift + 滚轮：水平滚动' : ''}`,
-            '双击：自适应 · Esc：退出'
+            ['缩放', `${zoomKeyName} + 滚轮 / 双指捏合`],
+            ['平移', '按住拖动 / 滚轮'],
+            ...(showShiftScroll ? [['水平滚动', 'Shift + 滚轮']] : []),
+            ['自适应', '双击'],
+            ['退出', 'Esc']
         ]
         : [
-            `${zoomKeyName} + Wheel / Pinch: zoom`,
-            `Drag / Wheel: pan${showShiftScroll ? ' · Shift + Wheel: horizontal scroll' : ''}`,
-            'Double-click: fit · Esc: exit'
+            ['Zoom', `${zoomKeyName} + Wheel / Pinch`],
+            ['Pan', 'Hold & drag / Wheel'],
+            ...(showShiftScroll ? [['Horizontal scroll', 'Shift + Wheel']] : []),
+            ['Fit', 'Double-click'],
+            ['Exit', 'Esc']
         ];
-    const hintText = lines.join('\n');
+    const headerText = isZh ? '手势与画布基本类似' : 'Gestures mirror the main canvas';
 
     if (hintEl) {
-        hintEl.textContent = hintText;
+        hintEl.innerHTML = `<div class="canvas-mermaid-lightbox-hint-header">${headerText}</div>`
+            + rows.map(([desc, keys]) => `<div class="canvas-mermaid-lightbox-hint-row"><span>${desc}</span><span class="canvas-mermaid-lightbox-hint-keys">${keys}</span></div>`).join('');
     }
     if (helpBtn) {
-        helpBtn.setAttribute('title', isZh ? `快捷键与手势说明\n${hintText}` : `Shortcuts & gestures\n${hintText}`);
-        helpBtn.setAttribute('aria-label', lines.join('；'));
+        helpBtn.setAttribute('title', isZh ? '快捷键与手势说明' : 'Shortcuts & gestures');
+        helpBtn.setAttribute('aria-label', [headerText, ...rows.map(([desc, keys]) => `${desc} ${keys}`)].join('；'));
     }
 }
 
@@ -19869,11 +19940,43 @@ function __openCanvasMermaidLightbox(wrapper) {
     let translateX = 0;
     let translateY = 0;
 
-    const applyTransform = () => {
-        content.style.transform = `translate3d(${translateX}px, ${translateY}px, 0) scale(${scale})`;
-        if (zoomDisplay) {
-            zoomDisplay.textContent = `${Math.round(scale * 100)}%`;
+    let cachedVpRect = null;
+    const getViewportRect = (force = false) => {
+        const isBusy = !force && (
+            viewport.classList.contains('is-zooming') ||
+            viewport.classList.contains('is-scrolling') ||
+            viewport.classList.contains('is-panning')
+        );
+        if (isBusy && cachedVpRect) return cachedVpRect;
+        const rect = (viewport.getBoundingClientRect && viewport.getBoundingClientRect()) || {};
+        cachedVpRect = {
+            left: rect.left || 0,
+            top: rect.top || 0,
+            width: rect.width || 0,
+            height: rect.height || 0
+        };
+        return cachedVpRect;
+    };
+
+    let lastZoomDisplayText = '';
+    let lastZoomDisplayUpdateAt = 0;
+
+    const syncZoomDisplay = (immediate = false) => {
+        if (!zoomDisplay) return;
+        const nextText = `${Math.round(scale * 100)}%`;
+        if (nextText === lastZoomDisplayText) return;
+        const now = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
+        if (!immediate && viewport.classList.contains('is-zooming') && (now - lastZoomDisplayUpdateAt) < 48) {
+            return;
         }
+        lastZoomDisplayUpdateAt = now;
+        lastZoomDisplayText = nextText;
+        zoomDisplay.textContent = nextText;
+    };
+
+    const applyTransform = (immediateDisplay = false) => {
+        content.style.transform = `translate3d(${translateX}px, ${translateY}px, 0) scale(${scale})`;
+        syncZoomDisplay(immediateDisplay);
     };
 
     // 核心几何锚定：保持鼠标指针下的图形内容点 (contentX, contentY) 在视觉像素上绝对静止！
@@ -19882,7 +19985,7 @@ function __openCanvasMermaidLightbox(wrapper) {
         if (Math.abs(newScale - scale) < 0.000001) return;
 
         if (cx == null || cy == null) {
-            const vpRect = (viewport.getBoundingClientRect && viewport.getBoundingClientRect()) || {};
+            const vpRect = getViewportRect();
             cx = (vpRect.width || (typeof window !== 'undefined' ? window.innerWidth : 800) || 800) / 2;
             cy = (vpRect.height || (typeof window !== 'undefined' ? window.innerHeight : 600) || 600) / 2;
         }
@@ -19918,6 +20021,190 @@ function __openCanvasMermaidLightbox(wrapper) {
     let smoothZoomFrame = null;
     let smoothZoomIsPinch = false;
 
+    const LIGHTBOX_PINCH_SYNC_APPLY_MIN_INTERVAL_MS = 4;
+    const LIGHTBOX_PINCH_PREDICT_DELAY_MS = 10;
+    const LIGHTBOX_PINCH_PREDICT_LEAD_MAX_MS = 14;
+    const LIGHTBOX_PINCH_PREDICT_LEAD_MAX_LOG = 0.025;
+    const LIGHTBOX_PINCH_PREDICT_STEP_GAIN = 0.65;
+    const LIGHTBOX_PINCH_INERTIA_START_DELAY_MS = 28;
+    const LIGHTBOX_PINCH_INERTIA_SAMPLE_WINDOW_MS = 75;
+    const LIGHTBOX_PINCH_INERTIA_MAX_GAP_MS = 90;
+    const LIGHTBOX_PINCH_INERTIA_MIN_SPAN_MS = 24;
+    const LIGHTBOX_PINCH_INERTIA_SINGLE_SAMPLE_SPAN_MS = 38;
+    const LIGHTBOX_PINCH_INERTIA_VELOCITY_GAIN = 0.58;
+    const LIGHTBOX_PINCH_INERTIA_MAX_LOG_VEL_PER_MS = 0.0022;
+    const LIGHTBOX_PINCH_INERTIA_MIN_START_VEL_PER_MS = 0.00028;
+    const LIGHTBOX_PINCH_INERTIA_DECAY_TAU_MS = 96;
+    const LIGHTBOX_PINCH_INERTIA_STOP_VEL_PER_MS = 0.000035;
+    const LIGHTBOX_PINCH_INERTIA_MAX_LOG_STEP = 0.045;
+    let pinchZoomInertiaFrame = null;
+    let pinchZoomInertiaVelocity = 0;
+    let pinchZoomInertiaLastInputAt = 0;
+    let pinchZoomInertiaLastStepAt = 0;
+    let pinchZoomInertiaSamples = [];
+    let pinchZoomAuthScale = null;
+    let pinchZoomLastApplyAt = 0;
+    let pinchZoomInertiaCenterX = null;
+    let pinchZoomInertiaCenterY = null;
+
+    const getLightboxPerfNow = () => (
+        (typeof performance !== 'undefined' && typeof performance.now === 'function')
+            ? performance.now()
+            : Date.now()
+    );
+
+    const cancelLightboxPinchZoomInertia = () => {
+        if (pinchZoomInertiaFrame && typeof cancelAnimationFrame === 'function') {
+            cancelAnimationFrame(pinchZoomInertiaFrame);
+        }
+        pinchZoomInertiaFrame = null;
+        pinchZoomInertiaVelocity = 0;
+        pinchZoomInertiaLastInputAt = 0;
+        pinchZoomInertiaLastStepAt = 0;
+        pinchZoomInertiaSamples = [];
+        pinchZoomAuthScale = null;
+        pinchZoomInertiaCenterX = null;
+        pinchZoomInertiaCenterY = null;
+    };
+
+    const finishLightboxPinchZoomInertia = () => {
+        cancelLightboxPinchZoomInertia();
+        syncZoomDisplay(true);
+        if (!zoomEndTimer) {
+            viewport.classList.remove('is-zooming');
+        }
+    };
+
+    const runLightboxPinchZoomInertiaStep = () => {
+        pinchZoomInertiaFrame = null;
+        if (!Number.isFinite(pinchZoomInertiaVelocity) || !pinchZoomInertiaLastInputAt) {
+            cancelLightboxPinchZoomInertia();
+            return;
+        }
+        const now = getLightboxPerfNow();
+        const sinceInput = now - pinchZoomInertiaLastInputAt;
+        if (sinceInput < LIGHTBOX_PINCH_PREDICT_DELAY_MS) {
+            pinchZoomInertiaFrame = requestAnimationFrame(runLightboxPinchZoomInertiaStep);
+            return;
+        }
+
+        if (sinceInput < LIGHTBOX_PINCH_INERTIA_START_DELAY_MS) {
+            if (Math.abs(pinchZoomInertiaVelocity) >= LIGHTBOX_PINCH_INERTIA_MIN_START_VEL_PER_MS && Number.isFinite(pinchZoomAuthScale)) {
+                const dt = pinchZoomInertiaLastStepAt
+                    ? Math.max(1, Math.min(24, now - pinchZoomInertiaLastStepAt))
+                    : 8.33;
+                pinchZoomInertiaLastStepAt = now;
+
+                const currentVisual = directZoomRequest ? directZoomRequest.scale : scale;
+                const currentLeadLog = Math.log(Math.max(0.0001, currentVisual / pinchZoomAuthScale));
+                const maxLeadLog = Math.min(
+                    LIGHTBOX_PINCH_PREDICT_LEAD_MAX_LOG,
+                    Math.abs(pinchZoomInertiaVelocity) * LIGHTBOX_PINCH_PREDICT_LEAD_MAX_MS
+                );
+                const stepLog = pinchZoomInertiaVelocity * dt * LIGHTBOX_PINCH_PREDICT_STEP_GAIN;
+                const minLead = pinchZoomInertiaVelocity > 0 ? 0 : -maxLeadLog;
+                const maxLead = pinchZoomInertiaVelocity > 0 ? maxLeadLog : 0;
+                const targetLead = Math.max(minLead, Math.min(maxLead, currentLeadLog + stepLog));
+                const nextScale = Math.max(0.1, Math.min(10.0, pinchZoomAuthScale * Math.exp(targetLead)));
+
+                if (Number.isFinite(nextScale) && Math.abs(nextScale - currentVisual) >= 0.000001) {
+                    cancelLightboxDirectZoom(false);
+                    markZoomActivity();
+                    pinchZoomLastApplyAt = now;
+                    setLightboxZoom(nextScale, pinchZoomInertiaCenterX, pinchZoomInertiaCenterY);
+                }
+            }
+            pinchZoomInertiaFrame = requestAnimationFrame(runLightboxPinchZoomInertiaStep);
+            return;
+        }
+
+        if (Math.abs(pinchZoomInertiaVelocity) < LIGHTBOX_PINCH_INERTIA_MIN_START_VEL_PER_MS && !pinchZoomInertiaLastStepAt) {
+            finishLightboxPinchZoomInertia();
+            return;
+        }
+
+        const dt = (!pinchZoomInertiaLastStepAt)
+            ? 12
+            : Math.max(1, Math.min(40, now - pinchZoomInertiaLastStepAt));
+        pinchZoomInertiaLastStepAt = now;
+
+        const decay = Math.exp(-dt / LIGHTBOX_PINCH_INERTIA_DECAY_TAU_MS);
+        const rawLogStep = pinchZoomInertiaVelocity * LIGHTBOX_PINCH_INERTIA_DECAY_TAU_MS * (1 - decay);
+        pinchZoomInertiaVelocity *= decay;
+
+        if (Math.abs(pinchZoomInertiaVelocity) < LIGHTBOX_PINCH_INERTIA_STOP_VEL_PER_MS) {
+            finishLightboxPinchZoomInertia();
+            return;
+        }
+
+        const logStep = Math.max(
+            -LIGHTBOX_PINCH_INERTIA_MAX_LOG_STEP,
+            Math.min(LIGHTBOX_PINCH_INERTIA_MAX_LOG_STEP, rawLogStep)
+        );
+        const baseScale = directZoomRequest ? directZoomRequest.scale : scale;
+        const nextScale = Math.max(0.1, Math.min(10.0, baseScale * Math.exp(logStep)));
+        if (!Number.isFinite(nextScale) || Math.abs(nextScale - baseScale) < 0.000001) {
+            finishLightboxPinchZoomInertia();
+            return;
+        }
+
+        const cx = pinchZoomInertiaCenterX;
+        const cy = pinchZoomInertiaCenterY;
+        cancelLightboxDirectZoom(false);
+        markZoomActivity();
+        pinchZoomLastApplyAt = now;
+        setLightboxZoom(nextScale, cx, cy);
+        pinchZoomInertiaFrame = requestAnimationFrame(runLightboxPinchZoomInertiaStep);
+    };
+
+    const pushLightboxPinchZoomInertia = (zoomFactor, cx, cy) => {
+        const factor = Number(zoomFactor);
+        if (!Number.isFinite(factor) || factor <= 0) return;
+        const logDelta = Math.log(factor);
+        if (!Number.isFinite(logDelta) || Math.abs(logDelta) < 0.000001) return;
+
+        const now = getLightboxPerfNow();
+        if (pinchZoomInertiaLastInputAt > 0 && (now - pinchZoomInertiaLastInputAt) > LIGHTBOX_PINCH_INERTIA_MAX_GAP_MS) {
+            pinchZoomInertiaSamples = [];
+        }
+        if (pinchZoomInertiaSamples.length > 0) {
+            const prev = pinchZoomInertiaSamples[pinchZoomInertiaSamples.length - 1];
+            if (prev && (prev.logDelta * logDelta) < 0) {
+                pinchZoomInertiaSamples = [];
+            }
+        }
+
+        pinchZoomInertiaSamples.push({ t: now, logDelta });
+        const cutoff = now - LIGHTBOX_PINCH_INERTIA_SAMPLE_WINDOW_MS;
+        while (pinchZoomInertiaSamples.length > 1 && pinchZoomInertiaSamples[0].t < cutoff) {
+            pinchZoomInertiaSamples.shift();
+        }
+        if (pinchZoomInertiaSamples.length > 12) {
+            pinchZoomInertiaSamples.splice(0, pinchZoomInertiaSamples.length - 12);
+        }
+
+        let totalLog = 0;
+        for (let i = 0; i < pinchZoomInertiaSamples.length; i++) {
+            totalLog += pinchZoomInertiaSamples[i].logDelta;
+        }
+        const spanMs = pinchZoomInertiaSamples.length >= 2
+            ? Math.max(LIGHTBOX_PINCH_INERTIA_MIN_SPAN_MS, now - pinchZoomInertiaSamples[0].t)
+            : LIGHTBOX_PINCH_INERTIA_SINGLE_SAMPLE_SPAN_MS;
+        const scaledVel = (totalLog / spanMs) * LIGHTBOX_PINCH_INERTIA_VELOCITY_GAIN;
+        pinchZoomInertiaVelocity = Math.max(
+            -LIGHTBOX_PINCH_INERTIA_MAX_LOG_VEL_PER_MS,
+            Math.min(LIGHTBOX_PINCH_INERTIA_MAX_LOG_VEL_PER_MS, scaledVel)
+        );
+        pinchZoomInertiaLastInputAt = now;
+        pinchZoomInertiaLastStepAt = 0;
+        if (Number.isFinite(cx)) pinchZoomInertiaCenterX = cx;
+        if (Number.isFinite(cy)) pinchZoomInertiaCenterY = cy;
+
+        if (!pinchZoomInertiaFrame && typeof requestAnimationFrame === 'function') {
+            pinchZoomInertiaFrame = requestAnimationFrame(runLightboxPinchZoomInertiaStep);
+        }
+    };
+
     // 打断平滑缩放时直接落到目标比例，并按原锚点重算位移，避免画面跳动
     const cancelLightboxSmoothZoom = () => {
         if (smoothZoomFrame && typeof cancelAnimationFrame === 'function') {
@@ -19934,6 +20221,7 @@ function __openCanvasMermaidLightbox(wrapper) {
     };
 
     const cancelAllZoomAnimations = () => {
+        cancelLightboxPinchZoomInertia();
         cancelLightboxDirectZoom(true);
         cancelLightboxSmoothZoom();
         if (glideAnimFrame && typeof cancelAnimationFrame === 'function') {
@@ -19948,6 +20236,7 @@ function __openCanvasMermaidLightbox(wrapper) {
             clearTimeout(wheelScrollEndTimer);
             wheelScrollEndTimer = null;
         }
+        viewport.classList.remove('is-scrolling');
         panInertiaVelocityX = 0;
         panInertiaVelocityY = 0;
 
@@ -19955,7 +20244,9 @@ function __openCanvasMermaidLightbox(wrapper) {
             scale = glideTargetScale;
             translateX = glideTargetX;
             translateY = glideTargetY;
-            applyTransform();
+            applyTransform(true);
+        } else {
+            syncZoomDisplay(true);
         }
         glideTargetScale = null;
         glideTargetX = null;
@@ -20064,8 +20355,10 @@ function __openCanvasMermaidLightbox(wrapper) {
         viewport.classList.add('is-zooming');
         if (zoomEndTimer) clearTimeout(zoomEndTimer);
         zoomEndTimer = setTimeout(() => {
-            viewport.classList.remove('is-zooming');
             zoomEndTimer = null;
+            if (pinchZoomInertiaFrame) return;
+            viewport.classList.remove('is-zooming');
+            syncZoomDisplay(true);
         }, 280);
     };
 
@@ -20082,6 +20375,7 @@ function __openCanvasMermaidLightbox(wrapper) {
     let releaseGhostTail = false;
 
     const stopLightboxZoomNow = () => {
+        cancelLightboxPinchZoomInertia();
         cancelLightboxDirectZoom(false);
         if (smoothZoomFrame && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(smoothZoomFrame);
         smoothZoomFrame = null;
@@ -20093,6 +20387,7 @@ function __openCanvasMermaidLightbox(wrapper) {
             zoomEndTimer = null;
         }
         viewport.classList.remove('is-zooming');
+        syncZoomDisplay(true);
     };
 
     // 针对按钮点击的平滑居中动画 (如 1:1 定位、自适应充满)
@@ -20142,7 +20437,7 @@ function __openCanvasMermaidLightbox(wrapper) {
     const fitToView = (animate = true) => {
         cancelAllZoomAnimations();
         refreshTableSheetBounds();
-        const vpRect = (viewport.getBoundingClientRect && viewport.getBoundingClientRect()) || {};
+        const vpRect = getViewportRect(true);
         const vpW = vpRect.width || (typeof window !== 'undefined' ? window.innerWidth : 1000) || 1000;
         const vpH = vpRect.height || (typeof window !== 'undefined' ? window.innerHeight : 800) || 800;
         const marginX = 80;
@@ -20169,7 +20464,7 @@ function __openCanvasMermaidLightbox(wrapper) {
     const resetToActual = () => {
         cancelAllZoomAnimations();
         refreshTableSheetBounds();
-        const vpRect = (viewport.getBoundingClientRect && viewport.getBoundingClientRect()) || {};
+        const vpRect = getViewportRect(true);
         const vpW = vpRect.width || (typeof window !== 'undefined' ? window.innerWidth : 1000) || 1000;
         const vpH = vpRect.height || (typeof window !== 'undefined' ? window.innerHeight : 800) || 800;
         const targetS = 1;
@@ -20186,7 +20481,7 @@ function __openCanvasMermaidLightbox(wrapper) {
     };
 
     const zoomAtCenter = (factor) => {
-        const vpRect = (viewport.getBoundingClientRect && viewport.getBoundingClientRect()) || {};
+        const vpRect = getViewportRect(true);
         const cx = (vpRect.width || (typeof window !== 'undefined' ? window.innerWidth : 800) || 800) / 2;
         const cy = (vpRect.height || (typeof window !== 'undefined' ? window.innerHeight : 600) || 600) / 2;
         zoomAtPoint(cx, cy, factor);
@@ -20359,14 +20654,16 @@ function __openCanvasMermaidLightbox(wrapper) {
         const isZoom = isPinch || isModifierZoom;
 
         if (!isZoom) {
-            // 4) 刚缩放完 300ms 内的非缩放滚轮视为缩放惯性：丢弃并停止缩放（画布 hasRecentZoom），之后立即恢复普通滚动
-            if ((now - lastZoomInputAt) < LIGHTBOX_RECENT_ZOOM_BLOCK_MS) {
+            // 4) 刚缩放完的短保护窗内的非缩放滚轮视为缩放尾流：丢弃并停止缩放，之后立即恢复普通滚动
+            const recentZoomGuardMs = zoomedWithModifier ? LIGHTBOX_RECENT_ZOOM_BLOCK_MS : 140;
+            if ((now - lastZoomInputAt) < recentZoomGuardMs) {
                 stopLightboxZoomNow();
                 return;
             }
         } else {
             lastZoomInputAt = now;
             if (isModifierZoom) zoomedWithModifier = true;
+            else zoomedWithModifier = false;
         }
 
         // 1. 标准化滚轮增量 (Pixel, Line, Page 跨平台统一)
@@ -20374,9 +20671,9 @@ function __openCanvasMermaidLightbox(wrapper) {
             ? __normalizeCanvasWheelEventDeltas(e)
             : { deltaX: e.deltaX || 0, deltaY: e.deltaY || 0 };
 
-        const vpRect = (viewport.getBoundingClientRect && viewport.getBoundingClientRect()) || {};
-        const cx = e.clientX - (vpRect.left || 0);
-        const cy = e.clientY - (vpRect.top || 0);
+        const vpRect = getViewportRect();
+        const cx = e.clientX - vpRect.left;
+        const cy = e.clientY - vpRect.top;
 
         if (isZoom) {
             // 取消平移动画与惯性
@@ -20388,6 +20685,7 @@ function __openCanvasMermaidLightbox(wrapper) {
                 clearTimeout(wheelScrollEndTimer);
                 wheelScrollEndTimer = null;
             }
+            viewport.classList.remove('is-scrolling');
             if (glideAnimFrame) {
                 cancelAnimationFrame(glideAnimFrame);
                 glideAnimFrame = null;
@@ -20400,25 +20698,38 @@ function __openCanvasMermaidLightbox(wrapper) {
 
             const rawDelta = normalized.deltaY !== 0 ? -normalized.deltaY : -normalized.deltaX;
 
-            // 路由与主画布一致：捏合走平滑；修饰键滚动缩放仅 Windows/Linux 的离散滚轮档位走平滑，
-            // 其余（macOS 全部、触控板 Ctrl+双指滑动）一律直达，不做插值追赶。
+            // 路由与主画布一致：仅 Windows/Linux 的离散滚轮档位走平滑；
+            // 触控板捏合（isPinch）在手势中直达不追赶，停手后补发平滑惯性余量；修饰键滚动缩放直达无余量。
             const isDiscreteWheel = !isPinch && typeof __isCanvasDiscreteWheelEvent === 'function' && __isCanvasDiscreteWheelEvent(e);
-            const useSmooth = isPinch || isDiscreteWheel;
+            const useSmooth = isDiscreteWheel;
             if (useSmooth) {
                 cancelLightboxDirectZoom(true);
-            } else if (Number.isFinite(smoothZoomTargetScale)) {
-                stopLightboxZoomNow();
-                markZoomActivity();
+                cancelLightboxPinchZoomInertia();
+            } else {
+                if (Number.isFinite(smoothZoomTargetScale)) {
+                    stopLightboxZoomNow();
+                    markZoomActivity();
+                }
+                if (!isPinch) {
+                    cancelLightboxPinchZoomInertia();
+                }
             }
-            const baseScaleForCalc = Number.isFinite(smoothZoomTargetScale)
-                ? smoothZoomTargetScale
-                : (directZoomRequest ? directZoomRequest.scale : scale);
+            const isPinchContinuation = isPinch
+                && Number.isFinite(pinchZoomAuthScale)
+                && pinchZoomInertiaLastInputAt > 0
+                && ((getLightboxPerfNow() - pinchZoomInertiaLastInputAt) <= 120);
+            const baseScaleForCalc = isPinchContinuation
+                ? pinchZoomAuthScale
+                : (Number.isFinite(smoothZoomTargetScale)
+                    ? smoothZoomTargetScale
+                    : (directZoomRequest ? directZoomRequest.scale : scale));
 
             let zoomFactor = 1;
             if (isPinch) {
+                const pinchSensitivity = (typeof TRACKPAD_ZOOM_BASE_SENSITIVITY === 'number') ? TRACKPAD_ZOOM_BASE_SENSITIVITY : 0.012;
                 zoomFactor = (typeof getCanvasTrackpadZoomFactor === 'function')
                     ? getCanvasTrackpadZoomFactor(rawDelta, baseScaleForCalc)
-                    : Math.exp(rawDelta * TRACKPAD_ZOOM_BASE_SENSITIVITY);
+                    : Math.exp(rawDelta * pinchSensitivity);
             } else {
                 // 机械鼠标滚轮（Ctrl/Cmd + 滚轮）缩放：保持原有的鼠标滚轮管线
                 const wheelCurveSpeedFactor = (typeof getCanvasZoomSpeedFactor === 'function')
@@ -20430,9 +20741,24 @@ function __openCanvasMermaidLightbox(wrapper) {
             }
 
             const newScale = Math.max(0.1, Math.min(10.0, baseScaleForCalc * zoomFactor));
-            if (useSmooth) queueLightboxSmoothZoom(newScale, cx, cy, isPinch);
-            else scheduleLightboxDirectZoom(newScale, cx, cy);
+            if (useSmooth) {
+                queueLightboxSmoothZoom(newScale, cx, cy, isPinch);
+            } else if (isPinch) {
+                const pinchNow = getLightboxPerfNow();
+                pinchZoomAuthScale = newScale;
+                pushLightboxPinchZoomInertia(zoomFactor, cx, cy);
+                if ((pinchNow - pinchZoomLastApplyAt) >= LIGHTBOX_PINCH_SYNC_APPLY_MIN_INTERVAL_MS) {
+                    cancelLightboxDirectZoom(false);
+                    pinchZoomLastApplyAt = pinchNow;
+                    setLightboxZoom(newScale, cx, cy);
+                } else {
+                    scheduleLightboxDirectZoom(newScale, cx, cy);
+                }
+            } else {
+                scheduleLightboxDirectZoom(newScale, cx, cy);
+            }
         } else {
+            cancelLightboxPinchZoomInertia();
             // ====== 平移/垂直滚动管线 (直接位移 + 主画布同款 0.84 阻尼惯性平移) ======
             let horizontalDelta = normalized.deltaX;
             let verticalDelta = normalized.deltaY;
@@ -20459,6 +20785,9 @@ function __openCanvasMermaidLightbox(wrapper) {
                 const panDeltaX = -horizontalDelta;
                 const panDeltaY = -verticalDelta;
 
+                if (!viewport.classList.contains('is-scrolling')) {
+                    viewport.classList.add('is-scrolling');
+                }
                 translateX += panDeltaX;
                 translateY += panDeltaY;
                 applyTransform();
@@ -20473,6 +20802,7 @@ function __openCanvasMermaidLightbox(wrapper) {
                 if (wheelScrollEndTimer) clearTimeout(wheelScrollEndTimer);
                 wheelScrollEndTimer = setTimeout(() => {
                     wheelScrollEndTimer = null;
+                    viewport.classList.remove('is-scrolling');
                     startLightboxInertiaPan();
                 }, 60);
             }
@@ -20618,10 +20948,16 @@ function __openCanvasMermaidLightbox(wrapper) {
     const onShortcutsUpdated = () => {
         __updateCanvasMermaidLightboxHint(overlay);
     };
+    const onWindowResize = () => {
+        cachedVpRect = null;
+    };
     window.addEventListener('canvas-shortcuts-updated', onShortcutsUpdated);
+    window.addEventListener('resize', onWindowResize);
 
     overlay.__cleanupListeners = () => {
         cancelAllZoomAnimations();
+        cachedVpRect = null;
+        viewport.classList.remove('is-scrolling', 'is-zooming', 'is-panning');
         if (helpBtn) {
             helpBtn.removeEventListener('mouseenter', onHelpEnter);
             helpBtn.removeEventListener('mouseleave', onHelpLeave);
@@ -20642,6 +20978,7 @@ function __openCanvasMermaidLightbox(wrapper) {
         window.removeEventListener('keydown', onKeyDown, true);
         window.removeEventListener('keyup', onKeyUp, true);
         window.removeEventListener('canvas-shortcuts-updated', onShortcutsUpdated);
+        window.removeEventListener('resize', onWindowResize);
         overlay.querySelector('.canvas-mermaid-lightbox-header').removeEventListener('click', onHeaderClick);
     };
 
@@ -29738,6 +30075,9 @@ function __handleCanvasRealtimeLocalStorageSync(key, rawValue) {
         || key === 'canvasMaxZoomLimit'
         || key === 'canvasZoomMagnetSettings'
     ) {
+        if (typeof __invalidateCanvasZoomConfigCache === 'function') {
+            __invalidateCanvasZoomConfigCache(key);
+        }
         try { loadCanvasDataIntensiveSettings(); } catch (_) { }
         try { updateDataIntensiveMode(true); } catch (_) { }
     }
@@ -35944,6 +36284,21 @@ function __shouldPreferSnappyCanvasPan(isTouchpad, wheelVerticalPanRate, wheelHo
     return true;
 }
 
+function __scheduleLightweightScrollbarUpdate() {
+    const now = __getCanvasTrackpadZoomPerfNow();
+    if (!lightweightScrollbarFrame && (now - lightweightScrollbarLastAt) >= TRACKPAD_ZOOM_SYNC_APPLY_MIN_INTERVAL_MS) {
+        lightweightScrollbarLastAt = now;
+        updateScrollbarThumbsLightweight();
+        return;
+    }
+    if (lightweightScrollbarFrame) return;
+    lightweightScrollbarFrame = requestAnimationFrame(() => {
+        lightweightScrollbarFrame = null;
+        lightweightScrollbarLastAt = __getCanvasTrackpadZoomPerfNow();
+        updateScrollbarThumbsLightweight();
+    });
+}
+
 function __syncCanvasPanVisualImmediate() {
     if (CanvasState.scrollAnimation.frameId) {
         cancelAnimationFrame(CanvasState.scrollAnimation.frameId);
@@ -35953,7 +36308,7 @@ function __syncCanvasPanVisualImmediate() {
     CanvasState.scrollAnimation.targetX = CanvasState.panOffsetX;
     CanvasState.scrollAnimation.targetY = CanvasState.panOffsetY;
     applyPanOffsetFast();
-    updateScrollbarThumbsLightweight();
+    __scheduleLightweightScrollbarUpdate();
 }
 
 function __getCanvasWheelDeltaModeScale(event) {
@@ -36235,18 +36590,47 @@ function getCanvasTrackpadZoomFactor(rawDelta, _displayZoom) {
     return Math.exp(clampedLogDelta);
 }
 
+let __canvasZoomGestureCacheActive = false;
+const __canvasZoomConfigCache = {
+    lowDetailThreshold: null,
+    minZoomLimit: null,
+    maxZoomLimit: null,
+    safeZoneThreshold: null
+};
+
+function __invalidateCanvasZoomConfigCache(key = null) {
+    if (!key) {
+        __canvasZoomConfigCache.lowDetailThreshold = null;
+        __canvasZoomConfigCache.minZoomLimit = null;
+        __canvasZoomConfigCache.maxZoomLimit = null;
+        __canvasZoomConfigCache.safeZoneThreshold = null;
+        return;
+    }
+    if (key === 'canvasZoomThresholds') __canvasZoomConfigCache.lowDetailThreshold = null;
+    else if (key === 'canvasMinZoomLimit') __canvasZoomConfigCache.minZoomLimit = null;
+    else if (key === 'canvasMaxZoomLimit') __canvasZoomConfigCache.maxZoomLimit = null;
+    else if (key === 'canvasSafeZoneSettings') __canvasZoomConfigCache.safeZoneThreshold = null;
+}
+
 function getCanvasLowDetailDisplayZoomThreshold() {
+    if (__canvasZoomGestureCacheActive && Number.isFinite(__canvasZoomConfigCache.lowDetailThreshold)) {
+        return __canvasZoomConfigCache.lowDetailThreshold;
+    }
+    let resolved = 0.70;
     // 动态阈值：从 localStorage 读取，默认 70% 启用低细节模式
     try {
         const saved = localStorage.getItem('canvasZoomThresholds');
         if (saved) {
             const parsed = JSON.parse(saved);
             if (parsed && Number.isFinite(parsed.enterLowDetail)) {
-                return parsed.enterLowDetail;
+                resolved = parsed.enterLowDetail;
             }
         }
     } catch (_) { }
-    return 0.70;
+    if (__canvasZoomGestureCacheActive) {
+        __canvasZoomConfigCache.lowDetailThreshold = resolved;
+    }
+    return resolved;
 }
 
 function getCanvasLowDetailPrewarmDisplayZoomThreshold() {
@@ -36264,6 +36648,10 @@ function getCanvasLowDetailPrewarmDisplayZoomThreshold() {
  * 默认 10%
  */
 function getCanvasMinZoomLimit() {
+    if (__canvasZoomGestureCacheActive && Number.isFinite(__canvasZoomConfigCache.minZoomLimit)) {
+        return __canvasZoomConfigCache.minZoomLimit;
+    }
+    let resolved = 10; // Default 10%
     try {
         const saved = localStorage.getItem('canvasMinZoomLimit');
         if (saved) {
@@ -36273,14 +36661,21 @@ function getCanvasMinZoomLimit() {
                 if (normalized !== val) {
                     saveSharedState('canvasMinZoomLimit', String(normalized), { asJSON: false });
                 }
-                return normalized;
+                resolved = normalized;
             }
         }
     } catch (_) { }
-    return 10; // Default 10%
+    if (__canvasZoomGestureCacheActive) {
+        __canvasZoomConfigCache.minZoomLimit = resolved;
+    }
+    return resolved;
 }
 
 function getCanvasMaxZoomLimit() {
+    if (__canvasZoomGestureCacheActive && Number.isFinite(__canvasZoomConfigCache.maxZoomLimit)) {
+        return __canvasZoomConfigCache.maxZoomLimit;
+    }
+    let resolved = 300; // Default 300%
     try {
         const saved = localStorage.getItem('canvasMaxZoomLimit');
         if (saved) {
@@ -36290,11 +36685,14 @@ function getCanvasMaxZoomLimit() {
                 if (normalized !== val) {
                     saveSharedState('canvasMaxZoomLimit', String(normalized), { asJSON: false });
                 }
-                return normalized;
+                resolved = normalized;
             }
         }
     } catch (_) { }
-    return 300; // Default 300%
+    if (__canvasZoomGestureCacheActive) {
+        __canvasZoomConfigCache.maxZoomLimit = resolved;
+    }
+    return resolved;
 }
 
 /**
@@ -36303,16 +36701,23 @@ function getCanvasMaxZoomLimit() {
  * 默认 70%
  */
 function getCanvasSafeZoneThreshold() {
+    if (__canvasZoomGestureCacheActive && Number.isFinite(__canvasZoomConfigCache.safeZoneThreshold)) {
+        return __canvasZoomConfigCache.safeZoneThreshold;
+    }
+    let resolved = 0.70; // 默认 70%
     try {
         const saved = localStorage.getItem('canvasSafeZoneSettings');
         if (saved) {
             const parsed = JSON.parse(saved);
             if (parsed && Number.isFinite(parsed.threshold)) {
-                return parsed.threshold;
+                resolved = parsed.threshold;
             }
         }
     } catch (_) { }
-    return 0.70; // 默认 70%
+    if (__canvasZoomGestureCacheActive) {
+        __canvasZoomConfigCache.safeZoneThreshold = resolved;
+    }
+    return resolved;
 }
 
 function isCanvasSafeZoneEnabled() {
@@ -37981,19 +38386,37 @@ function __recycleCanvasCardsDuringSkim(workspace) {
     }
 }
 
+let canvasInteractionRecoveryIdleTimer = null;
+let canvasInteractionLastPose = { x: NaN, y: NaN, zoom: NaN, movedAt: 0 };
+
 function __ensureCanvasInteractionRecoveryLoop() {
+    if (canvasInteractionRecoveryIdleTimer) {
+        clearTimeout(canvasInteractionRecoveryIdleTimer);
+        canvasInteractionRecoveryIdleTimer = null;
+    }
     if (canvasInteractionRecoveryRaf) return;
     try { CanvasPerf.wake(); } catch (_) { }
     // 防抖：交互开始后先等待一个节流间隔再开始恢复，避免刚一动就“炸”出一批卡片。
-    canvasInteractionRecoveryLastAt = __canvasRecoveryNow();
+    const startNow = __canvasRecoveryNow();
+    canvasInteractionRecoveryLastAt = startNow;
     canvasInteractionRecoveryDidWork = false;
     canvasInteractionSpeedPeak = 0;
     canvasInteractionZoomOutPeak = 0;
     canvasInteractionSpeedSample = { x: 0, y: 0, zoom: 1, t: 0 };
     canvasInteractionLastRecycleAt = 0;
+    canvasInteractionLastPose = {
+        x: CanvasState.panOffsetX || 0,
+        y: CanvasState.panOffsetY || 0,
+        zoom: CanvasState.zoom || 1,
+        movedAt: startNow
+    };
     canvasInteractionMaterialized.clear();
     const tick = () => {
         canvasInteractionRecoveryRaf = null;
+        if (canvasInteractionRecoveryIdleTimer) {
+            clearTimeout(canvasInteractionRecoveryIdleTimer);
+            canvasInteractionRecoveryIdleTimer = null;
+        }
         try {
             if (!__isCanvasInteractionActive()) {
                 // 交互结束：若恢复过程中产生过低细节过渡卡片，或视口内仍有未补齐卡片，按“最近手感速度”自适应停留后再补全内容。
@@ -38008,6 +38431,19 @@ function __ensureCanvasInteractionRecoveryLoop() {
                 }
                 return;
             }
+            const now = __canvasRecoveryNow();
+            const curX = CanvasState.panOffsetX || 0;
+            const curY = CanvasState.panOffsetY || 0;
+            const curZ = CanvasState.zoom || 1;
+            const cameraMoved = curX !== canvasInteractionLastPose.x
+                || curY !== canvasInteractionLastPose.y
+                || curZ !== canvasInteractionLastPose.zoom;
+            if (cameraMoved) {
+                canvasInteractionLastPose.x = curX;
+                canvasInteractionLastPose.y = curY;
+                canvasInteractionLastPose.zoom = curZ;
+                canvasInteractionLastPose.movedAt = now;
+            }
             __sampleCanvasInteractionSpeed();
 
             // 快速掠过：把已经离屏的卡片尽快回收，DOM 规模始终贴近视口，避免全量加载卡顿。
@@ -38015,9 +38451,23 @@ function __ensureCanvasInteractionRecoveryLoop() {
                 try { __recycleCanvasCardsDuringSkim(document.getElementById('canvasWorkspace')); } catch (_) { }
             }
             __runCanvasInteractionShellRecovery();
-            canvasInteractionRecoveryRaf = requestAnimationFrame(tick);
+
+            const waitingForCooldownOnly = !cameraMoved
+                && (now - canvasInteractionLastPose.movedAt) > 60
+                && !(__canvasLazyLoadQueue && __canvasLazyLoadQueue.frameId)
+                && !CanvasState.isPanning
+                && !(CanvasState.dragState && CanvasState.dragState.isDragging)
+                && !(CanvasState.inertiaState && CanvasState.inertiaState.isActive)
+                && !smoothWheelZoomFrame
+                && !zoomUpdateFrame;
+            if (waitingForCooldownOnly) {
+                canvasInteractionRecoveryIdleTimer = setTimeout(tick, 60);
+            } else {
+                canvasInteractionRecoveryRaf = requestAnimationFrame(tick);
+            }
         } catch (_) {
             canvasInteractionRecoveryRaf = null;
+            canvasInteractionRecoveryIdleTimer = null;
         }
     };
     canvasInteractionRecoveryRaf = requestAnimationFrame(tick);
@@ -39445,7 +39895,16 @@ function maybeStartCanvasLowDetailPrewarmJob() {
 
 function __getCanvasViewportBounds(workspace, marginPx = 250) {
     if (!workspace) return null;
-    const rect = workspace.getBoundingClientRect();
+    const isInteracting = !!(
+        workspace.classList &&
+        (workspace.classList.contains('is-zooming') ||
+         workspace.classList.contains('is-scrolling') ||
+         CanvasState.isPanning)
+    );
+    const rect = isInteracting
+        ? getCachedCanvasWorkspaceRect(workspace, false)
+        : workspace.getBoundingClientRect();
+    if (!rect) return null;
     const zoom = (CanvasState.zoom && CanvasState.zoom > 0) ? CanvasState.zoom : 1;
     const panX = CanvasState.panOffsetX || 0;
     const panY = CanvasState.panOffsetY || 0;
@@ -40721,6 +41180,38 @@ function updateCanvasLowDetailMode(force = false) {
     }
 }
 
+let cachedZoomValueEl = null;
+let cachedZoomValueText = '';
+let lastZoomValueUpdateAt = 0;
+
+function updateCanvasZoomValueDisplay(zoom, options = {}) {
+    if (!cachedZoomValueEl || !cachedZoomValueEl.isConnected) {
+        cachedZoomValueEl = document.getElementById('zoomValue');
+        cachedZoomValueText = cachedZoomValueEl ? (cachedZoomValueEl.textContent || '') : '';
+    }
+    if (!cachedZoomValueEl) return;
+
+    const nextText = formatCanvasDisplayZoomPercent(zoom);
+    if (nextText === cachedZoomValueText) return;
+
+    const immediate = !!(options && options.immediate);
+    if (!immediate) {
+        const workspace = document.getElementById('canvasWorkspace');
+        if (workspace && workspace.classList.contains('is-zooming')) {
+            const now = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
+            if ((now - lastZoomValueUpdateAt) < 48) return;
+            lastZoomValueUpdateAt = now;
+        } else {
+            lastZoomValueUpdateAt = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
+        }
+    } else {
+        lastZoomValueUpdateAt = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
+    }
+
+    cachedZoomValueText = nextText;
+    cachedZoomValueEl.textContent = nextText;
+}
+
 function setCanvasZoom(zoom, centerX = null, centerY = null, options = {}) {
     const container = getCachedContainer();
     const workspace = document.getElementById('canvasWorkspace');
@@ -40789,11 +41280,8 @@ function setCanvasZoom(zoom, centerX = null, centerY = null, options = {}) {
         }
     }
 
-    // 更新显示
-    const zoomValue = document.getElementById('zoomValue');
-    if (zoomValue) {
-        zoomValue.textContent = formatCanvasDisplayZoomPercent(zoom);
-    }
+    // 更新显示（高频滚轮/捏合期间节流 DOM 文本写入，缩放结束由 cleanup 精确补齐）
+    updateCanvasZoomValueDisplay(zoom, { immediate: !skipScrollbarUpdate });
 
     // 保存缩放级别
     if (!skipSave) {
@@ -40869,7 +41357,16 @@ function markScrolling() {
     isScrolling = true;
     try {
         const ws = document.getElementById('canvasWorkspace');
-        if (ws) ws.classList.add('is-scrolling');
+        if (ws) {
+            const wasActive = ws.classList.contains('is-scrolling') || ws.classList.contains('is-zooming');
+            if (!wasActive) {
+                invalidateCanvasWorkspaceRectCache();
+                invalidateCachedWorkspaceSize();
+                __invalidateCanvasZoomConfigCache();
+            }
+            __canvasZoomGestureCacheActive = true;
+            ws.classList.add('is-scrolling');
+        }
     } catch (_) { }
     try { updateCanvasZoomPerformanceMode({ deferOff: true }); } catch (_) { }
     try { __ensureCanvasInteractionRecoveryLoop(); } catch (_) { }
@@ -40890,6 +41387,7 @@ function markScrolling() {
             return;
         }
 
+        scrollStopTimer = null;
         isScrolling = false;
         try {
             const ws = document.getElementById('canvasWorkspace');
@@ -40901,6 +41399,13 @@ function markScrolling() {
 
 // 性能优化：滚动停止后的处理
 function onScrollStop() {
+    try {
+        const ws = document.getElementById('canvasWorkspace');
+        if (!ws || !ws.classList.contains('is-zooming')) {
+            __canvasZoomGestureCacheActive = false;
+            __invalidateCanvasZoomConfigCache();
+        }
+    } catch (_) { }
     // 滚动停止后：同步 CSS 变量（用于背景网格），但不再切换渲染模式（避免闪烁）
     const container = getCachedContainer();
     const content = getCachedContent();
@@ -41278,6 +41783,19 @@ function __startWinWheelPanPump() {
 }
 
 function __cancelCanvasWheelPanMotion() {
+    if (scrollStopTimer) {
+        clearTimeout(scrollStopTimer);
+        scrollStopTimer = null;
+    }
+    if (lightweightScrollbarFrame) {
+        cancelAnimationFrame(lightweightScrollbarFrame);
+        lightweightScrollbarFrame = null;
+    }
+    isScrolling = false;
+    try {
+        const ws = document.getElementById('canvasWorkspace');
+        if (ws) ws.classList.remove('is-scrolling');
+    } catch (_) { }
     if (winWheelPanPumpFrame) {
         cancelAnimationFrame(winWheelPanPumpFrame);
         winWheelPanPumpFrame = null;
@@ -41829,8 +42347,11 @@ function __cancelCanvasTrackpadZoomInertia(options = {}) {
     }
     if (!keepVelocity) {
         trackpadZoomInertiaVelocity = 0;
+        trackpadZoomInertiaSamples = [];
+        trackpadZoomAuthZoom = null;
     }
     trackpadZoomInertiaLastInputTime = 0;
+    trackpadZoomInertiaLastStepTime = 0;
     trackpadZoomInertiaCenterX = null;
     trackpadZoomInertiaCenterY = null;
     trackpadZoomInertiaOptions = null;
@@ -41847,11 +42368,14 @@ function __cancelCanvasPendingZoomUpdate() {
 function __onCanvasZoomEndCleanup() {
     const workspace = document.getElementById('canvasWorkspace');
     if (!workspace) return;
+    __canvasZoomGestureCacheActive = false;
+    __invalidateCanvasZoomConfigCache();
     workspace.classList.remove('is-zooming');
     invalidateCanvasWorkspaceRectCache();
 
-    // [OPT] 缩放结束：更新网格和CSS变量 (FORCE UPDATE)
+    // [OPT] 缩放结束：更新网格、缩放比例文本和CSS变量 (FORCE UPDATE)
     try {
+        updateCanvasZoomValueDisplay(CanvasState.zoom, { immediate: true });
         const container = getCachedContainer();
         if (container) setCanvasScaleVars(container, CanvasState.zoom, true);
         updateCanvasGridLayerTransform(CanvasState.panOffsetX, CanvasState.panOffsetY, CanvasState.zoom, true);
@@ -41980,6 +42504,8 @@ function __cancelCanvasActiveZoomGesture(reason = 'interrupt') {
     );
     if (!hasActiveZoom) return false;
 
+    __canvasZoomGestureCacheActive = false;
+    __invalidateCanvasZoomConfigCache();
     if (winWheelZoomPumpFrame) {
         cancelAnimationFrame(winWheelZoomPumpFrame);
         winWheelZoomPumpFrame = null;
@@ -41999,6 +42525,7 @@ function __cancelCanvasActiveZoomGesture(reason = 'interrupt') {
     }
 
     try {
+        updateCanvasZoomValueDisplay(CanvasState.zoom, { immediate: true });
         const container = getCachedContainer();
         if (container) {
             setCanvasScaleVars(container, CanvasState.zoom, true);
@@ -42019,24 +42546,90 @@ function __cancelCanvasActiveZoomGesture(reason = 'interrupt') {
     return true;
 }
 
+function __getCanvasTrackpadZoomPerfNow() {
+    return (typeof performance !== 'undefined' && typeof performance.now === 'function')
+        ? performance.now()
+        : Date.now();
+}
+
+function __finishCanvasTrackpadZoomInertia() {
+    __cancelCanvasTrackpadZoomInertia();
+    try { updateCanvasZoomValueDisplay(CanvasState.zoom, { immediate: true }); } catch (_) { }
+    try { saveZoomThrottled(CanvasState.zoom); } catch (_) { }
+    try {
+        const workspace = document.getElementById('canvasWorkspace');
+        if (workspace && !workspace._zoomEndTimer && !winWheelZoomPumpFrame && workspace.classList.contains('is-zooming')) {
+            __onCanvasZoomEndCleanup();
+        }
+    } catch (_) { }
+}
+
 function __runCanvasTrackpadZoomInertiaStep() {
     trackpadZoomInertiaFrame = null;
 
-    if (!Number.isFinite(trackpadZoomInertiaVelocity)) {
+    if (!Number.isFinite(trackpadZoomInertiaVelocity) || !trackpadZoomInertiaLastInputTime) {
         __cancelCanvasTrackpadZoomInertia();
         return;
     }
 
-    const now = Date.now();
-    const sinceInput = now - (trackpadZoomInertiaLastInputTime || 0);
-    if (sinceInput < TRACKPAD_ZOOM_INERTIA_START_DELAY_MS) {
+    const now = __getCanvasTrackpadZoomPerfNow();
+    const sinceInput = now - trackpadZoomInertiaLastInputTime;
+    if (sinceInput < TRACKPAD_ZOOM_PREDICT_DELAY_MS) {
         trackpadZoomInertiaFrame = requestAnimationFrame(__runCanvasTrackpadZoomInertiaStep);
         return;
     }
 
-    trackpadZoomInertiaVelocity *= TRACKPAD_ZOOM_INERTIA_DAMPING;
-    if (Math.abs(trackpadZoomInertiaVelocity) < TRACKPAD_ZOOM_INERTIA_MIN_LOG_DELTA) {
-        __cancelCanvasTrackpadZoomInertia();
+    if (sinceInput < TRACKPAD_ZOOM_INERTIA_START_DELAY_MS) {
+        if (Math.abs(trackpadZoomInertiaVelocity) >= TRACKPAD_ZOOM_INERTIA_MIN_START_VEL_PER_MS && Number.isFinite(trackpadZoomAuthZoom)) {
+            const dt = trackpadZoomInertiaLastStepTime
+                ? Math.max(1, Math.min(24, now - trackpadZoomInertiaLastStepTime))
+                : 8.33;
+            trackpadZoomInertiaLastStepTime = now;
+
+            const currentVisual = Number.isFinite(pendingZoomRequest && pendingZoomRequest.zoom)
+                ? pendingZoomRequest.zoom
+                : (Number.isFinite(CanvasState.zoom) ? CanvasState.zoom : 1);
+            const currentLeadLog = Math.log(Math.max(0.0001, currentVisual / trackpadZoomAuthZoom));
+            const maxLeadLog = Math.min(
+                TRACKPAD_ZOOM_PREDICT_LEAD_MAX_LOG,
+                Math.abs(trackpadZoomInertiaVelocity) * TRACKPAD_ZOOM_PREDICT_LEAD_MAX_MS
+            );
+            const stepLog = trackpadZoomInertiaVelocity * dt * TRACKPAD_ZOOM_PREDICT_STEP_GAIN;
+            const minLead = trackpadZoomInertiaVelocity > 0 ? 0 : -maxLeadLog;
+            const maxLead = trackpadZoomInertiaVelocity > 0 ? maxLeadLog : 0;
+            const targetLead = Math.max(minLead, Math.min(maxLead, currentLeadLog + stepLog));
+            const targetZoom = clampCanvasZoom(trackpadZoomAuthZoom * Math.exp(targetLead));
+
+            if (Number.isFinite(targetZoom) && Math.abs(targetZoom - currentVisual) >= 0.000001) {
+                const cx = trackpadZoomInertiaCenterX;
+                const cy = trackpadZoomInertiaCenterY;
+                const opts = trackpadZoomInertiaOptions || { recomputeBounds: false, skipSave: true, skipScrollbarUpdate: true };
+                __cancelCanvasPendingZoomUpdate();
+                trackpadZoomLastApplyTime = now;
+                setCanvasZoom(targetZoom, cx, cy, opts);
+            }
+        }
+        trackpadZoomInertiaFrame = requestAnimationFrame(__runCanvasTrackpadZoomInertiaStep);
+        return;
+    }
+
+    const isFirstDecayStep = !trackpadZoomInertiaLastStepTime;
+    if (isFirstDecayStep && Math.abs(trackpadZoomInertiaVelocity) < TRACKPAD_ZOOM_INERTIA_MIN_START_VEL_PER_MS) {
+        __finishCanvasTrackpadZoomInertia();
+        return;
+    }
+
+    const dt = isFirstDecayStep
+        ? 12
+        : Math.max(1, Math.min(40, now - trackpadZoomInertiaLastStepTime));
+    trackpadZoomInertiaLastStepTime = now;
+
+    const decay = Math.exp(-dt / TRACKPAD_ZOOM_INERTIA_DECAY_TAU_MS);
+    const rawLogStep = trackpadZoomInertiaVelocity * TRACKPAD_ZOOM_INERTIA_DECAY_TAU_MS * (1 - decay);
+    trackpadZoomInertiaVelocity *= decay;
+
+    if (Math.abs(trackpadZoomInertiaVelocity) < TRACKPAD_ZOOM_INERTIA_STOP_VEL_PER_MS) {
+        __finishCanvasTrackpadZoomInertia();
         return;
     }
 
@@ -42045,20 +42638,20 @@ function __runCanvasTrackpadZoomInertiaStep() {
         : (Number.isFinite(CanvasState.zoom) ? CanvasState.zoom : 1);
     const logStep = Math.max(
         -TRACKPAD_ZOOM_INERTIA_MAX_LOG_STEP,
-        Math.min(TRACKPAD_ZOOM_INERTIA_MAX_LOG_STEP, trackpadZoomInertiaVelocity)
+        Math.min(TRACKPAD_ZOOM_INERTIA_MAX_LOG_STEP, rawLogStep)
     );
     const targetZoom = clampCanvasZoom(currentZoom * Math.exp(logStep));
     if (!Number.isFinite(targetZoom) || Math.abs(targetZoom - currentZoom) < 0.000001) {
-        __cancelCanvasTrackpadZoomInertia();
+        __finishCanvasTrackpadZoomInertia();
         return;
     }
 
-    scheduleZoomUpdate(
-        targetZoom,
-        trackpadZoomInertiaCenterX,
-        trackpadZoomInertiaCenterY,
-        trackpadZoomInertiaOptions || { recomputeBounds: false, skipSave: false, skipScrollbarUpdate: true }
-    );
+    const cx = trackpadZoomInertiaCenterX;
+    const cy = trackpadZoomInertiaCenterY;
+    const opts = trackpadZoomInertiaOptions || { recomputeBounds: false, skipSave: true, skipScrollbarUpdate: true };
+    __cancelCanvasPendingZoomUpdate();
+    trackpadZoomLastApplyTime = now;
+    setCanvasZoom(targetZoom, cx, cy, opts);
     trackpadZoomInertiaFrame = requestAnimationFrame(__runCanvasTrackpadZoomInertiaStep);
 }
 
@@ -42068,19 +42661,48 @@ function __pushCanvasTrackpadZoomInertiaFromFactor(zoomFactor, centerX, centerY,
     const logDelta = Math.log(factor);
     if (!Number.isFinite(logDelta) || Math.abs(logDelta) < 0.000001) return;
 
-    const clampedLogDelta = Math.max(
-        -TRACKPAD_ZOOM_INERTIA_MAX_LOG_STEP,
-        Math.min(TRACKPAD_ZOOM_INERTIA_MAX_LOG_STEP, logDelta)
-    );
+    const now = __getCanvasTrackpadZoomPerfNow();
+    if (trackpadZoomInertiaLastInputTime > 0 && (now - trackpadZoomInertiaLastInputTime) > TRACKPAD_ZOOM_INERTIA_MAX_GAP_MS) {
+        trackpadZoomInertiaSamples = [];
+    }
+    if (trackpadZoomInertiaSamples.length > 0) {
+        const prev = trackpadZoomInertiaSamples[trackpadZoomInertiaSamples.length - 1];
+        if (prev && (prev.logDelta * logDelta) < 0) {
+            trackpadZoomInertiaSamples = [];
+        }
+    }
 
-    trackpadZoomInertiaVelocity = Number.isFinite(trackpadZoomInertiaVelocity) && Math.abs(trackpadZoomInertiaVelocity) > 0.000001
-        ? (trackpadZoomInertiaVelocity * (1 - TRACKPAD_ZOOM_INERTIA_INPUT_BLEND))
-            + (clampedLogDelta * TRACKPAD_ZOOM_INERTIA_INPUT_BLEND)
-        : clampedLogDelta;
-    trackpadZoomInertiaLastInputTime = Date.now();
+    trackpadZoomInertiaSamples.push({ t: now, logDelta });
+    const cutoff = now - TRACKPAD_ZOOM_INERTIA_SAMPLE_WINDOW_MS;
+    while (trackpadZoomInertiaSamples.length > 1 && trackpadZoomInertiaSamples[0].t < cutoff) {
+        trackpadZoomInertiaSamples.shift();
+    }
+    if (trackpadZoomInertiaSamples.length > 12) {
+        trackpadZoomInertiaSamples.splice(0, trackpadZoomInertiaSamples.length - 12);
+    }
+
+    let totalLog = 0;
+    for (let i = 0; i < trackpadZoomInertiaSamples.length; i++) {
+        totalLog += trackpadZoomInertiaSamples[i].logDelta;
+    }
+    const spanMs = trackpadZoomInertiaSamples.length >= 2
+        ? Math.max(TRACKPAD_ZOOM_INERTIA_MIN_SPAN_MS, now - trackpadZoomInertiaSamples[0].t)
+        : TRACKPAD_ZOOM_INERTIA_SINGLE_SAMPLE_SPAN_MS;
+    const rawVelPerMs = totalLog / spanMs;
+    const scaledVel = rawVelPerMs * TRACKPAD_ZOOM_INERTIA_VELOCITY_GAIN;
+
+    trackpadZoomInertiaVelocity = Math.max(
+        -TRACKPAD_ZOOM_INERTIA_MAX_LOG_VEL_PER_MS,
+        Math.min(TRACKPAD_ZOOM_INERTIA_MAX_LOG_VEL_PER_MS, scaledVel)
+    );
+    trackpadZoomInertiaLastInputTime = now;
+    trackpadZoomInertiaLastStepTime = 0;
     if (Number.isFinite(centerX)) trackpadZoomInertiaCenterX = centerX;
     if (Number.isFinite(centerY)) trackpadZoomInertiaCenterY = centerY;
-    trackpadZoomInertiaOptions = options;
+    trackpadZoomInertiaOptions = {
+        ...(options && typeof options === 'object' ? options : { recomputeBounds: false, skipScrollbarUpdate: true }),
+        skipSave: true
+    };
 
     if (!trackpadZoomInertiaFrame) {
         trackpadZoomInertiaFrame = requestAnimationFrame(__runCanvasTrackpadZoomInertiaStep);
@@ -45732,6 +46354,11 @@ function shouldHandleCustomScroll(event) {
         return true;
     }
 
+    // 快速路径：主画布滚动激活后 .canvas-content 禁用指针检测，event.target 直接命中 workspace 本身，跳过多次 closest 遍历
+    if (event.target === workspace) {
+        return true;
+    }
+
     // 说明/管理弹窗内滚动：不拦截，让弹窗自身滚动
     if (event.target.closest('.canvas-help-modal') ||
         event.target.closest('.canvas-manage-modal')) {
@@ -46732,10 +47359,15 @@ function getPermanentSectionAnchor(forceRefresh = false) {
 let cachedWorkspaceSize = { width: 0, height: 0, time: 0 };
 function getCachedWorkspaceSize(force = false) {
     const now = performance.now();
-    if (!force && cachedWorkspaceSize.width > 0 && (now - cachedWorkspaceSize.time < 500)) {
+    const ws = document.getElementById('canvasWorkspace');
+    const isInteracting = !!(ws && ws.classList && (
+        ws.classList.contains('is-zooming') ||
+        ws.classList.contains('is-scrolling') ||
+        CanvasState.isPanning
+    ));
+    if (!force && cachedWorkspaceSize.width > 0 && (isInteracting || (now - cachedWorkspaceSize.time < 500))) {
         return cachedWorkspaceSize;
     }
-    const ws = document.getElementById('canvasWorkspace');
     if (ws) {
         cachedWorkspaceSize = {
             width: ws.clientWidth || 1,
@@ -48317,9 +48949,15 @@ function createCanvasAppearanceSettingsModal() {
     const showPopover = (btn, popover) => {
         modal.querySelectorAll('.perf-help-popover.show').forEach(p => p.classList.remove('show'));
         const rect = btn.getBoundingClientRect();
-        const modalRect = modal.querySelector('.modal-content').getBoundingClientRect();
-        popover.style.top = (rect.top - modalRect.top) + 'px';
-        popover.style.left = (rect.right - modalRect.left + 8) + 'px';
+        // 弹层为 fixed 定位（视口坐标系），右侧空间不足时翻转到按钮左侧
+        const popW = popover.offsetWidth;
+        let left = rect.right + 8;
+        if (left + popW > window.innerWidth - 8) {
+            left = rect.left - popW - 8;
+            if (left < 8) left = Math.max(8, window.innerWidth - popW - 8);
+        }
+        popover.style.top = rect.top + 'px';
+        popover.style.left = left + 'px';
         popover.classList.add('show');
     };
     const hidePopovers = () => {
@@ -49244,9 +49882,8 @@ function createCanvasSidePanelSettingsModal() {
         if (!btn || !popover) return;
         modal.querySelectorAll('.perf-help-popover.show').forEach(p => p.classList.remove('show'));
         const rect = btn.getBoundingClientRect();
-        const modalRect = modal.querySelector('.modal-content').getBoundingClientRect();
-        popover.style.top = (rect.bottom - modalRect.top + 8) + 'px';
-        popover.style.left = (rect.left - modalRect.left) + 'px';
+        popover.style.top = (rect.bottom + 8) + 'px';
+        popover.style.left = rect.left + 'px';
         popover.classList.add('show');
     };
     const hidePopovers = () => {
@@ -51123,17 +51760,16 @@ function createCanvasOtherSettingsModal() {
         const showHelp = () => {
             modal.querySelectorAll('.perf-help-popover.show').forEach(p => p.classList.remove('show'));
             const rect = btn.getBoundingClientRect();
-            const modalRect = modal.querySelector('.modal-content').getBoundingClientRect();
             if (position === 'right') {
-                popover.style.top = (rect.top - modalRect.top - 8) + 'px';
-                popover.style.left = (rect.right - modalRect.left + 8) + 'px';
+                popover.style.top = (rect.top - 8) + 'px';
+                popover.style.left = (rect.right + 8) + 'px';
             } else if (position === 'top') {
                 const parentRect = btn.parentElement ? btn.parentElement.getBoundingClientRect() : rect;
-                popover.style.top = (parentRect.top - modalRect.top - popover.offsetHeight - 8) + 'px';
-                popover.style.left = (parentRect.left - modalRect.left) + 'px';
+                popover.style.top = (parentRect.top - popover.offsetHeight - 8) + 'px';
+                popover.style.left = parentRect.left + 'px';
             } else {
-                popover.style.top = (rect.bottom - modalRect.top + 8) + 'px';
-                popover.style.left = (rect.left - modalRect.left) + 'px';
+                popover.style.top = (rect.bottom + 8) + 'px';
+                popover.style.left = rect.left + 'px';
             }
             popover.classList.add('show');
         };

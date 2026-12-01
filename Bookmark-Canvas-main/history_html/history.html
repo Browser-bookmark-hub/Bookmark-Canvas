@@ -770,7 +770,14 @@
                                                         </div>
                                                         <div class="canvas-help-row">
                                                             <span class="canvas-help-key"
-                                                                data-i18n-key="canvasHelpTouchpadScroll">双指滑动</span>
+                                                                style="display:inline-flex;align-items:center;gap:4px;">
+                                                                <span
+                                                                    data-i18n-key="canvasHelpTouchpadScroll">双指滑动</span>
+                                                                <button type="button" class="perf-help-btn"
+                                                                    id="touchpadScrollHelpBtn2">
+                                                                    <i class="fas fa-question-circle"></i>
+                                                                </button>
+                                                            </span>
                                                             <span class="canvas-help-desc"
                                                                 data-i18n-key="canvasHelpTouchpadScrollDesc">拖动画布</span>
                                                         </div>
@@ -1297,7 +1304,12 @@
                                     id="canvasHelpTouchpadModifierSwipeDesc">缩放（兼容侧边栏）</span>
                             </div>
                             <div class="canvas-help-row">
-                                <span class="canvas-help-key" id="canvasHelpTouchpadScroll">双指滑动</span>
+                                <span class="canvas-help-key" style="display:inline-flex;align-items:center;gap:4px;">
+                                    <span id="canvasHelpTouchpadScroll">双指滑动</span>
+                                    <button type="button" class="perf-help-btn" id="touchpadScrollHelpBtn1">
+                                        <i class="fas fa-question-circle"></i>
+                                    </button>
+                                </span>
                                 <span class="canvas-help-desc" id="canvasHelpTouchpadScrollDesc">拖动画布</span>
                             </div>
                         </div>
@@ -1368,6 +1380,12 @@
     </div>
     <div class="perf-help-popover" id="batchSelectHelpPopover2">
         <div class="perf-help-popover-content" id="batchSelectHelpText2"></div>
+    </div>
+    <div class="perf-help-popover" id="touchpadScrollHelpPopover1">
+        <div class="perf-help-popover-content" id="touchpadScrollHelpText1"></div>
+    </div>
+    <div class="perf-help-popover" id="touchpadScrollHelpPopover2">
+        <div class="perf-help-popover-content" id="touchpadScrollHelpText2"></div>
     </div>
 </body>
 

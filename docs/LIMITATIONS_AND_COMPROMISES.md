@@ -89,6 +89,27 @@ These measures substantially improve usability for large canvases, large bookmar
 
 This is an inherent limitation of a browser-extension-plus-DOM-Canvas implementation, not a problem that one switch can eliminate. The current strategy is to reduce its frequency through performance mode, low detail, lazy loading, and virtualization, rather than promise unlimited cards and bookmarks without flickering.
 
+### 8. macOS Chrome trackpad two-finger multi-directional / circular panning input ceiling
+
+**Platform and browser input-pipeline limitation: keeping two fingers on the trackpad while continuously reversing direction or drawing circles cannot consistently match the native `120Hz` responsiveness of `Space / Ctrl + Left-Click Drag`.**
+
+#### Observed behavior and trace verification
+
+- Straight single-direction trackpad scrolling commonly runs at `120Hz` (`InputLatency::MouseWheel` `ORIGINAL -> UI` around `1–7ms`).
+- However, keeping two fingers down while rapidly reversing directions or drawing circles introduces visible stutter and frame drops, whereas `Space / Ctrl + Left-Click Drag` and lightbox pointer dragging (`mousemove / pointermove`) consistently hold `120Hz` (`~1–2ms` latency).
+- Recording the same continuous multi-directional / circular two-finger gesture on an ordinary webpage with zero extension code (e.g. a Google Search results page running pure compositor-thread `IMPL` scrolling, `Trace-20261201T092032.json`) reproduces the exact same behavior: `MouseWheel` exhibits `90–257ms` `ORIGINAL -> UI` batching and out-of-order delivery before Chrome receives it, causing `108–234ms` `DrawFrame` gaps, while `MouseMove` in the same trace stays at `1.18ms`.
+
+#### Root cause
+
+1. **Extensions receive trackpad two-finger gestures exclusively as `WheelEvent`:** desktop Chrome does not expose raw multi-touch finger coordinates to web pages or extensions and does not implement Safari's `GestureEvent`. Both two-finger pan and pinch arrive only after OS/AppKit conversion into `NSEventTypeScrollWheel` / DOM `wheel` events, so extension JS cannot remap two-finger gestures into `mousemove` upstream.
+2. **Upstream wheel batching and macOS Chromium wheel filtering:** during rapid circular reversals without lifting fingers, upstream wheel delivery can stall into `100ms+` bursts; inside Chromium on macOS, wheel axis-railing (`MouseWheelRailsFilterMac`) and horizontal swipe gesture contention can further contribute to stepped transitions.
+
+#### Current mitigation and boundary
+
+- The product does not keep a custom JavaScript smoothing/follower layer for two-finger trackpad panning: it can visually spread out batched motion, but it cannot recreate input frames that Chrome has already delayed or merged, and it adds follow lag.
+- The canvas help UI explicitly surfaces this ceiling and recommends short, separated swipes instead of keeping two fingers down through continuous circular motion.
+- `Space / Ctrl + Left-Click Drag` and lightbox pointer dragging remain available as the true `120Hz` fallback paths.
+
 ## Compromises
 
 

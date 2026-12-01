@@ -1383,8 +1383,9 @@ test('lightbox enters the browser top layer on open (above top-layer format tool
 test('lightbox help lists Shift + wheel horizontal scrolling, unless Shift is the custom zoom key', () => {
   const { overlay } = openTestLightbox();
   const hint = overlay.querySelector('.canvas-mermaid-lightbox-hint');
-  assert.match(hint.textContent, /Shift \+ 滚轮：水平滚动/);
-  assert.equal(hint.textContent.split('\n').length, 3);
+  assert.match(hint.textContent, /水平滚动/);
+  assert.match(hint.textContent, /Shift \+ 滚轮/);
+  assert.equal(hint.querySelectorAll('.canvas-mermaid-lightbox-hint-row').length, 5);
   runtime.window.canvasShortcuts.ctrlKey = 'Shift';
   runtime.window.__updateCanvasMermaidLightboxHint(overlay);
   assert.doesNotMatch(hint.textContent, /水平滚动/);
@@ -1452,6 +1453,98 @@ test('lightbox: holding Ctrl keeps zooming, and re-pressing Ctrl right after a r
     assert.ok(renderedScale(overlay) > afterFirst, 'Physical Ctrl held again overrides the release guard');
     overlay.__closeLightbox();
   } finally {
+    delete state.physicalModifiers;
+  }
+});
+
+test('lightbox: trackpad pinch zoom applies synchronously with zero queue lag, bridges 120Hz gaps without double-counting, and glides with anchor-locked inertia', async () => {
+  const { window } = runtime;
+  const state = window.CanvasState;
+  state.physicalModifiers = { Control: false, Alt: false, Shift: false, Meta: false };
+  window.__isCanvasTouchpadPinch = e => !!e.ctrlKey && !state.physicalModifiers.Control;
+  window.getCanvasTrackpadZoomFactor = rawDelta => Math.exp(rawDelta * 0.012);
+  try {
+    const { overlay, wheel } = openTestLightbox();
+    const viewport = overlay.querySelector('.canvas-mermaid-lightbox-viewport');
+    const anchor = { x: 200, y: 150 };
+    const contentPointAt = () => {
+      const s = renderedScale(overlay);
+      const t = overlay.__getTranslate();
+      return { x: (anchor.x - t.x) / s, y: (anchor.y - t.y) / s };
+    };
+    const before = contentPointAt();
+    const initialScale = renderedScale(overlay);
+
+    wheel({ deltaY: -8.5, ctrlKey: true, clientX: anchor.x, clientY: anchor.y });
+    const afterFirstExpected = initialScale * Math.exp(8.5 * 0.012);
+    // Zero-queue sync apply: first pinch event updates rendered transform immediately on arrival
+    assert.ok(Math.abs(renderedScale(overlay) - afterFirstExpected) < 1e-9, 'First pinch event lands synchronously with zero rAF queue lag');
+
+    // Wait 20ms (> 10ms predict delay, < 28ms inertia delay) so 120Hz gap-bridging fills an intermediate frame
+    await sleep(20);
+    const bridged = renderedScale(overlay);
+    assert.ok(bridged >= afterFirstExpected && bridged <= afterFirstExpected * Math.exp(0.026), 'Gap-bridging advances smoothly within bounded 14ms lead');
+
+    // Next real wheel arrives: authoritative reconciliation must equal exact cumulative factor without double-counting the bridged lead
+    wheel({ deltaY: -6.25, ctrlKey: true, clientX: anchor.x, clientY: anchor.y });
+    const cumulativeExpected = afterFirstExpected * Math.exp(6.25 * 0.012);
+    await sleep(6);
+    assert.ok(Math.abs(overlay.__getScale() - cumulativeExpected) < 1e-9, 'Cumulative scale stays exact to real wheel events without double-counting predicted frames');
+
+    await sleep(140);
+    const glided = renderedScale(overlay);
+    assert.ok(glided > cumulativeExpected, `Brisk pinch should glide smoothly with trailing inertia (expected > ${cumulativeExpected}, got ${glided})`);
+    const after = contentPointAt();
+    assert.ok(Math.abs(after.x - before.x) < 1e-5 && Math.abs(after.y - before.y) < 1e-5, 'Predictive bridging and trailing inertia must preserve the pointer anchor');
+
+    // Pointer down cancels any remaining inertia immediately
+    const mid = renderedScale(overlay);
+    viewport.dispatchEvent(new window.MouseEvent('pointerdown', { clientX: 50, clientY: 50, button: 0, bubbles: true }));
+    viewport.dispatchEvent(new window.MouseEvent('pointerup', { clientX: 50, clientY: 50, bubbles: true }));
+    await sleep(80);
+    assert.ok(Math.abs(renderedScale(overlay) - mid) < 1e-9, 'Pointer interaction cancels active pinch zoom inertia');
+
+    // Table lightbox pan/zoom: 140ms pure-pinch guard blocks immediate scroll, then recovers cleanly
+    wheel({ deltaY: -4.5, ctrlKey: true, clientX: anchor.x, clientY: anchor.y });
+    wheel({ deltaY: 15 });
+    assert.equal(viewport.classList.contains('is-scrolling'), false, 'Guard window blocks immediate post-pinch scroll');
+    await sleep(170);
+    wheel({ deltaY: 15 });
+    assert.equal(viewport.classList.contains('is-scrolling'), true, 'Pure pinch pan guard recovers quickly (~140ms)');
+    overlay.__closeLightbox();
+    assert.equal(viewport.classList.contains('is-scrolling'), false, 'Closing lightbox clears is-scrolling');
+  } finally {
+    delete window.__isCanvasTouchpadPinch;
+    delete window.getCanvasTrackpadZoomFactor;
+    delete state.physicalModifiers;
+  }
+});
+
+test('lightbox: slow deliberate pinch stops without inertia drift, and direction reversal resets prior momentum', async () => {
+  const { window } = runtime;
+  const state = window.CanvasState;
+  state.physicalModifiers = { Control: false, Alt: false, Shift: false, Meta: false };
+  window.__isCanvasTouchpadPinch = e => !!e.ctrlKey && !state.physicalModifiers.Control;
+  window.getCanvasTrackpadZoomFactor = rawDelta => Math.exp(rawDelta * 0.012);
+  try {
+    const { overlay, wheel } = openTestLightbox();
+    wheel({ deltaY: -0.35, ctrlKey: true });
+    const slowTarget = overlay.__getScale();
+    await sleep(120);
+    assert.ok(Math.abs(renderedScale(overlay) - slowTarget) < 1e-9, 'Slow micro-pinch must not drift with inertia');
+
+    // Fast zoom-in followed immediately by zoom-out reversal must glide out, never forward
+    wheel({ deltaY: -10, ctrlKey: true });
+    await sleep(10);
+    wheel({ deltaY: 8, ctrlKey: true });
+    const afterReverse = overlay.__getScale();
+    await sleep(140);
+    assert.ok(renderedScale(overlay) < afterReverse, 'Reversing pinch direction resets prior momentum and glides in the new direction');
+
+    overlay.__closeLightbox();
+  } finally {
+    delete window.__isCanvasTouchpadPinch;
+    delete window.getCanvasTrackpadZoomFactor;
     delete state.physicalModifiers;
   }
 });

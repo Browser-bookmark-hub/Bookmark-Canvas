@@ -4214,8 +4214,8 @@ const i18n = {
         'en': 'Zoom canvas'
     },
     canvasHelpTouchpadPinchTooltip: {
-        'zh_CN': '若系统手势或设备设置与缩放冲突，\n请改用「按键 + 双指滑动」作为备用方式。',
-        'en': 'If system gestures or device settings conflict,\nuse "Modifier + Swipe" as a fallback zoom method.'
+        'zh_CN': '受 Web 平台输入机制限制，双指一直贴住触控板长时间连续缩放时，画面可能出现掉帧卡顿（这是平台限制下我们的一个妥协）。\n推荐「一下一下」地间断捏合（每次捏合后手指自然抬起），间断操作反而更顺滑舒服。\n若系统手势或设备设置与缩放冲突，也可改用「<u>按键 + 双指滑动</u>」缩放。',
+        'en': 'Due to web platform input limits, keeping two fingers on the trackpad and zooming continuously for a long time may drop frames (a compromise we have to accept on this platform).\nTip: pinch in short, separate strokes (lift your fingers between pinches) — intermittent gestures feel much smoother.\nIf system gestures or device settings conflict, use "<u>Modifier + Swipe</u>" to zoom instead.'
     },
     canvasHelpTouchpadModifierSwipe: {
         'zh_CN': '双指滑动',
@@ -4232,6 +4232,10 @@ const i18n = {
     canvasHelpTouchpadScrollDesc: {
         'zh_CN': '拖动画布',
         'en': 'Pan canvas'
+    },
+    canvasHelpTouchpadScrollTooltip: {
+        'zh_CN': '受 Web 平台输入机制限制，双指一直贴住触控板连续变向（如画圈）时，画面可能出现掉帧卡顿。\n推荐「一下一下」地间隔滑动（滑动后手指自然抬起），或改用「<u>空格 / Ctrl + 左键拖动</u>」平移画布，可获得最顺滑的体验。',
+        'en': 'Due to web platform input limits, keeping two fingers on the trackpad while continuously changing direction (e.g. circling) may drop frames.\nTip: swipe in short strokes (lift your fingers between swipes), or use "<u>Space / Ctrl + drag</u>" for the smoothest panning.'
     },
     canvasShortcutSettingsText: {
         'zh_CN': '快捷键',
@@ -5158,6 +5162,11 @@ function applyLanguage() {
     const pinchText2 = document.getElementById('pinchHelpText2');
     if (pinchText2) pinchText2.innerHTML = i18n.canvasHelpTouchpadPinchTooltip[currentLang].replace(/\n/g, '<br>');
 
+    const touchpadScrollHelpText1 = document.getElementById('touchpadScrollHelpText1');
+    if (touchpadScrollHelpText1) touchpadScrollHelpText1.innerHTML = i18n.canvasHelpTouchpadScrollTooltip[currentLang].replace(/\n/g, '<br>');
+    const touchpadScrollHelpText2 = document.getElementById('touchpadScrollHelpText2');
+    if (touchpadScrollHelpText2) touchpadScrollHelpText2.innerHTML = i18n.canvasHelpTouchpadScrollTooltip[currentLang].replace(/\n/g, '<br>');
+
     const setupPinchPopover = (btnId, popoverId) => {
         const btn = document.getElementById(btnId);
         const popover = document.getElementById(popoverId);
@@ -5176,11 +5185,18 @@ function applyLanguage() {
                 document.querySelectorAll('.perf-help-popover.show').forEach(p => p.classList.remove('show'));
                 if (!isShow) {
                     const rect = btn.getBoundingClientRect();
-                    const container = btn.closest('.modal-content') || document.body;
-                    const containerRect = container.getBoundingClientRect();
-                    // Basic position calculation relative to container
-                    popover.style.top = (rect.top - containerRect.top) + 'px';
-                    popover.style.left = (rect.right - containerRect.left + 8) + 'px';
+                    // 弹层为 fixed 定位（视口坐标系），优先在按钮右侧展开，空间不足时翻转到左侧并夹取在视口内
+                    const popW = popover.offsetWidth;
+                    const popH = popover.offsetHeight;
+                    let left = rect.right + 8;
+                    if (left + popW > window.innerWidth - 8) {
+                        left = rect.left - popW - 8;
+                        if (left < 8) left = Math.max(8, window.innerWidth - popW - 8);
+                    }
+                    let top = rect.top;
+                    if (top + popH > window.innerHeight - 8) top = Math.max(8, window.innerHeight - popH - 8);
+                    popover.style.top = top + 'px';
+                    popover.style.left = left + 'px';
                     popover.classList.add('show');
                 }
             });
@@ -5190,6 +5206,8 @@ function applyLanguage() {
     setupPinchPopover('pinchHelpBtn2', 'pinchHelpPopover2');
     setupPinchPopover('batchSelectHelpBtn1', 'batchSelectHelpPopover1');
     setupPinchPopover('batchSelectHelpBtn2', 'batchSelectHelpPopover2');
+    setupPinchPopover('touchpadScrollHelpBtn1', 'touchpadScrollHelpPopover1');
+    setupPinchPopover('touchpadScrollHelpBtn2', 'touchpadScrollHelpPopover2');
     if (!document.body.dataset.pinchPopoverGlobalBound) {
         document.body.dataset.pinchPopoverGlobalBound = 'true';
         document.addEventListener('click', (e) => {

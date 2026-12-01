@@ -2179,8 +2179,8 @@ body.canvas-scrollbar-dragging * {
 
 /* 帮助弹层样式 */
 .perf-help-popover {
-    position: absolute;
-    z-index: 1000;
+    position: fixed;
+    z-index: 30000;
     max-width: 320px;
     padding: 12px 14px;
     background: var(--bg-primary);
@@ -5276,11 +5276,17 @@ html.side-panel-mode .perf-tri-state button {
 }
 
 .canvas-mermaid-lightbox-zoom-display {
+    display: inline-block;
     font-size: 11px;
     font-family: var(--font-mono, monospace);
+    font-variant-numeric: tabular-nums;
     color: #9ca3af;
+    width: 44px;
     min-width: 44px;
+    height: 16px;
+    line-height: 16px;
     text-align: center;
+    contain: layout style paint;
 }
 
 .canvas-mermaid-lightbox-viewport {
@@ -5289,6 +5295,7 @@ html.side-panel-mode .perf-tri-state button {
     height: 100%;
     position: relative;
     overflow: hidden;
+    contain: strict;
     cursor: grab;
     user-select: none !important;
     -webkit-user-select: none !important;
@@ -5307,8 +5314,15 @@ html.side-panel-mode .perf-tri-state button {
 }
 
 .canvas-mermaid-lightbox-viewport.is-zooming .canvas-mermaid-lightbox-content,
-.canvas-mermaid-lightbox-viewport.is-panning .canvas-mermaid-lightbox-content {
+.canvas-mermaid-lightbox-viewport.is-panning .canvas-mermaid-lightbox-content,
+.canvas-mermaid-lightbox-viewport.is-scrolling .canvas-mermaid-lightbox-content {
     pointer-events: none !important;
+}
+
+.canvas-mermaid-lightbox-viewport.is-zooming .pele-lightbox-sheet,
+.canvas-mermaid-lightbox-viewport.is-panning .pele-lightbox-sheet,
+.canvas-mermaid-lightbox-viewport.is-scrolling .pele-lightbox-sheet {
+    transition: none !important;
 }
 
 .canvas-mermaid-lightbox-content {
@@ -5334,6 +5348,7 @@ html.side-panel-mode .perf-tri-state button {
     border: 1px solid rgba(0, 0, 0, 0.12);
     box-shadow: 0 24px 64px rgba(0, 0, 0, 0.4), 0 4px 16px rgba(0, 0, 0, 0.2);
     box-sizing: content-box;
+    contain: layout style;
     transition: background 0.2s ease, border-color 0.2s ease;
     cursor: inherit !important;
     user-select: none !important;
@@ -5526,18 +5541,22 @@ html.side-panel-mode .perf-tri-state button {
     pointer-events: auto;
 }
 
-.canvas-mermaid-lightbox-hint::after,
-.canvas-mermaid-lightbox-help-popover::after {
-    content: '';
-    position: absolute;
-    top: 100%;
-    left: 50%;
-    transform: translateX(-50%);
-    border-width: 6px;
-    border-style: solid;
-    border-color: rgba(20, 22, 25, 0.94) transparent transparent transparent;
+.canvas-mermaid-lightbox-hint-header {
+    font-weight: 600;
+    margin-bottom: 2px;
 }
 
+.canvas-mermaid-lightbox-hint-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 20px;
+}
+
+.canvas-mermaid-lightbox-hint-keys {
+    text-align: right;
+    white-space: nowrap;
+}
 
 /* Mermaid / Markdown 表格编辑态实时预览：光标不在块内时隐藏源码、原位显示预览；点击保持选中，双击/编辑/方向键进入编辑 */
 .ProseMirror pre.mermaid-live-source-hidden,

@@ -5411,6 +5411,8 @@ html[lang="en"] .canvas-zoom-indicator {
 .canvas-zoom-indicator .canvas-zoom-header .zoom-value {
     width: 100%;
     min-width: 0;
+    font-variant-numeric: tabular-nums;
+    contain: layout style;
 }
 
 .canvas-zoom-meter {
