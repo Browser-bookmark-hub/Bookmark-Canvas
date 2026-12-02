@@ -742,14 +742,6 @@ option {
     transform: translate(-3px, -12px) scale(1.05);
 }
 
-/* 照抄悬浮工具窗收起按钮的拖拽态：拖拽期间禁用过渡，避免位置动画拖滞后于指针 */
-.batch-panel-restore-btn.canvas-floating-dragging {
-    cursor: grabbing;
-    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.2);
-    opacity: 0.96;
-    transition: none !important;
-}
-
 .batch-panel-restore-btn.canvas-floating-hold-active {
     background: color-mix(in srgb, var(--bg-secondary) 78%, var(--hover-bg) 22%);
     color: var(--text-primary);
@@ -7741,14 +7733,31 @@ html.side-panel-mode .bookmark-add-secondary-actions .modal-btn {
     white-space: normal;
 }
 
+/* 透明桥接层：填补按钮与气泡间 6px 间隙，避免鼠标移向气泡途中离开 :hover 区域 */
+.open-focus-help-tooltip::before {
+    content: '';
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 100%;
+    height: 8px;
+    background: transparent;
+}
+
 .open-focus-help-tooltip.is-tooltip-above {
     top: auto;
     bottom: calc(100% + 6px);
     transform: translateY(3px);
 }
 
-.open-focus-help-wrap:hover .open-focus-help-tooltip,
-.open-focus-help-btn:focus-visible + .open-focus-help-tooltip,
+.open-focus-help-tooltip.is-tooltip-above::before {
+    top: 100%;
+    bottom: auto;
+}
+
+/* 已有气泡点击固定（.is-help-open）时，屏蔽其他 ? 按钮的 hover/focus 叠出第二个气泡 */
+.open-focus-card:not(:has(.open-focus-help-wrap.is-help-open)) .open-focus-help-wrap:hover .open-focus-help-tooltip,
+.open-focus-card:not(:has(.open-focus-help-wrap.is-help-open)) .open-focus-help-btn:focus-visible + .open-focus-help-tooltip,
 .open-focus-help-wrap.is-help-open .open-focus-help-tooltip {
     opacity: 1;
     visibility: visible;
@@ -7833,13 +7842,6 @@ html.side-panel-mode .bookmark-add-secondary-actions .modal-btn {
     font-size: 12px;
     font-weight: 500;
     color: var(--text-primary);
-}
-
-.open-focus-row-label > i {
-    font-size: 11.5px;
-    color: var(--text-secondary);
-    width: 14px;
-    text-align: center;
 }
 
 .open-focus-current-pill {

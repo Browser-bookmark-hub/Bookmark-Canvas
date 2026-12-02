@@ -231,6 +231,20 @@
       actionOpen: '打开书签',
       actionCloseGroup: '关闭标签组',
       actionDrag: '按住拖动调整顺序',
+      selectAll: '全选',
+      selectGroup: '选择此标签组',
+      selectTab: '选择此标签页',
+      enterSelectMode: '勾选',
+      cancelSelectMode: '取消',
+      selectedCount: '已选 {count} 项',
+      deleteSelected: '删除所选',
+      confirmCloseSelected: '确定要关闭选中的 {count} 个标签页吗？',
+      groupDropHint: '松手并入此组',
+      dragMovingTabs: '移动 {count} 项',
+      dragMovingGroup: '移动「{title}」({count} 项)',
+      dragJoinGroup: '并入「{title}」({count} 项)',
+      dragDropEndUngrouped: '拖到此处：移出分组并放到末尾',
+      dragDropEnd: '拖到此处：放到列表末尾',
       ungrouped: '无分组标签页',
       typeHyperlink: '超链接组',
       typeTemp: '临时分栏',
@@ -265,6 +279,20 @@
       actionOpen: 'Open Bookmark',
       actionCloseGroup: 'Close Tab Group',
       actionDrag: 'Drag to reorder',
+      selectAll: 'Select All',
+      selectGroup: 'Select Tab Group',
+      selectTab: 'Select Tab',
+      enterSelectMode: 'Select',
+      cancelSelectMode: 'Cancel',
+      selectedCount: '{count} selected',
+      deleteSelected: 'Close Selected',
+      confirmCloseSelected: 'Close {count} selected tabs?',
+      groupDropHint: 'Drop to join',
+      dragMovingTabs: 'Move {count} item(s)',
+      dragMovingGroup: 'Move "{title}" ({count})',
+      dragJoinGroup: 'Join "{title}" ({count})',
+      dragDropEndUngrouped: 'Drop here to ungroup at end',
+      dragDropEnd: 'Drop here to place at end',
       ungrouped: 'Ungrouped Tabs',
       typeHyperlink: 'Hyperlink Group',
       typeTemp: 'Temporary Section',
@@ -278,6 +306,33 @@
   let currentWindowId = null;
   let collapsedGroups = new Set(); // 记录用户折叠的 Tab 组 ID
   let currentWindowTabs = []; // 缓存当前窗口的标签页
+  let currentWindowGroups = []; // 缓存当前窗口的标签组
+  let isSelectMode = false; // 默认不展示勾选列，点击「勾选」进入多选模式后再展示
+  let selectedTabIds = new Set(); // 记录勾选的标签页 ID（刷新列表时保持勾选状态）
+  let lastTabSourceLabels = {}; // 缓存最近一次读取的来源映射，折叠组重渲染时不丢失来源列
+  let dragSession = null; // 当前指针拖拽会话
+  let isApplyingDropMove = false;
+  let pendingRefreshAfterDrag = false;
+  let suppressedClickRow = null;
+  let suppressRowClickUntil = 0;
+  const DRAG_DISTANCE_THRESHOLD = 6;
+
+  function markSuppressedClickRow(rowEl) {
+    suppressedClickRow = rowEl || null;
+    suppressRowClickUntil = Date.now() + 300;
+  }
+
+  function shouldSuppressRowClick(rowEl) {
+    if (suppressedClickRow && rowEl === suppressedClickRow && Date.now() < suppressRowClickUntil) {
+      suppressedClickRow = null;
+      suppressRowClickUntil = 0;
+      return true;
+    }
+    if (Date.now() >= suppressRowClickUntil) {
+      suppressedClickRow = null;
+    }
+    return false;
+  }
   let lang = 'zh_CN';
   let t_str = i18n.zh_CN;
   let currentActiveTheme = 'dark';
@@ -435,6 +490,15 @@
       const el = document.getElementById(id);
       if (el) el.textContent = text;
     }
+
+    const lblSelectAll = document.getElementById('lblSelectAll');
+    if (lblSelectAll) lblSelectAll.title = t_str.selectAll;
+    const selectAllCb = document.getElementById('selectAllCheckbox');
+    if (selectAllCb) selectAllCb.setAttribute('aria-label', t_str.selectAll);
+
+    if (typeof syncSelectionUI === 'function') {
+      syncSelectionUI();
+    }
   }
 
   // 4. DOM 初始化
@@ -513,73 +577,790 @@
     }
   }
 
-  let draggedInfo = null; // { type: 'tab'|'group', id: number }
-
-  async function handleRowDrop(draggedInfo, targetInfo, dropPosition) {
-    try {
-      let targetIndex = -1;
-      if (targetInfo.type === 'tab') {
-        const targetTab = currentWindowTabs.find(t => t.id === targetInfo.id);
-        if (!targetTab) return;
-        targetIndex = targetTab.index;
-        if (dropPosition === 'after') {
-          targetIndex += 1;
+  function callChromeApi(apiObj, methodName, ...args) {
+    return new Promise(resolve => {
+      const fn = apiObj && apiObj[methodName];
+      if (typeof fn !== 'function') {
+        resolve(undefined);
+        return;
+      }
+      let settled = false;
+      const done = (res) => {
+        if (!settled) {
+          settled = true;
+          resolve(res);
         }
-      } else if (targetInfo.type === 'group') {
-        const targetGroupTabs = currentWindowTabs.filter(t => t.groupId === targetInfo.id);
-        if (targetGroupTabs.length === 0) return;
-        if (dropPosition === 'before') {
-          targetIndex = targetGroupTabs[0].index;
+      };
+      try {
+        const ret = fn.apply(apiObj, [...args, done]);
+        if (ret && typeof ret.then === 'function') {
+          ret.then(done, () => done(undefined));
+        }
+      } catch (_) {
+        done(undefined);
+      }
+    });
+  }
+
+  async function queryWindowTabs() {
+    if (currentWindowId === null) return [];
+    const tabs = await callChromeApi(chrome && chrome.tabs, 'query', { windowId: currentWindowId });
+    return Array.isArray(tabs) ? [...tabs].sort((a, b) => a.index - b.index) : [];
+  }
+
+  function getGroupTabAnalysis(tabs, movingSet) {
+    const visibleTabs = getVisibleOtherTabs(tabs).sort((a, b) => a.index - b.index);
+    const groupMembersMap = new Map();
+    visibleTabs.forEach(tab => {
+      const gid = (tab.groupId && tab.groupId !== -1) ? tab.groupId : null;
+      if (!gid) return;
+      const list = groupMembersMap.get(gid) || [];
+      list.push(tab);
+      groupMembersMap.set(gid, list);
+    });
+
+    const completeGroupIds = new Set();
+    groupMembersMap.forEach((members, gid) => {
+      if (members.length > 0 && members.every(t => movingSet.has(t.id))) {
+        completeGroupIds.add(gid);
+      }
+    });
+
+    const partialTabIds = [];
+    let hasAnyGrouped = false;
+    visibleTabs.forEach(tab => {
+      if (!movingSet.has(tab.id)) return;
+      const gid = (tab.groupId && tab.groupId !== -1) ? tab.groupId : null;
+      if (gid) {
+        hasAnyGrouped = true;
+        if (!tab.pinned && !completeGroupIds.has(gid)) {
+          partialTabIds.push(tab.id);
+        }
+      }
+    });
+
+    return { groupMembersMap, completeGroupIds, partialTabIds, hasAnyGrouped };
+  }
+
+  function buildMoveUnits(freshTabs, movingSet, completeGroupIds, pinnedOnly = false) {
+    const units = [];
+    const seenCompleteGroups = new Set();
+    const sorted = [...freshTabs].sort((a, b) => a.index - b.index);
+
+    sorted.forEach(tab => {
+      if (!movingSet.has(tab.id)) return;
+      if (Boolean(tab.pinned) !== Boolean(pinnedOnly)) return;
+
+      const gid = (!pinnedOnly && tab.groupId && tab.groupId !== -1) ? tab.groupId : null;
+      if (gid && completeGroupIds && completeGroupIds.has(gid)) {
+        if (seenCompleteGroups.has(gid)) return;
+        seenCompleteGroups.add(gid);
+        const groupTabs = sorted.filter(t => t.groupId === gid && !t.pinned);
+        if (groupTabs.length > 0) {
+          units.push({
+            kind: 'group',
+            groupId: gid,
+            tabIds: groupTabs.map(t => t.id),
+            startIndex: groupTabs[0].index,
+            length: groupTabs.length
+          });
+          return;
+        }
+      }
+
+      units.push({
+        kind: 'tab',
+        tabId: tab.id,
+        startIndex: tab.index,
+        length: 1
+      });
+    });
+
+    return units;
+  }
+
+  async function moveUnitsToRawIndex(totalTabs, units, rawTargetIndex) {
+    if (!Array.isArray(units) || units.length === 0) return;
+
+    const beforeUnits = units.filter(u => u.startIndex < rawTargetIndex);
+    const afterUnits = units.filter(u => u.startIndex >= rawTargetIndex);
+
+    const dispatchUnitMove = async (unit, dest) => {
+      const apiIndex = (dest >= totalTabs - unit.length) ? -1 : dest;
+      if (unit.kind === 'group') {
+        if (chrome && chrome.tabGroups && typeof chrome.tabGroups.move === 'function') {
+          await callChromeApi(chrome.tabGroups, 'move', unit.groupId, { index: apiIndex });
         } else {
-          targetIndex = targetGroupTabs[targetGroupTabs.length - 1].index + 1;
+          await callChromeApi(chrome && chrome.tabs, 'move', unit.tabIds, { index: apiIndex });
         }
+      } else {
+        await callChromeApi(chrome && chrome.tabs, 'move', unit.tabId, { index: apiIndex });
+      }
+    };
+
+    let cursorBefore = rawTargetIndex;
+    for (let i = beforeUnits.length - 1; i >= 0; i--) {
+      const unit = beforeUnits[i];
+      const dest = cursorBefore - unit.length;
+      if (dest !== unit.startIndex) {
+        await dispatchUnitMove(unit, dest);
+      }
+      cursorBefore = dest;
+    }
+
+    let cursorAfter = rawTargetIndex;
+    for (let i = 0; i < afterUnits.length; i++) {
+      const unit = afterUnits[i];
+      const dest = cursorAfter;
+      if (dest !== unit.startIndex) {
+        await dispatchUnitMove(unit, dest);
+      }
+      cursorAfter += unit.length;
+    }
+  }
+
+  async function executeDropReorder(movingTabIds, dropTarget) {
+    if (!Array.isArray(movingTabIds) || movingTabIds.length === 0 || !dropTarget) return;
+    isApplyingDropMove = true;
+    try {
+      const freshInitial = await queryWindowTabs();
+      const movingSet = new Set(movingTabIds);
+      const movingTabs = freshInitial.filter(t => movingSet.has(t.id) && !(t.url && t.url.includes('window_marker.html')));
+      if (movingTabs.length === 0) return;
+
+      const unpinnedMovingTabs = movingTabs.filter(t => !t.pinned);
+      const pinnedMovingTabs = movingTabs.filter(t => t.pinned);
+
+      if (unpinnedMovingTabs.length === 0) {
+        if (dropTarget.targetGroupId !== null || dropTarget.kind !== 'tab') return;
+        const pinnedCount = freshInitial.filter(t => t.pinned).length;
+        const anchorTab = freshInitial.find(t => t.id === dropTarget.tabId);
+        if (!anchorTab || !anchorTab.pinned) return;
+        const rawPinnedIdx = Math.max(0, Math.min(dropTarget.position === 'after' ? anchorTab.index + 1 : anchorTab.index, pinnedCount));
+        const pinnedSet = new Set(pinnedMovingTabs.map(t => t.id));
+        const units = buildMoveUnits(freshInitial, pinnedSet, null, true);
+        await moveUnitsToRawIndex(freshInitial.length, units, rawPinnedIdx);
+        return;
       }
 
-      if (targetIndex === -1) return;
+      const unpinnedSet = new Set(unpinnedMovingTabs.map(t => t.id));
 
-      if (draggedInfo.type === 'tab') {
-        await new Promise(resolve => {
-          chrome.tabs.move(draggedInfo.id, { index: targetIndex }, resolve);
-        });
-      } else if (draggedInfo.type === 'group') {
-        const draggedGroupTabs = currentWindowTabs.filter(t => t.groupId === draggedInfo.id);
-        if (draggedGroupTabs.length === 0) return;
-        const draggedTabIds = draggedGroupTabs.map(t => t.id);
-        await new Promise(resolve => {
-          chrome.tabs.move(draggedTabIds, { index: targetIndex }, resolve);
-        });
+      // 情况 1：落入目标分组内 -> 拆散并入目标组，再定位到具体位置
+      if (dropTarget.targetGroupId !== null) {
+        const targetGroupId = dropTarget.targetGroupId;
+        const targetGroupTabs = freshInitial.filter(t => t.groupId === targetGroupId && !t.pinned);
+        const targetNonMoving = targetGroupTabs.filter(t => !unpinnedSet.has(t.id));
+
+        let anchorTabId = null;
+        let anchorPos = 'after';
+        if (dropTarget.kind === 'tab') {
+          anchorTabId = dropTarget.tabId;
+          anchorPos = dropTarget.position;
+        } else if (dropTarget.kind === 'group-into-start') {
+          anchorTabId = targetNonMoving.length > 0 ? targetNonMoving[0].id : null;
+          anchorPos = 'before';
+        } else {
+          anchorTabId = targetNonMoving.length > 0 ? targetNonMoving[targetNonMoving.length - 1].id : null;
+          anchorPos = 'after';
+        }
+
+        const tabsNeedingGroup = unpinnedMovingTabs.filter(t => t.groupId !== targetGroupId).map(t => t.id);
+        if (tabsNeedingGroup.length > 0) {
+          await callChromeApi(chrome && chrome.tabs, 'group', { groupId: targetGroupId, tabIds: tabsNeedingGroup });
+        }
+
+        if (anchorTabId !== null) {
+          const freshTabs = await queryWindowTabs();
+          const anchorTab = freshTabs.find(t => t.id === anchorTabId);
+          if (anchorTab) {
+            const pinnedCount = freshTabs.filter(t => t.pinned).length;
+            const rawTargetIndex = Math.max(
+              pinnedCount,
+              Math.min(anchorPos === 'after' ? anchorTab.index + 1 : anchorTab.index, freshTabs.length)
+            );
+            const units = buildMoveUnits(freshTabs, unpinnedSet, null, false);
+            await moveUnitsToRawIndex(freshTabs.length, units, rawTargetIndex);
+          }
+        }
+
+        const verifyTabs = await queryWindowTabs();
+        const strayIds = verifyTabs
+          .filter(t => !t.pinned && unpinnedSet.has(t.id) && t.groupId !== targetGroupId)
+          .map(t => t.id);
+        if (strayIds.length > 0) {
+          await callChromeApi(chrome && chrome.tabs, 'group', { groupId: targetGroupId, tabIds: strayIds });
+        }
+        return;
       }
+
+      // 情况 2：落到任何分组之外 -> 完整选中的组保留原组整体移动，散选的组内项先移出组再定位
+      const { completeGroupIds, partialTabIds } = getGroupTabAnalysis(freshInitial, unpinnedSet);
+      let anchorTabId = null;
+      let anchorPos = 'after';
+
+      if (dropTarget.kind === 'tab') {
+        anchorTabId = dropTarget.tabId;
+        anchorPos = dropTarget.position;
+      } else if (dropTarget.kind === 'group-before') {
+        const gTabs = freshInitial.filter(t => t.groupId === dropTarget.groupId && !t.pinned);
+        const picked = gTabs.find(t => !unpinnedSet.has(t.id)) || gTabs[0];
+        anchorTabId = picked ? picked.id : null;
+        anchorPos = 'before';
+      } else if (dropTarget.kind === 'group-after') {
+        const gTabs = freshInitial.filter(t => t.groupId === dropTarget.groupId && !t.pinned);
+        const picked = [...gTabs].reverse().find(t => !unpinnedSet.has(t.id)) || gTabs[gTabs.length - 1];
+        anchorTabId = picked ? picked.id : null;
+        anchorPos = 'after';
+      } else {
+        anchorPos = 'end';
+      }
+
+      if (partialTabIds.length > 0) {
+        await callChromeApi(chrome && chrome.tabs, 'ungroup', partialTabIds);
+      }
+
+      const freshTabs = await queryWindowTabs();
+      const pinnedCount = freshTabs.filter(t => t.pinned).length;
+      let rawTargetIndex = freshTabs.length;
+
+      if (anchorPos !== 'end') {
+        if (anchorTabId === null) return;
+        const anchorTab = freshTabs.find(t => t.id === anchorTabId);
+        if (!anchorTab) return;
+        rawTargetIndex = anchorPos === 'after' ? anchorTab.index + 1 : anchorTab.index;
+      }
+
+      rawTargetIndex = Math.max(pinnedCount, Math.min(rawTargetIndex, freshTabs.length));
+      const units = buildMoveUnits(freshTabs, unpinnedSet, completeGroupIds, false);
+      await moveUnitsToRawIndex(freshTabs.length, units, rawTargetIndex);
     } catch (err) {
       console.error('[window_marker] drag-drop move failed:', err);
+    } finally {
+      isApplyingDropMove = false;
+      pendingRefreshAfterDrag = false;
+      await refreshTabsList();
+    }
+  }
+
+  function clearDropVisuals() {
+    const tabListEl = document.getElementById('tabList');
+    if (!tabListEl) return;
+    tabListEl.querySelectorAll('.drag-over-before, .drag-over-after, .drag-over-into, .drag-over-end').forEach(el => {
+      el.classList.remove('drag-over-before', 'drag-over-after', 'drag-over-into', 'drag-over-end');
+    });
+  }
+
+  function cleanupDragDOM(session = dragSession) {
+    clearDropVisuals();
+    const tabListEl = document.getElementById('tabList');
+    if (tabListEl) {
+      tabListEl.querySelectorAll('.is-dragging-source').forEach(el => {
+        el.classList.remove('is-dragging-source');
+      });
+    }
+    const endZoneEl = document.getElementById('dragEndDropZone');
+    if (endZoneEl) {
+      endZoneEl.classList.remove('is-visible');
+    }
+    if (session && session.badgeEl && session.badgeEl.parentNode) {
+      session.badgeEl.parentNode.removeChild(session.badgeEl);
+    }
+    if (document.body) {
+      document.body.classList.remove('is-dragging-rows');
+    }
+  }
+
+  function getGroupDisplayTitle(groupId) {
+    const g = currentWindowGroups.find(item => item && item.id === groupId);
+    return (g && g.title) ? g.title : `${t_str.workspaceTitle} Group`;
+  }
+
+  function resolveDragTabIds(spec) {
+    const visibleTabs = getVisibleOtherTabs(currentWindowTabs).sort((a, b) => a.index - b.index);
+    if (!spec) return [];
+    if (spec.kind === 'selection') {
+      return visibleTabs.filter(t => selectedTabIds.has(t.id)).map(t => t.id);
+    }
+    if (spec.kind === 'tab') {
+      return visibleTabs.some(t => t.id === spec.tabId) ? [spec.tabId] : [];
+    }
+    if (spec.kind === 'group') {
+      return visibleTabs.filter(t => t.groupId === spec.groupId).map(t => t.id);
+    }
+    return [];
+  }
+
+  function updateDragBadge(session, clientX, clientY, dropTarget) {
+    const badgeEl = session.badgeEl;
+    if (!badgeEl) return;
+    const count = session.movingTabIds.length;
+    const targetGid = dropTarget && dropTarget.targetGroupId !== null ? dropTarget.targetGroupId : null;
+    const needsJoin = targetGid !== null && session.movingTabs.some(t => !t.pinned && t.groupId !== targetGid);
+
+    if (needsJoin) {
+      const title = getGroupDisplayTitle(targetGid);
+      badgeEl.textContent = t_str.dragJoinGroup.replace('{title}', title).replace('{count}', String(count));
+      badgeEl.classList.add('is-into');
+    } else {
+      badgeEl.classList.remove('is-into');
+      if (session.singleCompleteGroupId !== null) {
+        const title = getGroupDisplayTitle(session.singleCompleteGroupId);
+        badgeEl.textContent = t_str.dragMovingGroup.replace('{title}', title).replace('{count}', String(count));
+      } else {
+        badgeEl.textContent = t_str.dragMovingTabs.replace('{count}', String(count));
+      }
+    }
+
+    const maxLeft = Math.max(8, (window.innerWidth || 800) - 220);
+    const maxTop = Math.max(8, (window.innerHeight || 600) - 44);
+    badgeEl.style.left = `${Math.max(8, Math.min(clientX + 14, maxLeft))}px`;
+    badgeEl.style.top = `${Math.max(8, Math.min(clientY + 14, maxTop))}px`;
+  }
+
+  function hitTestDropTarget(session, clientX, clientY) {
+    if (typeof document.elementFromPoint !== 'function') return null;
+    const hitEl = document.elementFromPoint(clientX, clientY);
+    if (!hitEl || typeof hitEl.closest !== 'function') return null;
+
+    const rowEl = hitEl.closest('#tabList tr.group-header-row[data-group-id], #tabList tr.tab-row[data-tab-id], #tabList tr.drag-end-drop-zone');
+    if (!rowEl) return null;
+
+    if (rowEl.classList.contains('drag-end-drop-zone')) {
+      return {
+        kind: 'end',
+        targetGroupId: null,
+        rowEl,
+        cssClass: 'drag-over-end'
+      };
+    }
+
+    if (rowEl.classList.contains('group-header-row')) {
+      const gid = parseInt(rowEl.dataset.groupId, 10);
+      if (!Number.isFinite(gid)) return null;
+      const allMovingInThisGroup = session.movingTabs.every(t => t.groupId === gid);
+      if (allMovingInThisGroup && session.completeGroupIds.has(gid)) {
+        return null;
+      }
+
+      const rect = rowEl.getBoundingClientRect();
+      if (!rect || rect.height <= 0) return null;
+      const ratio = (clientY - rect.top) / rect.height;
+      const isCollapsed = collapsedGroups.has(gid);
+
+      if (ratio < 0.25) {
+        return { kind: 'group-before', groupId: gid, targetGroupId: null, rowEl, cssClass: 'drag-over-before' };
+      }
+      if (ratio > 0.75) {
+        if (isCollapsed) {
+          return { kind: 'group-after', groupId: gid, targetGroupId: null, rowEl, cssClass: 'drag-over-after' };
+        }
+        return { kind: 'group-into-start', groupId: gid, targetGroupId: gid, rowEl, cssClass: 'drag-over-after' };
+      }
+      if (allMovingInThisGroup) return null;
+      return { kind: 'group-into', groupId: gid, targetGroupId: gid, rowEl, cssClass: 'drag-over-into' };
+    }
+
+    if (rowEl.classList.contains('tab-row')) {
+      const tabId = parseInt(rowEl.dataset.tabId, 10);
+      if (!Number.isFinite(tabId) || session.movingSet.has(tabId)) return null;
+
+      const targetTab = currentWindowTabs.find(t => t.id === tabId);
+      if (!targetTab) return null;
+
+      const allMovingPinned = session.movingTabs.every(t => t.pinned);
+      const hasUnpinnedMoving = session.movingTabs.some(t => !t.pinned);
+      if (hasUnpinnedMoving && targetTab.pinned) return null;
+      if (allMovingPinned && !targetTab.pinned) return null;
+
+      const rect = rowEl.getBoundingClientRect();
+      if (!rect || rect.height <= 0) return null;
+      const position = (clientY - rect.top) < (rect.height / 2) ? 'before' : 'after';
+      const targetGroupId = (!targetTab.pinned && targetTab.groupId && targetTab.groupId !== -1) ? targetTab.groupId : null;
+
+      return {
+        kind: 'tab',
+        tabId,
+        position,
+        targetGroupId,
+        rowEl,
+        cssClass: position === 'before' ? 'drag-over-before' : 'drag-over-after'
+      };
+    }
+
+    return null;
+  }
+
+  function activateDragSession(session, clientX, clientY) {
+    const movingTabIds = resolveDragTabIds(session.spec);
+    if (movingTabIds.length === 0) {
+      dragSession = null;
+      return false;
+    }
+
+    const movingSet = new Set(movingTabIds);
+    const movingTabs = getVisibleOtherTabs(currentWindowTabs)
+      .filter(t => movingSet.has(t.id))
+      .sort((a, b) => a.index - b.index);
+    const { groupMembersMap, completeGroupIds, hasAnyGrouped } = getGroupTabAnalysis(currentWindowTabs, movingSet);
+
+    let singleCompleteGroupId = null;
+    if (completeGroupIds.size === 1) {
+      const [onlyGid] = completeGroupIds;
+      const gMembers = groupMembersMap.get(onlyGid) || [];
+      if (gMembers.length === movingTabs.length) {
+        singleCompleteGroupId = onlyGid;
+      }
+    }
+
+    session.active = true;
+    session.movingTabIds = movingTabIds;
+    session.movingTabs = movingTabs;
+    session.movingSet = movingSet;
+    session.completeGroupIds = completeGroupIds;
+    session.singleCompleteGroupId = singleCompleteGroupId;
+
+    try {
+      const sel = window.getSelection && window.getSelection();
+      if (sel && sel.removeAllRanges) sel.removeAllRanges();
+    } catch (_) {}
+
+    if (document.body) {
+      document.body.classList.add('is-dragging-rows');
+    }
+
+    const tabListEl = document.getElementById('tabList');
+    if (tabListEl) {
+      tabListEl.querySelectorAll('.tab-row[data-tab-id]').forEach(row => {
+        const tid = parseInt(row.dataset.tabId, 10);
+        if (movingSet.has(tid)) row.classList.add('is-dragging-source');
+      });
+      tabListEl.querySelectorAll('.group-header-row[data-group-id]').forEach(headerRow => {
+        const gid = parseInt(headerRow.dataset.groupId, 10);
+        if (completeGroupIds.has(gid)) headerRow.classList.add('is-dragging-source');
+      });
+    }
+
+    const endZoneEl = document.getElementById('dragEndDropZone');
+    const endZoneTextEl = document.getElementById('dragEndDropZoneText');
+    if (endZoneEl && movingTabs.some(t => !t.pinned)) {
+      if (endZoneTextEl) {
+        endZoneTextEl.textContent = hasAnyGrouped ? t_str.dragDropEndUngrouped : t_str.dragDropEnd;
+      }
+      endZoneEl.classList.add('is-visible');
+    }
+
+    const badgeEl = document.createElement('div');
+    badgeEl.className = 'drag-floating-badge';
+    if (document.body) {
+      document.body.appendChild(badgeEl);
+    }
+    session.badgeEl = badgeEl;
+    updateDragBadge(session, clientX, clientY, null);
+    return true;
+  }
+
+  function onDragPointerMove(e) {
+    if (!dragSession || e.pointerId !== dragSession.pointerId) return;
+    if (!dragSession.active) {
+      const dx = e.clientX - dragSession.startX;
+      const dy = e.clientY - dragSession.startY;
+      if (Math.hypot(dx, dy) < DRAG_DISTANCE_THRESHOLD) return;
+      if (!activateDragSession(dragSession, e.clientX, e.clientY)) return;
+    }
+
+    clearDropVisuals();
+    const dropTarget = hitTestDropTarget(dragSession, e.clientX, e.clientY);
+    dragSession.dropTarget = dropTarget;
+    if (dropTarget && dropTarget.rowEl && dropTarget.cssClass) {
+      dropTarget.rowEl.classList.add(dropTarget.cssClass);
+    }
+    updateDragBadge(dragSession, e.clientX, e.clientY, dropTarget);
+  }
+
+  function onDragPointerEnd(e) {
+    if (!dragSession || e.pointerId !== dragSession.pointerId) return;
+    const finishedSession = dragSession;
+    dragSession = null;
+
+    if (!finishedSession.active) return;
+
+    markSuppressedClickRow(finishedSession.sourceRowEl);
+    const dropTarget = finishedSession.dropTarget;
+    const movingTabIds = finishedSession.movingTabIds;
+    cleanupDragDOM(finishedSession);
+
+    if (dropTarget) {
+      executeDropReorder(movingTabIds, dropTarget);
+    } else if (pendingRefreshAfterDrag) {
+      pendingRefreshAfterDrag = false;
+      refreshTabsList();
+    }
+  }
+
+  function cancelDragSession() {
+    if (!dragSession) return;
+    const cancelledSession = dragSession;
+    dragSession = null;
+    if (cancelledSession.active) {
+      markSuppressedClickRow(cancelledSession.sourceRowEl);
+      cleanupDragDOM(cancelledSession);
+      if (pendingRefreshAfterDrag) {
+        pendingRefreshAfterDrag = false;
+        refreshTabsList();
+      }
+    }
+  }
+
+  function armPointerDrag(e, spec, sourceRowEl, fromHandle) {
+    if (isApplyingDropMove) return;
+    if (dragSession) cancelDragSession();
+    ensureDragDocumentListeners();
+    dragSession = {
+      active: false,
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      spec,
+      sourceRowEl,
+      fromHandle,
+      movingTabIds: [],
+      movingTabs: [],
+      movingSet: new Set(),
+      completeGroupIds: new Set(),
+      singleCompleteGroupId: null,
+      badgeEl: null,
+      dropTarget: null
+    };
+  }
+
+  function ensureDragDocumentListeners() {
+    if (!document.documentElement || document.documentElement.dataset.dragListenersBound === 'true') return;
+    document.documentElement.dataset.dragListenersBound = 'true';
+    document.addEventListener('pointermove', onDragPointerMove);
+    document.addEventListener('pointerup', onDragPointerEnd);
+    document.addEventListener('pointercancel', cancelDragSession);
+    window.addEventListener('blur', cancelDragSession);
+  }
+
+  function getVisibleOtherTabs(tabs) {
+    if (!Array.isArray(tabs)) return [];
+    return tabs.filter(tab => tab && tab.url && !tab.url.includes('window_marker.html'));
+  }
+
+  function syncSelectionUI(otherTabsOverride = null) {
+    const otherTabs = Array.isArray(otherTabsOverride)
+      ? otherTabsOverride
+      : getVisibleOtherTabs(currentWindowTabs);
+    const validIds = new Set(otherTabs.map(t => t.id).filter(id => Number.isFinite(id)));
+    for (const id of selectedTabIds) {
+      if (!validIds.has(id)) selectedTabIds.delete(id);
+    }
+
+    const totalCount = otherTabs.length;
+    if (totalCount === 0) {
+      isSelectMode = false;
+      selectedTabIds.clear();
+    }
+
+    const panelEl = document.getElementById('activeTabsPanel');
+    if (panelEl) {
+      panelEl.classList.toggle('is-select-mode', isSelectMode);
+    }
+
+    const tabListEl = document.getElementById('tabList');
+    if (tabListEl) {
+      tabListEl.querySelectorAll('.tab-row[data-tab-id]').forEach(row => {
+        const tabId = parseInt(row.dataset.tabId, 10);
+        const isSelected = isSelectMode && Number.isFinite(tabId) && selectedTabIds.has(tabId);
+        row.classList.toggle('is-selected', isSelected);
+        const cb = row.querySelector('.tab-select-checkbox');
+        if (cb) cb.checked = isSelected;
+      });
+
+      const groupStats = new Map();
+      otherTabs.forEach(tab => {
+        const gid = (tab.groupId && tab.groupId !== -1) ? tab.groupId : null;
+        if (!gid) return;
+        const entry = groupStats.get(gid) || { total: 0, selected: 0 };
+        entry.total += 1;
+        if (selectedTabIds.has(tab.id)) entry.selected += 1;
+        groupStats.set(gid, entry);
+      });
+
+      tabListEl.querySelectorAll('.group-header-row[data-group-id]').forEach(headerRow => {
+        const gid = parseInt(headerRow.dataset.groupId, 10);
+        const groupCb = headerRow.querySelector('.group-select-checkbox');
+        if (!groupCb || !Number.isFinite(gid)) return;
+        const stats = groupStats.get(gid) || { total: 0, selected: 0 };
+        const isGroupSelected = isSelectMode && stats.total > 0 && stats.selected === stats.total;
+        headerRow.classList.toggle('is-selected', isGroupSelected);
+        groupCb.checked = isGroupSelected;
+        groupCb.indeterminate = isSelectMode && stats.selected > 0 && stats.selected < stats.total;
+      });
+    }
+
+    const selectedCount = selectedTabIds.size;
+
+    const selectAllCb = document.getElementById('selectAllCheckbox');
+    if (selectAllCb) {
+      selectAllCb.disabled = !isSelectMode || totalCount === 0;
+      selectAllCb.checked = isSelectMode && totalCount > 0 && selectedCount === totalCount;
+      selectAllCb.indeterminate = isSelectMode && selectedCount > 0 && selectedCount < totalCount;
+    }
+
+    const batchBar = document.getElementById('batchSelectBar');
+    const enterBtn = document.getElementById('btnEnterSelectMode');
+    const enterBtnText = document.getElementById('txtEnterSelectMode');
+    const countBadge = document.getElementById('selectedCountBadge');
+    const deleteBtn = document.getElementById('btnDeleteSelected');
+    const cancelBtn = document.getElementById('btnCancelSelect');
+
+    if (batchBar) {
+      batchBar.style.display = totalCount > 0 ? 'flex' : 'none';
+    }
+    if (enterBtn) {
+      enterBtn.style.display = (totalCount > 0 && !isSelectMode) ? 'inline-flex' : 'none';
+    }
+    if (enterBtnText) {
+      enterBtnText.textContent = t_str.enterSelectMode;
+    }
+    if (countBadge) {
+      if (isSelectMode && totalCount > 0) {
+        countBadge.textContent = t_str.selectedCount.replace('{count}', String(selectedCount));
+        countBadge.style.display = '';
+      } else {
+        countBadge.textContent = '';
+        countBadge.style.display = 'none';
+      }
+    }
+    if (deleteBtn) {
+      deleteBtn.style.display = isSelectMode ? 'inline-flex' : 'none';
+      deleteBtn.disabled = selectedCount === 0;
+      deleteBtn.textContent = selectedCount > 0
+        ? `${t_str.deleteSelected} (${selectedCount})`
+        : t_str.deleteSelected;
+    }
+    if (cancelBtn) {
+      cancelBtn.style.display = isSelectMode ? 'inline-flex' : 'none';
+      cancelBtn.textContent = t_str.cancelSelectMode;
+    }
+  }
+
+  function exitSelectMode(otherTabsOverride = null) {
+    isSelectMode = false;
+    selectedTabIds.clear();
+    syncSelectionUI(otherTabsOverride);
+  }
+
+  async function closeSelectedTabs() {
+    const validIds = new Set(getVisibleOtherTabs(currentWindowTabs).map(t => t.id).filter(id => Number.isFinite(id)));
+    const idsToClose = Array.from(selectedTabIds).filter(id => validIds.has(id));
+    if (idsToClose.length === 0) return;
+
+    if (idsToClose.length > 10) {
+      const msg = t_str.confirmCloseSelected.replace('{count}', String(idsToClose.length));
+      if (!confirm(msg)) return;
+    }
+
+    if (chrome && chrome.tabs && chrome.tabs.remove) {
+      try {
+        await chrome.tabs.remove(idsToClose);
+      } catch (_) {
+        for (const id of idsToClose) {
+          try { await chrome.tabs.remove(id); } catch (_) {}
+        }
+      }
+    }
+    exitSelectMode();
+  }
+
+  function initSelectionControls() {
+    const enterBtn = document.getElementById('btnEnterSelectMode');
+    if (enterBtn && enterBtn.dataset.bound !== 'true') {
+      enterBtn.dataset.bound = 'true';
+      enterBtn.addEventListener('click', () => {
+        if (getVisibleOtherTabs(currentWindowTabs).length === 0) return;
+        isSelectMode = true;
+        syncSelectionUI();
+      });
+    }
+
+    const selectAllCb = document.getElementById('selectAllCheckbox');
+    if (selectAllCb && selectAllCb.dataset.bound !== 'true') {
+      selectAllCb.dataset.bound = 'true';
+      selectAllCb.addEventListener('change', () => {
+        const otherTabs = getVisibleOtherTabs(currentWindowTabs);
+        if (selectAllCb.checked) {
+          otherTabs.forEach(t => {
+            if (Number.isFinite(t.id)) selectedTabIds.add(t.id);
+          });
+        } else {
+          selectedTabIds.clear();
+        }
+        syncSelectionUI(otherTabs);
+      });
+    }
+
+    const cancelBtn = document.getElementById('btnCancelSelect');
+    if (cancelBtn && cancelBtn.dataset.bound !== 'true') {
+      cancelBtn.dataset.bound = 'true';
+      cancelBtn.addEventListener('click', () => {
+        exitSelectMode();
+      });
+    }
+
+    const deleteBtn = document.getElementById('btnDeleteSelected');
+    if (deleteBtn && deleteBtn.dataset.bound !== 'true') {
+      deleteBtn.dataset.bound = 'true';
+      deleteBtn.addEventListener('click', () => {
+        closeSelectedTabs();
+      });
+    }
+
+    ensureDragDocumentListeners();
+
+    if (document.documentElement && document.documentElement.dataset.selectEscapeBound !== 'true') {
+      document.documentElement.dataset.selectEscapeBound = 'true';
+      document.addEventListener('keydown', (e) => {
+        if (e.key !== 'Escape') return;
+        if (dragSession && dragSession.active) {
+          cancelDragSession();
+          return;
+        }
+        if (isSelectMode) {
+          exitSelectMode();
+        }
+      });
     }
   }
 
   // 5. 渲染标签页（包含 Chrome Tab Groups 的折叠显示）
-  function renderTabsUI(tabs, groups, tabSourceLabels = {}) {
+  function renderTabsUI(tabs, groups, tabSourceLabels = lastTabSourceLabels) {
+    lastTabSourceLabels = tabSourceLabels || {};
+    currentWindowGroups = Array.isArray(groups) ? groups : [];
     const tabListEl = document.getElementById('tabList');
     const tabCountEl = document.getElementById('tabCount');
     if (!tabListEl) return;
 
     // 过滤掉标识页本身
-    const otherTabs = tabs.filter(tab => {
-      return tab.url && !tab.url.includes('window_marker.html');
-    });
+    const otherTabs = getVisibleOtherTabs(tabs);
 
     tabCountEl.textContent = otherTabs.length;
 
     const showSource = ['same-window', 'scoped-window', 'same-window-specific-group'].includes(mode);
+    const totalCols = showSource ? 7 : 6;
     const thSource = document.getElementById('thSource');
     if (thSource) {
       thSource.style.display = showSource ? '' : 'none';
     }
 
     if (otherTabs.length === 0) {
-      const colspan = showSource ? 6 : 5;
       tabListEl.innerHTML = `
         <tr>
-          <td colspan="${colspan}" class="empty-message">${t_str.emptyTabs}</td>
+          <td colspan="${totalCols - 1}" class="empty-message">${t_str.emptyTabs}</td>
         </tr>
       `;
+      exitSelectMode(otherTabs);
       return;
     }
 
@@ -611,7 +1392,12 @@
 
           html += `
             <tr class="group-header-row ${arrowClass}" data-group-id="${currentGroupId}">
-              <td colspan="${showSource ? 6 : 5}">
+              <td class="col-select-cell" data-stop-propagation>
+                <label class="select-checkbox-hit" title="${escapeHTML(t_str.selectGroup)}">
+                  <input type="checkbox" class="marker-checkbox group-select-checkbox" data-group-id="${currentGroupId}" aria-label="${escapeHTML(`${t_str.selectGroup}: ${groupTitle}`)}" />
+                </label>
+              </td>
+              <td colspan="${totalCols - 1}">
                 <div class="group-header-content" style="display: flex; justify-content: space-between; align-items: center; width: 100%;">
                   <div class="group-header-left" style="display: flex; align-items: center; gap: 8px;">
                     <span class="group-arrow fas fa-chevron-down" style="color: var(--color-group-${group.color});"></span>
@@ -619,6 +1405,7 @@
                     <span class="group-color-dot color-${group.color}"></span>
                     <span class="group-title" style="color: var(--color-group-${group.color}); font-weight: 600;">${escapeHTML(groupTitle)}</span>
                     <span class="panel-count" style="margin-left: 4px; color: var(--color-group-${group.color}); font-weight: 600;">${groupTabsCount}</span>
+                    <span class="group-drop-hint">${escapeHTML(t_str.groupDropHint)}</span>
                   </div>
                   <div class="group-header-actions" data-stop-propagation>
                     <button class="btn btn-sm action-group-drag" title="${t_str.actionDrag || 'Drag to Reorder'}" style="cursor: grab; display: inline-flex; align-items: center; justify-content: center; color: var(--color-group-${group.color});">
@@ -641,6 +1428,7 @@
       const isCollapsed = tabGroupId && collapsedGroups.has(tabGroupId);
       const rowStyle = isCollapsed ? 'style="display:none;"' : '';
       const isCurrentActive = tab.id === activeTabId;
+      const isSelected = selectedTabIds.has(tab.id);
       const domain = tab.url ? new URL(tab.url).hostname : 'Local Page';
       const faviconUrl = getFaviconUrl(tab.url);
 
@@ -672,7 +1460,12 @@
       }
 
       html += `
-        <tr class="tab-row" data-tab-id="${tab.id}" ${rowStyle}>
+        <tr class="tab-row${isSelected ? ' is-selected' : ''}" data-tab-id="${tab.id}" ${rowStyle}>
+          <td class="col-select-cell" data-stop-propagation>
+            <label class="select-checkbox-hit" title="${escapeHTML(t_str.selectTab)}">
+              <input type="checkbox" class="marker-checkbox tab-select-checkbox" data-tab-id="${tab.id}" aria-label="${escapeHTML(`${t_str.selectTab}: ${tab.title || 'Untitled Tab'}`)}" ${isSelected ? 'checked' : ''} />
+            </label>
+          </td>
           <td style="text-align: center; font-family: var(--font-mono); padding-left: 4px !important; padding-right: 4px !important; ${serialColorStyle}">
             ${tabIndex++}
           </td>
@@ -707,16 +1500,49 @@
       `;
     });
 
+    html += `
+      <tr id="dragEndDropZone" class="drag-end-drop-zone">
+        <td colspan="${totalCols}" id="dragEndDropZoneText">${escapeHTML(t_str.dragDropEnd)}</td>
+      </tr>
+    `;
+
     tabListEl.innerHTML = html;
     bindInlineReplacementHandlers(tabListEl);
+    syncSelectionUI(otherTabs);
+
+    const toggleGroupSelection = (groupId, nextChecked) => {
+      const groupTabIds = otherTabs.filter(t => t.groupId === groupId).map(t => t.id).filter(id => Number.isFinite(id));
+      const shouldSelect = typeof nextChecked === 'boolean'
+        ? nextChecked
+        : !(groupTabIds.length > 0 && groupTabIds.every(id => selectedTabIds.has(id)));
+      if (shouldSelect) {
+        groupTabIds.forEach(id => selectedTabIds.add(id));
+      } else {
+        groupTabIds.forEach(id => selectedTabIds.delete(id));
+      }
+      syncSelectionUI(otherTabs);
+    };
 
     // 绑定事件：
-    // 1. 点击 Tab 组头部折叠/展开 与 组操作
+    // 1. 点击 Tab 组头部折叠/展开 与 组操作（勾选模式下点组行任意主体区域直接勾选整组，点折叠箭头仍可折叠；按住已勾选组行或把手拖动可触发拖拽）
     tabListEl.querySelectorAll('.group-header-row:not(.collapsed-disabled)').forEach(headerRow => {
       const groupId = parseInt(headerRow.dataset.groupId, 10);
       if (!Number.isFinite(groupId)) return;
 
+      const groupCb = headerRow.querySelector('.group-select-checkbox');
+      if (groupCb) {
+        groupCb.addEventListener('change', () => {
+          toggleGroupSelection(groupId, groupCb.checked);
+        });
+      }
+
       headerRow.addEventListener('click', (e) => {
+        if (shouldSuppressRowClick(headerRow)) return;
+        const clickedArrow = !!(e.target && e.target.closest && e.target.closest('.group-arrow'));
+        if (isSelectMode && !clickedArrow) {
+          toggleGroupSelection(groupId);
+          return;
+        }
         if (collapsedGroups.has(groupId)) {
           collapsedGroups.delete(groupId);
         } else {
@@ -740,49 +1566,20 @@
         });
       }
 
-      // 绑定组拖动排序事件
-      const dragGroupBtn = headerRow.querySelector('.action-group-drag');
-      if (dragGroupBtn) {
-        dragGroupBtn.addEventListener('mousedown', () => {
-          headerRow.setAttribute('draggable', 'true');
-        });
-        dragGroupBtn.addEventListener('mouseup', () => {
-          headerRow.removeAttribute('draggable');
-        });
-        dragGroupBtn.addEventListener('mouseleave', () => {
-          headerRow.removeAttribute('draggable');
-        });
-      }
-
-      headerRow.addEventListener('dragstart', (e) => {
-        draggedInfo = { type: 'group', id: groupId };
-        headerRow.classList.add('dragging');
-        e.dataTransfer.effectAllowed = 'move';
-        e.dataTransfer.setData('text/plain', '');
-      });
-      headerRow.addEventListener('dragend', () => {
-        headerRow.classList.remove('dragging');
-        tabListEl.querySelectorAll('.drag-over').forEach(el => el.classList.remove('drag-over'));
-        draggedInfo = null;
-      });
-      headerRow.addEventListener('dragover', (e) => {
-        e.preventDefault();
-        if (!draggedInfo) return;
-        if (draggedInfo.type === 'group' && draggedInfo.id === groupId) return;
-        headerRow.classList.add('drag-over');
-      });
-      headerRow.addEventListener('dragleave', () => {
-        headerRow.classList.remove('drag-over');
-      });
-      headerRow.addEventListener('drop', async (e) => {
-        e.preventDefault();
-        headerRow.classList.remove('drag-over');
-        if (!draggedInfo) return;
-        if (draggedInfo.type === 'group' && draggedInfo.id === groupId) return;
-
-        const rect = headerRow.getBoundingClientRect();
-        const dropPosition = (e.clientY - rect.top) < (rect.height / 2) ? 'before' : 'after';
-        await handleRowDrop(draggedInfo, { type: 'group', id: groupId }, dropPosition);
+      // 绑定组拖拽排序（把手拖拽；勾选模式下若整组已勾选，按住组行主体亦可一起拖起全部已勾选项）
+      headerRow.addEventListener('pointerdown', (e) => {
+        if (e.button !== 0 || e.isPrimary === false) return;
+        const hitHandle = e.target && e.target.closest ? e.target.closest('.action-group-drag') : null;
+        const groupTabs = otherTabs.filter(t => t.groupId === groupId);
+        const isGroupChecked = isSelectMode && groupTabs.length > 0 && groupTabs.every(t => selectedTabIds.has(t.id));
+        if (hitHandle) {
+          e.preventDefault();
+          armPointerDrag(e, isGroupChecked ? { kind: 'selection' } : { kind: 'group', groupId }, headerRow, true);
+          return;
+        }
+        if (!isGroupChecked) return;
+        if (e.target && e.target.closest && e.target.closest('.group-arrow, [data-stop-propagation], button, input, label, a')) return;
+        armPointerDrag(e, { kind: 'selection' }, headerRow, false);
       });
     });
 
@@ -791,13 +1588,37 @@
       const tabId = parseInt(row.dataset.tabId, 10);
       if (!Number.isFinite(tabId)) return;
 
+      const tabCb = row.querySelector('.tab-select-checkbox');
+      if (tabCb) {
+        tabCb.addEventListener('change', () => {
+          if (tabCb.checked) {
+            selectedTabIds.add(tabId);
+          } else {
+            selectedTabIds.delete(tabId);
+          }
+          syncSelectionUI(otherTabs);
+        });
+      }
+
       const triggerJump = () => {
         if (chrome && chrome.tabs && chrome.tabs.update) {
           chrome.tabs.update(tabId, { active: true });
         }
       };
 
-      row.addEventListener('click', triggerJump);
+      row.addEventListener('click', () => {
+        if (shouldSuppressRowClick(row)) return;
+        if (isSelectMode) {
+          if (selectedTabIds.has(tabId)) {
+            selectedTabIds.delete(tabId);
+          } else {
+            selectedTabIds.add(tabId);
+          }
+          syncSelectionUI(otherTabs);
+          return;
+        }
+        triggerJump();
+      });
 
       // 绑定 Action 里面的跳转按钮 (以防单独点击)
       const focusBtn = row.querySelector('.action-focus');
@@ -819,49 +1640,19 @@
         });
       }
 
-      // 绑定标签拖动排序事件
-      const dragBtn = row.querySelector('.action-drag');
-      if (dragBtn) {
-        dragBtn.addEventListener('mousedown', () => {
-          row.setAttribute('draggable', 'true');
-        });
-        dragBtn.addEventListener('mouseup', () => {
-          row.removeAttribute('draggable');
-        });
-        dragBtn.addEventListener('mouseleave', () => {
-          row.removeAttribute('draggable');
-        });
-      }
-
-      row.addEventListener('dragstart', (e) => {
-        draggedInfo = { type: 'tab', id: tabId };
-        row.classList.add('dragging');
-        e.dataTransfer.effectAllowed = 'move';
-        e.dataTransfer.setData('text/plain', '');
-      });
-      row.addEventListener('dragend', () => {
-        row.classList.remove('dragging');
-        tabListEl.querySelectorAll('.drag-over').forEach(el => el.classList.remove('drag-over'));
-        draggedInfo = null;
-      });
-      row.addEventListener('dragover', (e) => {
-        e.preventDefault();
-        if (!draggedInfo) return;
-        if (draggedInfo.type === 'tab' && draggedInfo.id === tabId) return;
-        row.classList.add('drag-over');
-      });
-      row.addEventListener('dragleave', () => {
-        row.classList.remove('drag-over');
-      });
-      row.addEventListener('drop', async (e) => {
-        e.preventDefault();
-        row.classList.remove('drag-over');
-        if (!draggedInfo) return;
-        if (draggedInfo.type === 'tab' && draggedInfo.id === tabId) return;
-
-        const rect = row.getBoundingClientRect();
-        const dropPosition = (e.clientY - rect.top) < (rect.height / 2) ? 'before' : 'after';
-        await handleRowDrop(draggedInfo, { type: 'tab', id: tabId }, dropPosition);
+      // 绑定标签拖拽排序（把手拖拽；勾选模式下若该行已勾选，按住行主体亦可直接拖起全部已勾选项）
+      row.addEventListener('pointerdown', (e) => {
+        if (e.button !== 0 || e.isPrimary === false) return;
+        const hitHandle = e.target && e.target.closest ? e.target.closest('.action-drag') : null;
+        if (hitHandle) {
+          e.preventDefault();
+          const useSelection = isSelectMode && selectedTabIds.has(tabId);
+          armPointerDrag(e, useSelection ? { kind: 'selection' } : { kind: 'tab', tabId }, row, true);
+          return;
+        }
+        if (!isSelectMode || !selectedTabIds.has(tabId)) return;
+        if (e.target && e.target.closest && e.target.closest('[data-stop-propagation], button, input, label, a')) return;
+        armPointerDrag(e, { kind: 'selection' }, row, false);
       });
     });
 
@@ -896,6 +1687,10 @@
   // 6. 获取当前状态并更新列表
   async function refreshTabsList() {
     if (!chrome || !chrome.tabs) return;
+    if ((dragSession && dragSession.active) || isApplyingDropMove) {
+      pendingRefreshAfterDrag = true;
+      return;
+    }
 
     try {
       if (currentWindowId === null) {
@@ -1121,6 +1916,7 @@
   async function domReadyInit() {
     await initLanguageAndTheme();
     initUI();
+    initSelectionControls();
     refreshTabsList();
     loadAssociatedBookmarks();
     setupTabListeners();

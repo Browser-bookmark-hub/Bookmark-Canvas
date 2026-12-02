@@ -196,6 +196,22 @@
         display: flex;
         justify-content: space-between;
         align-items: center;
+        flex-wrap: wrap;
+        gap: 8px;
+      }
+
+      .panel-batch-actions {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        flex-wrap: wrap;
+      }
+
+      .batch-selected-count {
+        font-size: 11px;
+        font-family: var(--font-mono);
+        color: var(--accent);
+        font-weight: 600;
       }
 
       .panel-title {
@@ -316,6 +332,75 @@
 
       [data-theme="dark"] .tab-row:hover td {
         background-color: rgba(255, 255, 255, 0.02);
+      }
+
+      .tab-row.is-selected td {
+        background-color: rgba(37, 99, 235, 0.08);
+      }
+
+      [data-theme="dark"] .tab-row.is-selected td {
+        background-color: rgba(59, 130, 246, 0.14);
+      }
+
+      .tab-row.is-selected:hover td {
+        background-color: rgba(37, 99, 235, 0.12);
+      }
+
+      [data-theme="dark"] .tab-row.is-selected:hover td {
+        background-color: rgba(59, 130, 246, 0.2);
+      }
+
+      .group-header-row.is-selected td {
+        background-color: rgba(37, 99, 235, 0.08) !important;
+      }
+
+      [data-theme="dark"] .group-header-row.is-selected td {
+        background-color: rgba(59, 130, 246, 0.14) !important;
+      }
+
+      .col-select,
+      .col-select-cell {
+        width: 36px;
+        text-align: center;
+        padding: 0 !important;
+      }
+
+      /* 默认隐藏勾选列，点击上方「勾选」进入多选模式后再展示 */
+      #activeTabsPanel:not(.is-select-mode) .col-select,
+      #activeTabsPanel:not(.is-select-mode) .col-select-cell {
+        display: none;
+      }
+
+      #activeTabsPanel.is-select-mode .tab-row,
+      #activeTabsPanel.is-select-mode .group-header-row {
+        user-select: none;
+      }
+
+      .select-checkbox-hit {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 100%;
+        min-height: 34px;
+        cursor: pointer;
+      }
+
+      .marker-checkbox {
+        accent-color: var(--accent);
+        inline-size: 14px;
+        block-size: 14px;
+        margin: 0;
+        cursor: pointer;
+      }
+
+      .marker-checkbox:focus-visible {
+        outline: 2px solid var(--accent);
+        outline-offset: 2px;
+      }
+
+      .marker-checkbox:disabled {
+        cursor: not-allowed;
+        opacity: 0.45;
       }
 
       .cell-flex {
@@ -448,22 +533,125 @@
       }
 
       /* Drag and Drop visual styles */
-      tr.dragging {
-        opacity: 0.4;
+      tr.is-dragging-source {
+        opacity: 0.42;
       }
 
-      tr.drag-over td {
-        border-top: 2px solid var(--accent) !important;
+      tr.drag-over-before td {
+        box-shadow: inset 0 2px 0 0 var(--accent);
+      }
+
+      tr.drag-over-after td {
+        box-shadow: inset 0 -2px 0 0 var(--accent);
+      }
+
+      tr.group-header-row.drag-over-into td {
+        background-color: rgba(37, 99, 235, 0.14) !important;
+        box-shadow: inset 0 0 0 1.5px var(--accent);
+      }
+
+      [data-theme="dark"] tr.group-header-row.drag-over-into td {
+        background-color: rgba(59, 130, 246, 0.22) !important;
+        box-shadow: inset 0 0 0 1.5px var(--accent);
+      }
+
+      .group-drop-hint {
+        display: none;
+        align-items: center;
+        padding: 1px 6px;
+        border-radius: 3px;
+        font-size: 11px;
+        font-weight: 500;
+        color: var(--accent);
+        background: rgba(37, 99, 235, 0.12);
+        margin-left: 6px;
+        white-space: nowrap;
+      }
+
+      [data-theme="dark"] .group-drop-hint {
+        background: rgba(59, 130, 246, 0.22);
+      }
+
+      tr.group-header-row.drag-over-into .group-drop-hint {
+        display: inline-flex;
+      }
+
+      tr.drag-end-drop-zone {
+        display: none;
+      }
+
+      tr.drag-end-drop-zone.is-visible {
+        display: table-row;
+      }
+
+      tr.drag-end-drop-zone td {
+        padding: 8px 12px;
+        text-align: center;
+        font-size: 11px;
+        color: var(--text-muted);
+        border-top: 1px dashed var(--border-color);
+        background: rgba(0, 0, 0, 0.015);
+        transition: background-color 0.12s ease, color 0.12s ease, box-shadow 0.12s ease;
+      }
+
+      [data-theme="dark"] tr.drag-end-drop-zone td {
+        background: rgba(255, 255, 255, 0.015);
+      }
+
+      tr.drag-end-drop-zone.drag-over-end td {
+        color: var(--accent);
+        background: rgba(37, 99, 235, 0.09);
+        box-shadow: inset 0 2px 0 0 var(--accent);
+        font-weight: 600;
+      }
+
+      [data-theme="dark"] tr.drag-end-drop-zone.drag-over-end td {
+        background: rgba(59, 130, 246, 0.16);
+      }
+
+      .drag-floating-badge {
+        position: fixed;
+        z-index: 9999;
+        pointer-events: none;
+        padding: 4px 10px;
+        border-radius: 4px;
+        font-size: 12px;
+        font-weight: 500;
+        background: var(--bg-panel);
+        color: var(--text-primary);
+        border: 1px solid var(--border-color);
+        box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
+        white-space: nowrap;
+        max-width: 280px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+
+      .drag-floating-badge.is-into {
+        border-color: var(--accent);
+        color: var(--accent);
+      }
+
+      body.is-dragging-rows,
+      body.is-dragging-rows * {
+        cursor: grabbing !important;
+        user-select: none !important;
       }
 
       .action-drag,
       .action-group-drag {
         cursor: grab;
+        touch-action: none;
       }
 
       .action-drag:active,
       .action-group-drag:active {
         cursor: grabbing;
+      }
+
+      #activeTabsPanel.is-select-mode .tab-row.is-selected,
+      #activeTabsPanel.is-select-mode .group-header-row.is-selected {
+        touch-action: none;
       }
 
       /* Simple flat buttons */
@@ -490,6 +678,38 @@
 
       [data-theme="dark"] .btn:hover {
         background: rgba(255, 255, 255, 0.04);
+      }
+
+      .btn:disabled {
+        opacity: 0.45;
+        cursor: not-allowed;
+      }
+
+      .btn-sm {
+        padding: 3px 8px;
+        font-size: 11px;
+      }
+
+      .btn-danger {
+        color: #dc2626;
+        border-color: rgba(220, 38, 38, 0.35);
+        background: rgba(220, 38, 38, 0.06);
+      }
+
+      [data-theme="dark"] .btn-danger {
+        color: #f87171;
+        border-color: rgba(248, 113, 113, 0.35);
+        background: rgba(248, 113, 113, 0.1);
+      }
+
+      .btn-danger:hover:not(:disabled) {
+        background: rgba(220, 38, 38, 0.14);
+        border-color: rgba(220, 38, 38, 0.55);
+      }
+
+      [data-theme="dark"] .btn-danger:hover:not(:disabled) {
+        background: rgba(248, 113, 113, 0.2);
+        border-color: rgba(248, 113, 113, 0.55);
       }
     </style>
     <link rel="stylesheet" href="../font-awesome.min.css">
@@ -518,17 +738,31 @@
       <!-- Main Stacked Lists -->
       <main class="main-content">
         <!-- Active Tabs Panel -->
-        <section class="panel">
+        <section id="activeTabsPanel" class="panel">
           <header class="panel-header">
             <h2 class="panel-title">
               <span id="lblActiveTabs">Active Tabs in Window</span>
               <span id="tabCount" class="panel-count">0</span>
             </h2>
+            <div id="batchSelectBar" class="panel-batch-actions" style="display: none;">
+              <button id="btnEnterSelectMode" type="button" class="btn btn-sm">
+                <i class="far fa-check-square"></i>
+                <span id="txtEnterSelectMode">Select</span>
+              </button>
+              <span id="selectedCountBadge" class="batch-selected-count" aria-live="polite" style="display: none;"></span>
+              <button id="btnDeleteSelected" type="button" class="btn btn-sm btn-danger" style="display: none;" disabled>Close Selected</button>
+              <button id="btnCancelSelect" type="button" class="btn btn-sm" style="display: none;">Cancel</button>
+            </div>
           </header>
           <div class="table-wrapper">
             <table>
               <thead>
                 <tr>
+                  <th id="thSelect" class="col-select">
+                    <label id="lblSelectAll" class="select-checkbox-hit" title="Select all">
+                      <input type="checkbox" id="selectAllCheckbox" class="marker-checkbox" aria-label="Select all" />
+                    </label>
+                  </th>
                   <th id="thStatus" style="width: 36px; text-align: center; padding-left: 4px !important; padding-right: 4px !important;">No.</th>
                   <th id="thIcon" style="width: 36px; text-align: center; padding-left: 4px !important; padding-right: 4px !important;">Icon</th>
                   <th id="thTitle">Title</th>
