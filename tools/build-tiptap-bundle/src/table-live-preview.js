@@ -1,7 +1,7 @@
 import { Extension } from '@tiptap/core';
 import { Plugin, PluginKey, TextSelection } from '@tiptap/pm/state';
 import { Decoration, DecorationSet } from '@tiptap/pm/view';
-import { buildTablePreviewDom } from './canvas-markdown-table.js';
+import { buildTablePreviewDom, resolvePipeTableCellOffset } from './canvas-markdown-table.js';
 
 /**
  * Obsidian 风格的表格实时预览（与 Mermaid 同构）：
@@ -13,24 +13,41 @@ export const tableLivePreviewKey = new PluginKey('canvasTableLivePreview');
 
 const isMdTableBlock = node => node.type.name === 'canvasMarkdownTable';
 
+const isEnglishUi = () => typeof window !== 'undefined'
+  && String(window.currentLang || '').toLowerCase().startsWith('en');
+
 function buildPreviewDom(view, getPos, source) {
   const wrapper = document.createElement('div');
-  wrapper.className = 'canvas-md-table-live-preview';
+  wrapper.className = 'pele-diagram-container canvas-md-table-container canvas-md-table-live-preview';
   // 模块层选中机制（__selectCanvasMermaidDiagram）以此属性区分表格与 Mermaid，决定工具栏文案与行为
   wrapper.setAttribute('data-canvas-md-table', '');
   wrapper.contentEditable = 'false';
+
   const table = buildTablePreviewDom(source);
   if (table) {
-    wrapper.appendChild(table);
+    // 独立横向滚动容器：横向滚宽表格时，左上角悬浮三键工具栏保持固定在可视区域不滚出视野
+    const scrollBox = document.createElement('div');
+    scrollBox.className = 'canvas-md-table-scroll';
+    scrollBox.appendChild(table);
+    wrapper.appendChild(scrollBox);
   } else {
     wrapper.classList.add('canvas-md-table-invalid');
     const badge = document.createElement('div');
     badge.className = 'canvas-md-table-invalid-badge';
-    badge.textContent = '表格格式不完整';
+    badge.textContent = isEnglishUi() ? 'Incomplete table syntax' : '表格格式不完整';
     wrapper.appendChild(badge);
   }
 
-  // 光标定位：默认进源码开头；若点击了具体单元格，按行列映射到对应源码行（与观察态体验一致）
+  // 直接返回原始 pipe Markdown 与渲染 HTML，避免经由 DOM 逆向还原丢掉对齐/转义
+  wrapper.__getCanvasTableClipboardPayload = () => {
+    const tableEl = wrapper.querySelector('table');
+    return {
+      markdown: source,
+      html: tableEl ? tableEl.outerHTML : '',
+    };
+  };
+
+  // 光标定位：默认进源码开头；若点击了具体单元格，按行列精确映射到对应源码单元格内部
   const placeCaret = (cellTarget) => {
     const widgetPos = typeof getPos === 'function' ? getPos() : null;
     if (!Number.isInteger(widgetPos) || !view.editable) return;
@@ -39,21 +56,7 @@ function buildPreviewDom(view, getPos, source) {
     const tableStart = widgetPos;
     let offset = 0;
     if (cellTarget && Number.isInteger(cellTarget.tableRowIndex)) {
-      const lines = node.textContent.split('\n');
-      // 观察态/预览行索引含表头：row 0 = 源码第0行（header），body第i行 = 源码第i+2行（跳过定界行）
-      const rowIndex = cellTarget.tableRowIndex;
-      const lineIndex = rowIndex === 0 ? 0 : Math.min(rowIndex + 1, lines.length - 1);
-      for (let i = 0; i < lineIndex; i++) offset += lines[i].length + 1;
-      const lineText = lines[lineIndex] || '';
-      if (Number.isInteger(cellTarget.tableColIndex) && cellTarget.tableColIndex > 0) {
-        let pipeCount = 0;
-        for (let i = 0; i < lineText.length; i++) {
-          if (lineText[i] === '|') {
-            pipeCount++;
-            if (pipeCount > cellTarget.tableColIndex) { offset += i + 1; break; }
-          }
-        }
-      }
+      offset = resolvePipeTableCellOffset(node.textContent, cellTarget.tableRowIndex, cellTarget.tableColIndex);
     }
     const caretPos = Math.min(tableStart + 1 + offset, tableStart + node.nodeSize - 1);
     const tr = view.state.tr.setSelection(TextSelection.create(view.state.doc, caretPos));
@@ -75,7 +78,7 @@ function buildPreviewDom(view, getPos, source) {
     const rowEl = cellEl ? cellEl.closest('tr') : null;
     const tableEl = rowEl && wrapper.contains(rowEl) ? rowEl.closest('table') : null;
     if (!cellEl || !rowEl || !tableEl) return null;
-    const allRows = Array.from(tableEl.querySelectorAll('tr'));
+    const allRows = Array.from(tableEl.querySelectorAll('tr')).filter(r => r.closest('table') === tableEl);
     const rowIndex = allRows.indexOf(rowEl);
     const colIndex = Array.from(rowEl.children).filter(c => c.tagName === 'TH' || c.tagName === 'TD').indexOf(cellEl);
     if (rowIndex < 0 || colIndex < 0) return null;
@@ -88,11 +91,13 @@ function buildPreviewDom(view, getPos, source) {
   wrapper.addEventListener('mousedown', (event) => {
     if (event.button !== 0 || fromToolbarOrLink(event)) return;
     event.preventDefault();
+    event.stopPropagation();
   });
   // 与 Mermaid 一致：首次单击选中并显示左上角三键工具栏；再次单击已选中的表格进入源码。
   wrapper.addEventListener('click', (event) => {
     if (event.button !== 0 || fromToolbarOrLink(event)) return;
     event.preventDefault();
+    event.stopPropagation();
     const cellTarget = resolveCellTarget(event);
     if (cellTarget) wrapper.__canvasLastTableCellTarget = cellTarget;
     const select = typeof window !== 'undefined' ? window.__selectCanvasMermaidDiagram : null;
@@ -105,6 +110,7 @@ function buildPreviewDom(view, getPos, source) {
   wrapper.addEventListener('dblclick', (event) => {
     if (fromToolbarOrLink(event)) return;
     event.preventDefault();
+    event.stopPropagation();
     const cellTarget = resolveCellTarget(event);
     if (cellTarget) wrapper.__canvasLastTableCellTarget = cellTarget;
     editSource();
@@ -175,10 +181,14 @@ const selectionIntersects = (selection, pos, nodeSize) => {
 function buildDecorations(state) {
   const decorations = [];
   const { selection } = state;
+  const seenKeys = new Map();
   state.doc.descendants((node, pos) => {
-    if (!isMdTableBlock(node)) return false;
+    if (!isMdTableBlock(node)) return;
     if (selectionIntersects(selection, pos, node.nodeSize)) return false;
     const source = node.textContent;
+    const baseHash = hashText(source);
+    const seq = seenKeys.get(baseHash) || 0;
+    seenKeys.set(baseHash, seq + 1);
     decorations.push(
       // 隐藏源码文本
       Decoration.node(pos, pos + node.nodeSize, {
@@ -186,7 +196,7 @@ function buildDecorations(state) {
         'data-canvas-md-table-hidden': '',
       }),
       Decoration.widget(pos, (view, getPos) => buildPreviewDom(view, getPos, source), {
-        key: `canvas-md-table:${hashText(source)}`,
+        key: `canvas-md-table:${baseHash}:${seq}`,
         side: -1,
         ignoreSelection: true,
         stopEvent: () => true,

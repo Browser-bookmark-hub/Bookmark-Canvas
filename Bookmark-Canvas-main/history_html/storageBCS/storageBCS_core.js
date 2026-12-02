@@ -3633,7 +3633,8 @@ function __htmlToMarkdown(html, options = {}) {
             node.classList.contains('pele-diagram-error-badge') ||
             node.classList.contains('pele-diagram-toolbar') ||
             node.classList.contains('mermaid-live-preview') ||
-            node.classList.contains('table-live-preview')
+            node.classList.contains('table-live-preview') ||
+            node.classList.contains('canvas-md-table-live-preview')
         )) {
             return '';
         }
@@ -3712,6 +3713,10 @@ function __htmlToMarkdown(html, options = {}) {
             case 'pre': {
                 const codeChild = node.querySelector('code');
                 const rawText = codeChild ? (codeChild.textContent || '') : (node.textContent || '');
+                if (node.hasAttribute && node.hasAttribute('data-canvas-md-table')) {
+                    const tableMd = rawText.replace(/\u200B/g, '').replace(/\r\n?/g, '\n').trim();
+                    return tableMd ? `${tableMd}\n\n` : '';
+                }
                 const langMatch = codeChild && codeChild.className ? codeChild.className.match(/(?:^|\s)language-([\w-]+)/) : null;
                 const lang = langMatch ? langMatch[1] : '';
                 return '```' + lang + '\n' + rawText.replace(/\u200B/g, '').replace(/\r\n?/g, '\n').trimEnd() + '\n```\n';

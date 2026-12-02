@@ -19,7 +19,7 @@ import TaskList from '@tiptap/extension-task-list';
 import TaskItem from '@tiptap/extension-task-item';
 import Image from '@tiptap/extension-image';
 import Text from '@tiptap/extension-text';
-import { DOMSerializer, Fragment, Slice } from '@tiptap/pm/model';
+import { TableRow, TableCell, TableHeader } from '@tiptap/extension-table';
 import { Transform } from '@tiptap/pm/transform';
 import { Selection } from '@tiptap/pm/state';
 import Placeholder from '@tiptap/extension-placeholder';
@@ -27,7 +27,8 @@ import { Markdown } from 'tiptap-markdown';
 import markdownItMark from 'markdown-it-mark';
 import taskListPlugin from 'markdown-it-task-lists';
 import CanvasDetails from './src/canvas-details.js';
-import CanvasMarkdownTable, { buildTablePreviewDom } from './src/canvas-markdown-table.js';
+import CanvasTable from './src/canvas-table.js';
+import CanvasMarkdownTable, { buildTablePreviewDom, resolvePipeTableCellOffset } from './src/canvas-markdown-table.js';
 import SingleInlineFormat from './src/single-inline-format.js';
 import PlainTyping from './src/plain-typing.js';
 import CanvasCode from './src/canvas-code.js';
@@ -511,6 +512,12 @@ function buildCanvasTiptapExtensions(options = {}) {
             allowBase64: true,
             inline: true,
         }),
+        CanvasTable.configure({
+            resizable: false,
+        }),
+        TableRow,
+        TableHeader,
+        TableCell,
         CanvasMarkdownTable,
     ];
     if (!forStatic) {
@@ -699,30 +706,6 @@ class CanvasTiptapInstance {
     getHTML() {
         if (!this.editor || this.isDestroyed) return '';
         return this.editor.getHTML();
-    }
-
-    /**
-     * 获取当前 Tiptap 表格选区（CellSelection / 多格 / 整表）的规范 Markdown 与 HTML，
-     * 供外层 DOM copy 事件直接写入剪贴板，避免残缺 DOM Range 覆盖 ProseMirror 选区。
-     */
-    getClipboardSelectionPayload() {
-        // 表格现在是纯文本节点（canvasMarkdownTable），不存在单元格级选区，
-        // 原生文本复制天然无损，无需特殊序列化。保留方法仅为 API 兼容。
-        return null;
-    }
-
-    getTableMarkdownByPos(pos) {
-        if (!this.editor || this.isDestroyed || !this.editor.view || !Number.isInteger(pos)) return '';
-        try {
-            const view = this.editor.view;
-            const node = view.state.doc.nodeAt(pos);
-            if (!node || node.type.name !== 'table') return '';
-            const slice = new Slice(Fragment.from(node), 0, 0);
-            const md = view.someProp('clipboardTextSerializer', fn => fn(slice, view));
-            return typeof md === 'string' ? md.replace(/\n+$/, '') : '';
-        } catch (_) {
-            return '';
-        }
     }
 
     setHTML(html, emitUpdate = false) {
@@ -953,6 +936,18 @@ class CanvasTiptapInstance {
         const type = this.editor.schema.nodes.canvasMarkdownTable;
         if (!type) return false;
         const node = type.create({}, this.editor.schema.text(source));
+        const { state } = this.editor;
+        const { $from } = state.selection;
+        if ($from && $from.depth >= 1 && ($from.parent.type === type || $from.parent.type.spec.code)) {
+            const insertPos = $from.after();
+            return this.editor.chain().focus().command(({ tr }) => {
+                tr.insert(insertPos, node);
+                const caretPos = Math.min(insertPos + 3, insertPos + node.nodeSize - 1);
+                tr.setSelection(Selection.near(tr.doc.resolve(caretPos)));
+                tr.scrollIntoView();
+                return true;
+            }).run();
+        }
         return this.editor.chain().focus().insertContent(node).run();
     }
 
@@ -1029,6 +1024,7 @@ class CanvasTiptapInstance {
 const CanvasTiptapEngine = {
     isAvailable: true,
     version: '3.0.0',
+    resolveTableCellOffset: resolvePipeTableCellOffset,
     create(container, options = {}) {
         return new CanvasTiptapInstance(container, options);
     },

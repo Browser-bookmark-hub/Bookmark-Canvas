@@ -4,7 +4,6 @@ const path = require('node:path');
 const vm = require('node:vm');
 const { beforeEach, afterEach, test } = require('node:test');
 const { JSDOM } = require('jsdom');
-const { TextSelection } = require('@tiptap/pm/state');
 const loadCanvasRuntime = require('./helpers/load-canvas-runtime.cjs');
 
 let runtime;
@@ -88,22 +87,6 @@ function dispatchCopyKeydown(targetEl, runtimeWin, extra = {}) {
   });
   targetEl.dispatchEvent(evt);
   return evt;
-}
-
-function mockFirstRowCellWidths(tableEl, widths) {
-  const row = tableEl.querySelectorAll('tr')[0];
-  const cells = Array.from(row ? row.children : []);
-  widths.forEach((width, index) => {
-    if (!cells[index]) return;
-    Object.defineProperty(cells[index], 'offsetWidth', {
-      configurable: true,
-      value: width,
-    });
-  });
-}
-
-async function flushResponsiveTableSizing() {
-  await new Promise(resolve => runtime.window.setTimeout(resolve, 40));
 }
 
 function readBlobText(blob, runtimeWin) {
@@ -478,4 +461,353 @@ test('search-generated blank card toolbar copy button copies native Markdown tab
   await Promise.resolve();
   assert.equal(calls.text.length, 1);
   assert.equal(calls.text[0].trim(), generated);
+});
+
+test('real .md-canvas-node edit mode: dblclick & scroll wrapper on table preview, sanitization, and single markdown extraction', () => {
+  const tableMd = '| 名称 | 链接 |\n| --- | --- |\n| Demo | https://example.com/path |';
+  const mdSource = `前文段落\n\n${tableMd}\n\n后文段落`;
+  const { element } = runtime.window.createBlankFixture(mdSource);
+  assert.ok(element, 'Expected .md-canvas-node element');
+
+  // 触发真实双击进入编辑态
+  const textEl = element.querySelector('.md-canvas-text');
+  dispatchMouse(textEl, 'dblclick');
+  const inst = textEl.__tiptapInstance;
+  assert.ok(inst, 'Expected Tiptap instance after entering edit mode');
+
+  // 光标移出表格（段落末尾）以显示 Live Preview
+  inst.focus(1);
+  const preview = textEl.querySelector('.canvas-md-table-live-preview');
+  assert.ok(preview, 'Expected .canvas-md-table-live-preview inside real .md-canvas-node');
+  assert.ok(preview.classList.contains('pele-diagram-container'), 'Expected .pele-diagram-container for hover/capture alignment');
+  assert.ok(preview.querySelector(':scope > .canvas-md-table-scroll > table'), 'Expected inner .canvas-md-table-scroll wrapping table');
+
+  // 验证编辑态单击选中弹出工具栏，且 capture dblclick 不被 .md-canvas-node 吞掉而能进入表格源码
+  const bodyCell = preview.querySelector('tbody td');
+  dispatchMouse(bodyCell, 'click');
+  assert.equal(preview.classList.contains('pele-selected'), true);
+  assert.ok(preview.querySelector('.pele-diagram-toolbar'), 'Floating toolbar should attach directly on outer preview outside .canvas-md-table-scroll');
+  dispatchMouse(bodyCell, 'dblclick');
+  assert.equal(inst.editor.state.selection.$from.parent.type.name, 'canvasMarkdownTable', 'dblclick on table preview inside .md-canvas-node must enter source');
+
+  // 光标切回段落使预览再次出现，检验清理函数与 Markdown 抽取不会产生重复代码块表格
+  inst.focus(1);
+  const extracted = runtime.run(`__extractCanvasNativeMarkdownFromEditor(document.getElementById('${element.id}').querySelector('.tiptap.ProseMirror'))`);
+  const fenceMatches = (extracted.match(/```/g) || []).length;
+  assert.equal(fenceMatches, 0, `Table should NOT be wrapped in code fences: ${extracted}`);
+  assert.equal((extracted.match(/\| 名称 \| 链接 \|/g) || []).length, 1, `Table should appear exactly once: ${extracted}`);
+
+  const cleanHtml = runtime.run(`__getCleanHtmlForStorage(document.getElementById('${element.id}').querySelector('.tiptap.ProseMirror'))`);
+  assert.equal(cleanHtml.includes('canvas-md-table-live-preview'), false, 'Clean storage HTML must strip .canvas-md-table-live-preview');
+  assert.equal(cleanHtml.includes('canvas-md-table-source-hidden'), false, 'Clean storage HTML must un-hide source pre');
+  assert.equal(cleanHtml.includes('data-canvas-md-table'), true, 'pre[data-canvas-md-table] attribute should survive sanitization');
+});
+
+test('search.js fixes: theme color cache, domainChild select-all filter, URL destination escaping, and copy-url double-click safety', async () => {
+  const searchPath = path.resolve(__dirname, '../../../Bookmark-Canvas-main/history_html/search/search.js');
+  const searchSource = fs.readFileSync(searchPath, 'utf8');
+  const dom = new JSDOM('<!doctype html><html data-theme="dark"><body><button type="button" class="canvas-table-copy-url-btn" data-url="https://example.com/copy"><span>复制网址</span></button></body></html>', {
+    url: 'https://canvas-extension.test/history.html',
+    runScripts: 'outside-only',
+  });
+  let computedStyleCalls = 0;
+  dom.window.getComputedStyle = () => {
+    computedStyleCalls += 1;
+    return {
+      getPropertyValue(prop) {
+        return prop === '--search-note-text-red' ? '#ef4444' : '';
+      },
+    };
+  };
+  let copiedText = '';
+  const timers = [];
+  const nextTimerIds = new Map();
+  let nextTid = 1;
+  dom.window.setTimeout = (fn, _ms) => {
+    const id = nextTid++;
+    nextTimerIds.set(id, fn);
+    timers.push(id);
+    return id;
+  };
+  dom.window.clearTimeout = (id) => {
+    nextTimerIds.delete(id);
+  };
+  Object.defineProperty(dom.window.navigator, 'clipboard', {
+    configurable: true,
+    value: {
+      writeText: async (text) => { copiedText = String(text); },
+    },
+  });
+
+  const ctx = dom.getInternalVMContext();
+  const run = code => new vm.Script(code).runInContext(ctx);
+  run(`
+    var currentLang = 'zh_CN';
+    var canvasSearchSelectedItemsMap = new Map();
+    var isCanvasSearchSelectionMode = true;
+    var canvasSearchTabulatorInstance = null;
+    var searchUiState = {
+      bookmarkTypeFilter: 'domain',
+      resultAll: [
+        { id: 'd1', type: 'domain-group', domain: 'a.test' },
+        { id: 'c1', type: 'bookmark', domainChild: true, url: 'https://a.test/1' },
+        { id: 'c2', type: 'bookmark', isChild: true, url: 'https://a.test/2' },
+        { id: 'd2', type: 'domain-group', domain: 'b.test' },
+      ],
+    };
+    ${searchSource.slice(searchSource.indexOf('const CANVAS_SEARCH_MD_COLOR_STYLES = '), searchSource.indexOf('};', searchSource.indexOf('const CANVAS_SEARCH_MD_COLOR_STYLES = ')) + 2)};
+    function normalizeNoteColorForSearch(c, def = 'yellow') { return String(c || def).toLowerCase(); }
+    function escapeHtml(s) { return String(s || ''); }
+    function isSearchPanelTableView() { return false; }
+    function isCanvasSearchTabulatorReady() { return false; }
+    function syncCanvasSearchItemSelectionVisuals() {}
+    function updateCanvasSearchTempButtonState() {}
+    function syncCanvasSearchSelectionBar() {}
+    function getSearchResultsPanel() { return null; }
+    function showCanvasToastSafe() {}
+    function getCanvasSearchNoteHighlightInfo() { return null; }
+    async function copySearchExportText(text) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+    ${extractTopLevelBlock(searchSource, 'function resolveSearchExportMdColorStyle(')}
+    ${extractTopLevelBlock(searchSource, 'function selectAllCanvasSearchResults(')}
+    ${extractTopLevelBlock(searchSource, 'function formatSearchItemMarkdownTitleWithNoteColor(')}
+  `);
+
+  // 1. resolveSearchExportMdColorStyle skips getComputedStyle when resolveCssColor=false & caches per theme
+  run(`resolveSearchExportMdColorStyle('red', { resolveCssColor: false });`);
+  assert.equal(computedStyleCalls, 0);
+  run(`
+    for (let i = 0; i < 50; i++) resolveSearchExportMdColorStyle('red');
+  `);
+  assert.equal(computedStyleCalls, 1, 'Repeated calls for same theme & color should hit cache');
+  run(`document.documentElement.setAttribute('data-theme', 'light'); resolveSearchExportMdColorStyle('red');`);
+  assert.equal(computedStyleCalls, 2, 'Theme switch should invalidate cache cleanly');
+
+  // 2. selectAllCanvasSearchResults excludes domainChild & isChild
+  const selectedIds = JSON.parse(run(`selectAllCanvasSearchResults(); JSON.stringify(Array.from(canvasSearchSelectedItemsMap.keys()));`));
+  assert.deepEqual(selectedIds, ['d1', 'd2']);
+
+  // 3. formatSearchItemMarkdownTitleWithNoteColor wraps spaces / unbalanced parens safely
+  const linkWithSpace = run(`formatSearchItemMarkdownTitleWithNoteColor({}, 'My Title', 'https://example.com/a b(c', false, false, false)`);
+  assert.equal(linkWithSpace, '[My Title](<https://example.com/a%20b(c>)');
+  const linkBalanced = run(`formatSearchItemMarkdownTitleWithNoteColor({}, 'Wiki', 'https://en.wikipedia.org/wiki/Foo_(bar)', false, false, false)`);
+  assert.equal(linkBalanced, '[Wiki](https://en.wikipedia.org/wiki/Foo_(bar))');
+
+  // 4. Double-clicking copy-url preserves dataset.origLabel even if clicked again before 1500ms timeout expires
+  assert.ok(searchSource.includes('copyBtn.dataset.origLabel'), 'search.js should persist origLabel on copyBtn.dataset');
+  assert.ok(searchSource.includes('copyBtn.__copyToastTimer'), 'search.js should clear previous copy timer on rapid repeat clicks');
+  dom.window.document.body.addEventListener('click', (e) => {
+    run(`((e) => {
+      const copyBtn = e.target.closest('.canvas-table-copy-url-btn');
+      if (copyBtn) {
+        const urlToCopy = copyBtn.getAttribute('data-url') || '';
+        if (urlToCopy) {
+          const origTextEl = copyBtn.querySelector('span');
+          if (origTextEl && !copyBtn.dataset.origLabel) copyBtn.dataset.origLabel = origTextEl.textContent || '';
+          if (copyBtn.__copyToastTimer) { clearTimeout(copyBtn.__copyToastTimer); copyBtn.__copyToastTimer = null; }
+          Promise.resolve(copySearchExportText(urlToCopy)).then((ok) => {
+            if (origTextEl) {
+              origTextEl.textContent = ok ? '已复制！' : '复制失败';
+              copyBtn.__copyToastTimer = setTimeout(() => { origTextEl.textContent = copyBtn.dataset.origLabel || ''; }, 1500);
+            }
+          });
+        }
+      }
+    })(globalThis.__lastClickEvent)`);
+  });
+  const btn = dom.window.document.querySelector('.canvas-table-copy-url-btn');
+  for (let i = 0; i < 2; i++) {
+    const evt = new dom.window.MouseEvent('click', { bubbles: true });
+    ctx.__lastClickEvent = evt;
+    btn.dispatchEvent(evt);
+    await Promise.resolve();
+    await Promise.resolve();
+  }
+  assert.equal(copiedText, 'https://example.com/copy');
+  assert.equal(btn.dataset.origLabel, '复制网址');
+  // Fire remaining active timer
+  for (const fn of Array.from(nextTimerIds.values())) fn();
+  assert.equal(btn.querySelector('span').textContent, '复制网址', 'Original label must be restored after rapid double-click');
+
+  dom.window.close();
+});
+
+test('downloadSearchExportTextFile handles early onChanged completion race without blocking 30s & create-blank-card skips tempItems', async () => {
+  const searchPath = path.resolve(__dirname, '../../../Bookmark-Canvas-main/history_html/search/search.js');
+  const searchSource = fs.readFileSync(searchPath, 'utf8');
+  const dom = new JSDOM('<!doctype html><html><body></body></html>', {
+    url: 'https://canvas-extension.test/history.html',
+    runScripts: 'outside-only',
+  });
+  const revokedUrls = [];
+  const listeners = new Set();
+  const timers = [];
+  dom.window.URL.createObjectURL = () => 'blob:mock-1';
+  dom.window.URL.revokeObjectURL = (u) => { revokedUrls.push(u); };
+  dom.window.setTimeout = (fn, ms) => {
+    const entry = { fn, ms, cleared: false };
+    timers.push(entry);
+    return entry;
+  };
+  dom.window.clearTimeout = (t) => { if (t) t.cleared = true; };
+
+  const ctx = dom.getInternalVMContext();
+  const run = code => new vm.Script(code).runInContext(ctx);
+  run(`
+    var chrome = {
+      runtime: {},
+      downloads: {
+        onChanged: {
+          addListener(fn) { __listeners.add(fn); },
+          removeListener(fn) { __listeners.delete(fn); },
+        },
+        download(_opts, cb) {
+          // Simulate fast download completing BEFORE download callback runs with downloadId=42
+          for (const fn of __listeners) {
+            fn({ id: 42, state: { current: 'complete' } });
+          }
+          cb(42);
+        },
+        search(_q, cb) { cb([]); },
+      },
+    };
+    function getCanvasExportDownloadFolder() { return ''; }
+    ${extractTopLevelBlock(searchSource, 'function downloadSearchExportTextFile(')}
+  `);
+  ctx.__listeners = listeners;
+
+  const ok = await run(`downloadSearchExportTextFile('a,b', 'test.csv', 'text/csv')`);
+  assert.equal(ok, true, 'Early onChanged complete before callback should resolve immediately as true');
+  assert.equal(listeners.size, 0, 'onChanged listener should be removed once early state resolved');
+  const revokeTimer = timers.find(t => t.ms === 500 && !t.cleared);
+  assert.ok(revokeTimer, 'Expected fast 500ms revoke timer after early completion');
+  revokeTimer.fn();
+  assert.deepEqual(revokedUrls, ['blob:mock-1']);
+
+  // Also verify create-blank-card no longer enables needTempItems in handleSearchExportAction
+  const needTempSlice = searchSource.slice(
+    searchSource.indexOf('const needTempItems = actionType'),
+    searchSource.indexOf('const context = await collectBookmarkExportTargetContext', searchSource.indexOf('const needTempItems = actionType'))
+  );
+  assert.equal(needTempSlice.includes('create-blank-card'), false, 'create-blank-card should pass needTempItems: false');
+  dom.window.close();
+});
+
+test('collectBookmarkExportTargetContext(needTempItems=false) dedups selected parent domain-group + domainChild & selectAll reuses candidate pool', async () => {
+  const searchPath = path.resolve(__dirname, '../../../Bookmark-Canvas-main/history_html/search/search.js');
+  const searchSource = fs.readFileSync(searchPath, 'utf8');
+  const dom = new JSDOM('<!doctype html><html><body></body></html>', {
+    url: 'https://canvas-extension.test/history.html',
+    runScripts: 'outside-only',
+  });
+  const ctx = dom.getInternalVMContext();
+  const run = code => new vm.Script(code).runInContext(ctx);
+  run(`
+    var currentLang = 'zh_CN';
+    var isCanvasSearchSelectionMode = true;
+    var canvasSearchExportScope = 'all';
+    var canvasSearchExportCustomCount = 15;
+    var canvasSearchTabulatorInstance = null;
+    var buildPayloadCallCount = 0;
+    var searchUiState = {
+      query: '',
+      bookmarkTypeFilter: 'domain',
+      domainGrouping: 'root',
+      resultAll: [
+        { id: 'd1', type: 'domain-group', domain: 'example.com', count: 2 },
+        { id: 'c1', type: 'bookmark-item', domainChild: true, domain: 'example.com', url: 'https://sub.example.com/a', title: 'Sub A' },
+        { id: 'd2', type: 'domain-group', domain: 'other.org', count: 1 },
+      ],
+    };
+    var canvasSearchSelectedItemsMap = new Map([
+      ['c1', searchUiState.resultAll[1]],
+      ['d1', searchUiState.resultAll[0]],
+    ]);
+    function isSearchPanelTableView() { return false; }
+    function isCanvasSearchTabulatorReady() { return false; }
+    function isCanvasSearchSelectionModeActive() { return isCanvasSearchSelectionMode; }
+    function getSearchExportScopeCount() { return null; }
+    function getCanvasSearchSelectedItemsCount() { return canvasSearchSelectedItemsMap.size; }
+    function syncCanvasSearchItemSelectionVisuals() {}
+    function updateCanvasSearchTempButtonState() {}
+    function syncCanvasSearchSelectionBar() {}
+    function getSearchResultsPanel() { return null; }
+    function showCanvasToastSafe() {}
+    function isSearchResultFolderCandidate() { return false; }
+    function isSearchResultBookmarkOrGroupEntry(r) { return !!(r && !r.domainChild && !r.isChild); }
+    async function buildDomainGroupFolderPayload() { buildPayloadCallCount++; return null; }
+    ${extractTopLevelBlock(searchSource, 'function getOrderedSelectionRawEntries(')}
+    ${extractTopLevelBlock(searchSource, 'function buildSearchExportScopeTitle(')}
+    ${extractTopLevelBlock(searchSource, 'function collectScopedGridCandidatePool(')}
+    ${extractTopLevelBlock(searchSource, 'async function collectBookmarkExportTargetContext(')}
+    ${extractTopLevelBlock(searchSource, 'function selectAllCanvasSearchResults(')}
+  `);
+
+  const visualTitles = JSON.parse(await run(`(async () => {
+    const ctxOut = await collectBookmarkExportTargetContext(null, { needTempItems: false });
+    return JSON.stringify({ titles: ctxOut.visualRows.map(r => r.domain || r.title), buildCalls: buildPayloadCallCount });
+  })()`));
+  assert.deepEqual(visualTitles.titles, ['example.com']);
+  assert.equal(visualTitles.buildCalls, 0, 'needTempItems: false must NOT invoke buildDomainGroupFolderPayload');
+
+  // Verify selectAllCanvasSearchResults picks up scoped candidate pool items ('d1', 'd2') even in domain mode
+  const allSelectedIds = JSON.parse(run(`canvasSearchSelectedItemsMap.clear(); selectAllCanvasSearchResults(); JSON.stringify(Array.from(canvasSearchSelectedItemsMap.keys()));`));
+  assert.deepEqual(allSelectedIds, ['d1', 'd2']);
+  dom.window.close();
+});
+
+test('__handleCanvasEditModeLinkClick normalizes www href cleanly and ignores prose links / non-collapsed selection; __focusTiptapTableNode handles mixed HTML+MD tables', () => {
+  const openedUrls = [];
+  runtime.window.openHyperlinkWithDefaultMode = (url) => { openedUrls.push(String(url)); };
+  const clickFn = runtime.window.__handleCanvasEditModeLinkClick;
+  assert.equal(typeof clickFn, 'function');
+
+  const doc = runtime.window.document;
+  const host = doc.createElement('div');
+  host.innerHTML = `
+    <p><a id="prose-link" href="https://prose.example">Prose</a></p>
+    <div class="canvas-md-table-live-preview">
+      <table><tbody><tr><td><a id="tbl-www" href="www.example.com/path">Www</a></td></tr></tbody></table>
+    </div>
+  `;
+  doc.body.appendChild(host);
+
+  // 1. Regular prose link in editable container is NOT hijacked (allows placing caret & editing text)
+  const proseEvt = new runtime.window.MouseEvent('click', { bubbles: true, cancelable: true });
+  Object.defineProperty(proseEvt, 'target', { value: doc.getElementById('prose-link') });
+  assert.equal(clickFn(proseEvt, { type: 'temp' }), false);
+  assert.equal(openedUrls.length, 0);
+
+  // 2. Modifier click inside preview table is ignored
+  const modEvt = new runtime.window.MouseEvent('click', { bubbles: true, cancelable: true, ctrlKey: true });
+  Object.defineProperty(modEvt, 'target', { value: doc.getElementById('tbl-www') });
+  assert.equal(clickFn(modEvt, { type: 'temp' }), false);
+
+  // 3. Normal collapsed click on www.example.com resolves to http://www.example.com/path (NOT chrome-extension://...)
+  const wwwEvt = new runtime.window.MouseEvent('click', { bubbles: true, cancelable: true });
+  Object.defineProperty(wwwEvt, 'target', { value: doc.getElementById('tbl-www') });
+  assert.equal(clickFn(wwwEvt, { type: 'temp' }), true);
+  assert.deepEqual(openedUrls, ['http://www.example.com/path']);
+  assert.equal(wwwEvt.defaultPrevented, true);
+
+  // 4. Non-collapsed text selection ignores click
+  runtime.window.getSelection = () => ({ isCollapsed: false });
+  const dragEvt = new runtime.window.MouseEvent('click', { bubbles: true, cancelable: true });
+  Object.defineProperty(dragEvt, 'target', { value: doc.getElementById('tbl-www') });
+  assert.equal(clickFn(dragEvt, { type: 'temp' }), false);
+
+  // 5. Mixed legacy HTML <table> + canvasMarkdownTable focus target indexing
+  const mixedContainer = doc.createElement('div');
+  doc.body.appendChild(mixedContainer);
+  const mixedInst = engine.create(mixedContainer, {
+    initialMarkdown: '<table><tbody><tr><th colspan="2"><p>OldHeader</p></th></tr><tr><td><p>A</p></td><td><p>B</p></td></tr></tbody></table>\n\n| M1 | M2 |\n| --- | --- |\n| x | y |',
+  });
+  instances.push(mixedInst);
+  assert.equal(runtime.window.__focusTiptapTableNode(mixedInst, { tableIndex: 0, tableRowIndex: 1, tableColIndex: 1 }), true);
+  assert.equal(mixedInst.rawEditor.state.selection.$from.node(1).type.name, 'table', 'tableIndex 0 should focus legacy HTML table, not skip to canvasMarkdownTable');
+
+  assert.equal(runtime.window.__focusTiptapTableNode(mixedInst, { tableIndex: 1, tableRowIndex: 1, tableColIndex: 1 }), true);
+  assert.equal(mixedInst.rawEditor.state.selection.$from.parent.type.name, 'canvasMarkdownTable', 'tableIndex 1 should focus second table (canvasMarkdownTable)');
 });

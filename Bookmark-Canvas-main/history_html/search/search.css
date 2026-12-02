@@ -6708,8 +6708,8 @@ html.side-panel-mode .canvas-bookmark-type-toggle.is-domain-active .canvas-bookm
 .canvas-temp-help-popover {
     position: fixed;
     z-index: 100030;
-    max-width: 380px;
-    width: 350px;
+    max-width: calc(100vw - 20px);
+    width: min(350px, calc(100vw - 20px));
     padding: 12px 14px;
     background: var(--bg-elevated, #ffffff);
     color: var(--text-primary, #1f2937);

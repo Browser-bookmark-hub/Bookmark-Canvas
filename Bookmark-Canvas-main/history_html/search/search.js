@@ -4616,20 +4616,33 @@ function setSearchExportMdHtmlColorEnabled(enabled) {
     return next;
 }
 
-function resolveSearchExportMdColorStyle(colorKey) {
+function resolveSearchExportMdColorStyle(colorKey, options = {}) {
     const key = (typeof normalizeNoteColorForSearch === 'function')
         ? normalizeNoteColorForSearch(colorKey, 'gray')
         : String(colorKey || 'gray').trim().toLowerCase();
     const entry = CANVAS_SEARCH_MD_COLOR_STYLES[key] || CANVAS_SEARCH_MD_COLOR_STYLES.gray;
+    const resolveCssColor = !options || options.resolveCssColor !== false;
     let textColor = '';
-    try {
-        if (typeof window !== 'undefined' && typeof document !== 'undefined' && document.documentElement && typeof window.getComputedStyle === 'function') {
-            const cs = window.getComputedStyle(document.documentElement);
-            const noteVar = (cs.getPropertyValue(`--search-note-text-${key}`) || '').trim();
-            const tagVar = (cs.getPropertyValue(`--tag-${key}`) || '').trim();
-            textColor = noteVar || tagVar;
-        }
-    } catch (_) { }
+    if (resolveCssColor && typeof window !== 'undefined' && typeof document !== 'undefined' && document.documentElement && typeof window.getComputedStyle === 'function') {
+        try {
+            const docEl = document.documentElement;
+            const themeKey = String((docEl.getAttribute && docEl.getAttribute('data-theme')) || 'default');
+            let cache = resolveSearchExportMdColorStyle._themeCache;
+            if (!cache || cache.docEl !== docEl || cache.themeKey !== themeKey) {
+                cache = { docEl, themeKey, map: Object.create(null) };
+                resolveSearchExportMdColorStyle._themeCache = cache;
+            }
+            if (Object.prototype.hasOwnProperty.call(cache.map, key)) {
+                textColor = cache.map[key];
+            } else {
+                const cs = window.getComputedStyle(docEl);
+                const noteVar = (cs.getPropertyValue(`--search-note-text-${key}`) || '').trim();
+                const tagVar = (cs.getPropertyValue(`--tag-${key}`) || '').trim();
+                textColor = noteVar || tagVar;
+                cache.map[key] = textColor;
+            }
+        } catch (_) { }
+    }
     return {
         text: textColor || entry.fallback,
         zh: entry.zh,
@@ -4751,6 +4764,28 @@ function saveSearchExportTableExcludedColsSet(set, scopeKey = null, formatType =
     try {
         localStorage.setItem(`${prefix}${key}`, JSON.stringify(Array.from(set)));
     } catch (_) { }
+}
+
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    window.addEventListener('storage', (e) => {
+        const key = String((e && e.key) || '');
+        if (!key) return;
+        const isSearchExportPrefKey = key === CANVAS_SEARCH_EXPORT_JSON_MODE_KEY
+            || key === CANVAS_SEARCH_EXPORT_JSON_FIELDS_KEY
+            || key === CANVAS_SEARCH_EXPORT_GRID_MD_FIELDS_KEY
+            || key === CANVAS_SEARCH_EXPORT_MD_HTML_COLOR_KEY
+            || key.startsWith(CANVAS_SEARCH_EXPORT_TABLE_EXCLUDED_COLS_PREFIX)
+            || key.startsWith(CANVAS_SEARCH_EXPORT_CSV_EXCLUDED_COLS_PREFIX);
+        if (!isSearchExportPrefKey) return;
+        try {
+            if (typeof exportConfigPopoverEl !== 'undefined'
+                && exportConfigPopoverEl
+                && exportConfigPopoverEl.classList.contains('visible')
+                && typeof renderSearchExportConfigPopoverBody === 'function') {
+                renderSearchExportConfigPopoverBody();
+            }
+        } catch (_) { }
+    });
 }
 
 function isCanvasSearchSelectionModeActive() {
@@ -4908,18 +4943,21 @@ function selectAllCanvasSearchResults() {
             ? (canvasSearchTabulatorInstance.getData('active') || [])
             : [];
         rows.forEach((r) => {
-            if (!r) return;
+            if (!r || r.domainChild || r.isChild) return;
             const id = String(r.id || (r.rawItem && r.rawItem.id) || '').trim();
             if (!id) return;
             canvasSearchSelectedItemsMap.set(id, r);
             countAdded += 1;
         });
     } else {
-        const pool = (typeof searchUiState !== 'undefined' && searchUiState && Array.isArray(searchUiState.resultAll) && searchUiState.resultAll.length > 0)
-            ? searchUiState.resultAll
-            : ((typeof searchUiState !== 'undefined' && searchUiState && Array.isArray(searchUiState.results)) ? searchUiState.results : []);
+        const pool = (typeof collectScopedGridCandidatePool === 'function')
+            ? collectScopedGridCandidatePool()
+            : (((typeof searchUiState !== 'undefined' && searchUiState && Array.isArray(searchUiState.resultAll) && searchUiState.resultAll.length > 0)
+                ? searchUiState.resultAll
+                : ((typeof searchUiState !== 'undefined' && searchUiState && Array.isArray(searchUiState.results)) ? searchUiState.results : []))
+                .filter(item => item && item.type !== 'bookmark-group-more' && !item.domainChild && !item.isChild));
         pool.forEach((item, idx) => {
-            if (!item || item.type === 'bookmark-group-more') return;
+            if (!item || item.type === 'bookmark-group-more' || item.domainChild || item.isChild) return;
             const id = String(item.id || `idx_${idx}`).trim();
             if (!id) return;
             canvasSearchSelectedItemsMap.set(id, item);
@@ -5193,15 +5231,22 @@ function toggleCanvasSearchItemSelection(itemId, itemObj = null, element = null)
     updateCanvasSearchTempButtonState();
     syncCanvasSearchSelectionBar(getSearchResultsPanel());
     if (currentTempSectionBtnTarget && tempSectionBubbleEl && tempSectionBubbleEl.classList.contains('visible')) {
-        showTempSectionBubble(currentTempSectionBtnTarget);
+        const header = tempSectionBubbleEl.querySelector('.canvas-temp-bubble-header');
+        const desiredSel = isCanvasSearchSelectionModeActive() ? '1' : '0';
+        if (header && header.getAttribute('data-selection-ui') === desiredSel && typeof syncSearchTempBubbleScopeUi === 'function') {
+            syncSearchTempBubbleScopeUi(tempSectionBubbleEl);
+        } else {
+            showTempSectionBubble(currentTempSectionBtnTarget);
+        }
     }
 }
 
 function syncCanvasSearchItemSelectionVisuals() {
     const panel = getSearchResultsPanel();
     const isSel = isCanvasSearchSelectionModeActive();
+    const hasTabulator = typeof canvasSearchTabulatorInstance !== 'undefined' && canvasSearchTabulatorInstance;
 
-    // 1. 同步网格视图卡片与表格已渲染 DOM 行
+    // 1. 同步网格视图卡片
     if (panel) {
         panel.classList.toggle('selection-mode-active', isSel);
 
@@ -5211,22 +5256,17 @@ function syncCanvasSearchItemSelectionVisuals() {
             itemEl.classList.toggle('canvas-search-item-selected', selected);
         });
 
-        panel.querySelectorAll('.tabulator-row').forEach(rowEl => {
-            let rowData = null;
-            if (typeof canvasSearchTabulatorInstance !== 'undefined' && canvasSearchTabulatorInstance) {
-                try {
-                    const r = canvasSearchTabulatorInstance.getRow(rowEl);
-                    rowData = r && typeof r.getData === 'function' ? r.getData() : null;
-                } catch (_) { }
-            }
-            const id = String((rowData && (rowData.id || (rowData.rawItem && rowData.rawItem.id))) || rowEl.getAttribute('data-id') || '').trim();
-            const selected = isSel && canvasSearchSelectedItemsMap.has(id);
-            rowEl.classList.toggle('canvas-search-row-selected', selected);
-        });
+        if (!hasTabulator) {
+            panel.querySelectorAll('.tabulator-row').forEach(rowEl => {
+                const id = String(rowEl.getAttribute('data-id') || '').trim();
+                const selected = isSel && canvasSearchSelectedItemsMap.has(id);
+                rowEl.classList.toggle('canvas-search-row-selected', selected);
+            });
+        }
     }
 
-    // 2. 同步表格模式行实例（保证虚拟滚动复用与后续布局一致）
-    if (typeof canvasSearchTabulatorInstance !== 'undefined' && canvasSearchTabulatorInstance) {
+    // 2. 单遍扫描 Tabulator 行实例，避免先全量 querySelectorAll('.tabulator-row') 再 getRows() 的双重遍历
+    if (hasTabulator) {
         try {
             const rows = canvasSearchTabulatorInstance.getRows();
             if (Array.isArray(rows)) {
@@ -5415,8 +5455,9 @@ function collectScopedGridCandidatePool() {
     return [];
 }
 
-async function collectBookmarkExportTargetContext(targetCountOverride = null) {
+async function collectBookmarkExportTargetContext(targetCountOverride = null, options = {}) {
     const isZh = (typeof currentLang !== 'undefined' ? currentLang : 'zh_CN') === 'zh_CN';
+    const needTempItems = !options || options.needTempItems !== false;
     const isSel = isCanvasSearchSelectionModeActive();
     const isTableView = typeof isSearchPanelTableView === 'function' && isSearchPanelTableView() && typeof isCanvasSearchTabulatorReady === 'function' && isCanvasSearchTabulatorReady();
     const filter = (typeof searchUiState !== 'undefined' && searchUiState && searchUiState.bookmarkTypeFilter) || '';
@@ -5429,6 +5470,43 @@ async function collectBookmarkExportTargetContext(targetCountOverride = null) {
             return { isZh, isSel, isTableView, filter, query, totalMatchedCount: 0, visualRows: [], tempItems: [], title: '' };
         }
         visualRows = getOrderedSelectionRawEntries(isTableView);
+        const selectedDomainRules = [];
+        for (const r of visualRows) {
+            if (!r) continue;
+            const norm = r.rawItem || r;
+            const isDomainGroup = norm.type === 'domain-group' || r.type === 'domain-group';
+            if (!isDomainGroup) continue;
+            const dKey = String(norm.domain || r.domain || '').trim().toLowerCase();
+            if (!dKey) continue;
+            const gLevel = norm.groupLevel || r.groupLevel || ((typeof searchUiState !== 'undefined' && searchUiState && searchUiState.domainGrouping === 'host') ? 'host' : 'root');
+            const subs = Array.isArray(r.subdomains) ? r.subdomains : (Array.isArray(norm.subdomains) ? norm.subdomains : []);
+            const subSet = new Set(subs.map(s => String(s || '').trim().toLowerCase()).filter(Boolean));
+            selectedDomainRules.push({ domain: dKey, groupLevel: gLevel, subSet });
+        }
+        if (selectedDomainRules.length > 0 && visualRows.length > 1) {
+            const isRowCoveredBySelectedDomain = (entry) => {
+                if (!entry) return false;
+                const norm = entry.rawItem || entry;
+                if (norm.type === 'domain-group' || entry.type === 'domain-group') return false;
+                const entryDomain = String(entry.domain || norm.domain || '').trim().toLowerCase();
+                let entryHost = String(entry.domainHost || norm.host || '').trim().toLowerCase();
+                if (!entryHost) {
+                    const u = String(entry.url || norm.url || '').trim();
+                    if (u) {
+                        try { entryHost = new URL(u).hostname.toLowerCase(); } catch (_) { }
+                    }
+                }
+                for (const rule of selectedDomainRules) {
+                    if (entryDomain && entryDomain === rule.domain) return true;
+                    if (entryHost) {
+                        if (entryHost === rule.domain || rule.subSet.has(entryHost)) return true;
+                        if (rule.groupLevel !== 'host' && entryHost.endsWith('.' + rule.domain)) return true;
+                    }
+                }
+                return false;
+            };
+            visualRows = visualRows.filter((entry) => !isRowCoveredBySelectedDomain(entry));
+        }
         if (isTableView) {
             const activeRows = (canvasSearchTabulatorInstance && typeof canvasSearchTabulatorInstance.getData === 'function')
                 ? (canvasSearchTabulatorInstance.getData('active') || [])
@@ -5474,6 +5552,27 @@ async function collectBookmarkExportTargetContext(targetCountOverride = null) {
             metaSourceMap.set(target, metaEntry);
         }
     };
+
+    if (!needTempItems) {
+        const approxTotalCount = visualRows.reduce((acc, r) => {
+            const raw = (r && r.rawItem) || r;
+            const c = Number((r && r.count) || (raw && raw.count) || 1);
+            return acc + (Number.isFinite(c) && c > 0 ? c : 1);
+        }, 0);
+        const title = buildSearchExportScopeTitle(visualRows.length, approxTotalCount);
+        return {
+            isZh,
+            isSel,
+            isTableView,
+            filter,
+            query,
+            totalMatchedCount,
+            visualRows,
+            tempItems,
+            metaSourceMap,
+            title
+        };
+    }
 
     if (isSel) {
         const domainPayloadByIndex = new Map();
@@ -5707,7 +5806,7 @@ function extractSearchItemTagsSummary(entry, options = {}) {
         if (!seen.has(key)) {
             seen.add(key);
             const rawColor = (typeof t === 'object' && t.color) ? t.color : '';
-            const style = resolveSearchExportMdColorStyle(rawColor || 'gray');
+            const style = resolveSearchExportMdColorStyle(rawColor || 'gray', { resolveCssColor: useHtmlColor });
             const colorLabel = isZh ? style.zh : style.en;
             if (useHtmlColor) {
                 merged.push(`<span style="color:${style.text};">${escapeHtml(tagToken)}</span>`);
@@ -5742,7 +5841,7 @@ function extractSearchItemNotesSummary(entry, options = {}) {
     const seen = new Set();
     const out = [];
     const formatNote = (txt, colorKey) => {
-        const style = resolveSearchExportMdColorStyle(colorKey || NOTE_COLOR_DEFAULT);
+        const style = resolveSearchExportMdColorStyle(colorKey || NOTE_COLOR_DEFAULT, { resolveCssColor: useHtmlColor });
         if (useHtmlColor) {
             return `<span style="color:${style.text};">${escapeHtml(txt)}</span>`;
         }
@@ -5791,7 +5890,23 @@ function formatSearchItemMarkdownTitleWithNoteColor(entry, safeTitle, url, isFol
         return isListMode ? `**${styledTitle}**` : styledTitle;
     }
     if (url) {
-        return `[${styledTitle}](${url})`;
+        let dest = String(url);
+        let parenDepth = 0;
+        let unbalancedParens = false;
+        for (let i = 0; i < dest.length; i++) {
+            const ch = dest[i];
+            if (ch === '(') parenDepth++;
+            else if (ch === ')') {
+                parenDepth--;
+                if (parenDepth < 0) { unbalancedParens = true; break; }
+            }
+        }
+        if (parenDepth !== 0) unbalancedParens = true;
+        if (/[\s<>]/.test(dest) || unbalancedParens) {
+            const safeDest = dest.replace(/\s+/g, '%20').replace(/([<>\\])/g, '\\$1');
+            return `[${styledTitle}](<${safeDest}>)`;
+        }
+        return `[${styledTitle}](${dest})`;
     }
     return styledTitle;
 }
@@ -5978,11 +6093,11 @@ function formatTableRowCellPlainText(rowData, field, isZh, options = {}) {
         case 'note':
             return extractSearchItemNotesSummary(rowData, { htmlColor: useHtmlColor, isZh }) || '-';
         case 'dateAdded': {
-            const snap = extractSearchItemMetadataSnapshot(rowData);
+            const snap = (options && options.metaSnapshot) || extractSearchItemMetadataSnapshot(rowData);
             return snap.dateAddedText || '-';
         }
         case 'lastVisitTime': {
-            const snap = extractSearchItemMetadataSnapshot(rowData);
+            const snap = (options && options.metaSnapshot) || extractSearchItemMetadataSnapshot(rowData);
             return snap.lastVisitTimeText || '-';
         }
         case 'visitCount': {
@@ -6009,11 +6124,13 @@ function buildSearchTableMarkdown(visualRows, isZh, options = {}) {
 
     const rows = Array.isArray(visualRows) ? visualRows : [];
     const useHtmlColor = (options && options.htmlColor !== undefined) ? !!options.htmlColor : getSearchExportMdHtmlColorEnabled();
+    const needsMeta = cols.some(c => c.field === 'dateAdded' || c.field === 'lastVisitTime');
     const headerLines = buildSearchMarkdownHeaderLines(options, isZh, rows.length);
     const headerLine = `| ${cols.map(c => escapeMarkdownTableCellText(c.title)).join(' | ')} |`;
     const sepLine = `| ${cols.map(() => '---').join(' | ')} |`;
     const bodyLines = rows.map((row) => {
-        return `| ${cols.map(c => escapeMarkdownTableCellText(formatTableRowCellPlainText(row, c.field, isZh, { htmlColor: useHtmlColor }))).join(' | ')} |`;
+        const metaSnapshot = needsMeta ? extractSearchItemMetadataSnapshot(row) : null;
+        return `| ${cols.map(c => escapeMarkdownTableCellText(formatTableRowCellPlainText(row, c.field, isZh, { htmlColor: useHtmlColor, metaSnapshot }))).join(' | ')} |`;
     });
     return [...headerLines, headerLine, sepLine, ...bodyLines].join('\n');
 }
@@ -6042,7 +6159,7 @@ function extractSearchItemNoteColorsSummary(entry, isZh) {
         const cleanTxt = String(txt || '').replace(/\r?\n+/g, ' ').trim();
         if (!cleanTxt || seenNotes.has(cleanTxt)) return;
         seenNotes.add(cleanTxt);
-        const style = resolveSearchExportMdColorStyle(colorKey || NOTE_COLOR_DEFAULT);
+        const style = resolveSearchExportMdColorStyle(colorKey || NOTE_COLOR_DEFAULT, { resolveCssColor: false });
         const label = isZh ? style.zh : style.en;
         if (label) out.push(label);
     };
@@ -6070,7 +6187,7 @@ function extractSearchItemNoteColorsSummary(entry, isZh) {
     return out.join(' ; ');
 }
 
-function formatTableRowCellCsvText(rowData, field, isZh) {
+function formatTableRowCellCsvText(rowData, field, isZh, options = {}) {
     if (!rowData || !field) return '';
     const raw = rowData.rawItem || rowData;
     const isDomain = rowData.type === 'domain-group' || (raw && raw.type === 'domain-group');
@@ -6088,7 +6205,7 @@ function formatTableRowCellCsvText(rowData, field, isZh) {
         case 'noteColor':
             return extractSearchItemNoteColorsSummary(rowData, isZh);
         default: {
-            const val = formatTableRowCellPlainText(rowData, field, isZh, { htmlColor: false });
+            const val = formatTableRowCellPlainText(rowData, field, isZh, { htmlColor: false, metaSnapshot: options && options.metaSnapshot });
             return val === '-' ? '' : val;
         }
     }
@@ -6121,9 +6238,11 @@ function buildSearchTableCsv(visualRows, isZh) {
         }
     });
 
+    const needsMeta = cols.some(c => c.field === 'dateAdded' || c.field === 'lastVisitTime');
     const headerLine = cols.map(c => escapeCsvCellText(c.title)).join(',');
     const bodyLines = rows.map((row) => {
-        return cols.map(c => escapeCsvCellText(formatTableRowCellCsvText(row, c.field, isZh))).join(',');
+        const metaSnapshot = needsMeta ? extractSearchItemMetadataSnapshot(row) : null;
+        return cols.map(c => escapeCsvCellText(formatTableRowCellCsvText(row, c.field, isZh, { metaSnapshot }))).join(',');
     });
     return [headerLine, ...bodyLines].join('\r\n');
 }
@@ -6493,22 +6612,108 @@ function downloadSearchExportTextFile(content, filename, mimeType = 'text/plain;
     const targetPath = exportFolder ? `${exportFolder.replace(/\/+$/, '')}/${filename}` : filename;
 
     if (typeof chrome !== 'undefined' && chrome.downloads && typeof chrome.downloads.download === 'function') {
-        chrome.downloads.download({
-            url,
-            filename: targetPath,
-            saveAs: false,
-            conflictAction: 'uniquify'
-        }, () => {
-            if (chrome.runtime && chrome.runtime.lastError) {
-                triggerAnchor();
+        return new Promise((resolve) => {
+            let resolvedDispatch = false;
+            let trackedDownloadId = null;
+            let blobFinalized = false;
+            let safetyTimer = null;
+            const earlyStates = new Map();
+
+            const settleDispatch = (ok) => {
+                if (resolvedDispatch) return;
+                resolvedDispatch = true;
+                resolve(ok);
+            };
+            const finalizeBlobCleanup = (revokeDelayMs = 500) => {
+                if (blobFinalized) return;
+                blobFinalized = true;
+                if (safetyTimer) {
+                    clearTimeout(safetyTimer);
+                    safetyTimer = null;
+                }
+                if (chrome.downloads && chrome.downloads.onChanged && typeof chrome.downloads.onChanged.removeListener === 'function') {
+                    try { chrome.downloads.onChanged.removeListener(onChanged); } catch (_) { }
+                }
+                if (revokeDelayMs > 0) {
+                    setTimeout(() => { try { URL.revokeObjectURL(url); } catch (_) { } }, revokeDelayMs);
+                } else {
+                    try { URL.revokeObjectURL(url); } catch (_) { }
+                }
+            };
+            const onChanged = (delta) => {
+                if (!delta || typeof delta.id !== 'number' || !delta.state) return;
+                const nextState = delta.state.current;
+                if (nextState !== 'complete' && nextState !== 'interrupted') return;
+                if (trackedDownloadId == null) {
+                    earlyStates.set(delta.id, nextState);
+                    return;
+                }
+                if (delta.id === trackedDownloadId) {
+                    finalizeBlobCleanup(500);
+                }
+            };
+            if (chrome.downloads.onChanged && typeof chrome.downloads.onChanged.addListener === 'function') {
+                chrome.downloads.onChanged.addListener(onChanged);
             }
-            setTimeout(() => URL.revokeObjectURL(url), 10000);
+            // 最长保留 5 分钟供用户在 Save As 对话框选择路径；完成后会提前释放
+            safetyTimer = setTimeout(() => finalizeBlobCleanup(0), 300000);
+
+            try {
+                chrome.downloads.download({
+                    url,
+                    filename: targetPath,
+                    saveAs: false,
+                    conflictAction: 'uniquify'
+                }, (downloadId) => {
+                    if (chrome.runtime && chrome.runtime.lastError) {
+                        triggerAnchor();
+                        finalizeBlobCleanup(10000);
+                        settleDispatch(true);
+                        return;
+                    }
+                    if (!downloadId) {
+                        finalizeBlobCleanup(1000);
+                        settleDispatch(false);
+                        return;
+                    }
+                    trackedDownloadId = downloadId;
+                    const earlyState = earlyStates.get(downloadId);
+                    if (earlyState) {
+                        finalizeBlobCleanup(500);
+                        settleDispatch(earlyState === 'complete');
+                        return;
+                    }
+                    // 兜底核对：防止在 onChanged 注册前已结束的极快下载未触发后续事件
+                    if (typeof chrome.downloads.search === 'function') {
+                        try {
+                            chrome.downloads.search({ id: downloadId }, (items) => {
+                                const state = items && items[0] && items[0].state;
+                                if (state === 'complete' || state === 'interrupted') {
+                                    finalizeBlobCleanup(500);
+                                    settleDispatch(state === 'complete');
+                                    return;
+                                }
+                                settleDispatch(true);
+                            });
+                            return;
+                        } catch (_) { }
+                    }
+                    if (!chrome.downloads.onChanged || typeof chrome.downloads.onChanged.addListener !== 'function') {
+                        finalizeBlobCleanup(10000);
+                    }
+                    settleDispatch(true);
+                });
+            } catch (_) {
+                triggerAnchor();
+                finalizeBlobCleanup(10000);
+                settleDispatch(true);
+            }
         });
-        return;
     }
 
     triggerAnchor();
-    setTimeout(() => URL.revokeObjectURL(url), 10000);
+    setTimeout(() => { try { URL.revokeObjectURL(url); } catch (_) { } }, 10000);
+    return Promise.resolve(true);
 }
 
 async function locateNewlyCreatedMdNode(nodeId) {
@@ -6607,173 +6812,200 @@ async function locateNewlyCreatedMdNode(nodeId) {
     return located;
 }
 
+let isSearchExportActionInProgress = false;
+
 async function handleSearchExportAction(actionType) {
-    const isZh = (typeof currentLang !== 'undefined' ? currentLang : 'zh_CN') === 'zh_CN';
-    const isSel = isCanvasSearchSelectionModeActive();
+    if (isSearchExportActionInProgress) return;
+    isSearchExportActionInProgress = true;
+    try {
+        const isZh = (typeof currentLang !== 'undefined' ? currentLang : 'zh_CN') === 'zh_CN';
+        const isSel = isCanvasSearchSelectionModeActive();
 
-    if (isSel && !canvasSearchSelectedItemsMap.size) {
-        showCanvasToastSafe(isZh ? '请先点击条目进行勾选' : 'Please select items first', 'warning', 1800);
-        return;
-    }
-
-    const context = await collectBookmarkExportTargetContext();
-    if (!context.visualRows.length || !context.tempItems.length) {
-        showCanvasToastSafe(isZh ? '没有可用的搜索结果' : 'No available search results', 'warning', 1800);
-        return;
-    }
-
-    if (actionType === 'create-special') {
-        hideSearchExportConfigPopover();
-        hideTempSectionBubble(true);
-        hideSearchResultsPanel();
-        if (isSel) exitCanvasSearchSelectionMode({ silent: true });
-        await createTempSectionFromSearchResults(context.tempItems, context.title);
-        return;
-    }
-
-    if (actionType === 'create-blank-card') {
-        if (!window.CanvasModule || typeof window.CanvasModule.createMdNode !== 'function') {
-            showCanvasToastSafe(isZh ? '空白栏目功能不可用' : 'Blank card unavailable', 'warning', 1800);
+        if (isSel && !canvasSearchSelectedItemsMap.size) {
+            showCanvasToastSafe(isZh ? '请先点击条目进行勾选' : 'Please select items first', 'warning', 1800);
             return;
         }
-        const mdExportOptions = {
-            query: context.query,
-            totalMatchedCount: context.totalMatchedCount,
-            isSel: context.isSel
-        };
-        const mdBody = context.isTableView
-            ? buildSearchTableMarkdown(context.visualRows, isZh, mdExportOptions)
-            : buildSearchGridMarkdownList(context.visualRows, isZh, mdExportOptions);
-        if (!mdBody.trim()) {
-            showCanvasToastSafe(isZh ? '没有可写入的 Markdown 内容' : 'No Markdown content to create card', 'warning', 1800);
+
+        const needTempItems = actionType === 'create-special'
+            || actionType === 'copy-json'
+            || actionType === 'export-json';
+        const context = await collectBookmarkExportTargetContext(null, { needTempItems });
+        if (!context.visualRows.length || (needTempItems && !context.tempItems.length)) {
+            showCanvasToastSafe(isZh ? '没有可用的搜索结果' : 'No available search results', 'warning', 1800);
             return;
         }
-        const markdown = `## ${context.title}\n\n${mdBody}`;
-        const blankSize = (typeof window.CanvasModule.getBlankNodeDefaultSize === 'function')
-            ? window.CanvasModule.getBlankNodeDefaultSize()
-            : { width: 320, height: 220 };
-        let targetW = blankSize.width || 320;
-        let targetH = blankSize.height || 220;
-        if (context.isTableView) {
-            const visibleCols = getActiveTableExportDataColumns().filter(c => !getSearchExportTableExcludedColsSet(null, 'md').has(c.field));
-            const colCount = visibleCols.length || getActiveTableExportDataColumns().length || 4;
-            targetW = Math.min(680, Math.max(targetW, colCount * 115));
-            targetH = Math.min(460, Math.max(targetH, 130 + context.visualRows.length * 36));
-        }
-        const pos = getCanvasViewportCenterForTemp(targetW, targetH);
 
-        hideSearchExportConfigPopover();
-        hideTempSectionBubble(true);
-        hideSearchResultsPanel();
-        if (isSel) exitCanvasSearchSelectionMode({ silent: true });
-
-        const createdId = await window.CanvasModule.createMdNode(pos.x, pos.y, markdown, context.isTableView ? { width: targetW, height: targetH } : undefined);
-        if (createdId) {
-            await locateNewlyCreatedMdNode(createdId);
-            showCanvasToastSafe(
-                isZh ? `已生成并定位空白栏目（${context.visualRows.length} 项）` : `Created and located blank card (${context.visualRows.length} items)`,
-                'success',
-                2400
-            );
-        }
-        return;
-    }
-
-    if (actionType === 'copy-json' || actionType === 'export-json') {
-        showCanvasToastSafe(isZh ? '正在整理 JSON…' : 'Preparing JSON…', 'info', 1200);
-        const protocolObj = await buildSearchExportJsonProtocol(context);
-        const jsonText = JSON.stringify(protocolObj, null, 2);
-        const isRich = getSearchExportJsonMode() === 'rich';
-        hideSearchExportConfigPopover();
-        hideTempSectionBubble(true);
-
-        if (actionType === 'copy-json') {
-            const ok = await copySearchExportText(jsonText);
-            showCanvasToastSafe(
-                ok
-                    ? (isZh ? `已复制 JSON（${isRich ? '含搜索详情' : '默认导出格式'} · ${context.visualRows.length} 项）` : `Copied JSON (${context.visualRows.length} items)`)
-                    : (isZh ? '复制到剪贴板失败' : 'Copy failed'),
-                ok ? 'success' : 'error',
-                2200
-            );
-        } else {
-            const filename = `bookmark-canvas-search-${formatSearchExportTimestampForFilename()}.json`;
-            downloadSearchExportTextFile(jsonText, filename, 'application/json;charset=utf-8');
-            showCanvasToastSafe(
-                isZh ? `已导出 ${filename}（${isRich ? '含搜索详情' : '默认导出格式'}）` : `Exported ${filename}`,
-                'success',
-                2200
-            );
-        }
-        return;
-    }
-
-    if (actionType === 'copy-md' || actionType === 'export-md') {
-        const mdExportOptions = {
-            query: context.query,
-            totalMatchedCount: context.totalMatchedCount,
-            isSel: context.isSel
-        };
-        const mdText = context.isTableView
-            ? buildSearchTableMarkdown(context.visualRows, isZh, mdExportOptions)
-            : buildSearchGridMarkdownList(context.visualRows, isZh, mdExportOptions);
-        if (!mdText.trim()) {
-            showCanvasToastSafe(isZh ? '没有可导出的 Markdown 内容' : 'No Markdown content', 'warning', 1800);
+        if (actionType === 'create-special') {
+            hideSearchExportConfigPopover();
+            hideTempSectionBubble(true);
+            hideSearchResultsPanel();
+            if (isSel) exitCanvasSearchSelectionMode({ silent: true });
+            await createTempSectionFromSearchResults(context.tempItems, context.title);
             return;
         }
-        hideSearchExportConfigPopover();
-        hideTempSectionBubble(true);
 
-        const formatName = context.isTableView ? (isZh ? 'Markdown 表格' : 'Markdown table') : (isZh ? 'Markdown 清单' : 'Markdown list');
-        if (actionType === 'copy-md') {
-            const ok = await copySearchExportText(mdText);
-            showCanvasToastSafe(
-                ok
-                    ? (isZh ? `已复制${formatName}（${context.visualRows.length} 项）` : `Copied ${formatName} (${context.visualRows.length})`)
-                    : (isZh ? '复制到剪贴板失败' : 'Copy failed'),
-                ok ? 'success' : 'error',
-                2200
-            );
-        } else {
-            const filename = `bookmark-canvas-search-${formatSearchExportTimestampForFilename()}.md`;
-            downloadSearchExportTextFile(mdText, filename, 'text/markdown;charset=utf-8');
-            showCanvasToastSafe(
-                isZh ? `已导出 ${filename}（${formatName}）` : `Exported ${filename}`,
-                'success',
-                2200
-            );
-        }
-        return;
-    }
+        if (actionType === 'create-blank-card') {
+            if (!window.CanvasModule || typeof window.CanvasModule.createMdNode !== 'function') {
+                showCanvasToastSafe(isZh ? '空白栏目功能不可用' : 'Blank card unavailable', 'warning', 1800);
+                return;
+            }
+            if (context.isTableView && context.visualRows.length >= 300) {
+                showCanvasToastSafe(
+                    isZh
+                        ? `表格行数过多（${context.visualRows.length} 行，上限 299 行），建议使用「前15 / 前50 / 自定数量 / 勾选」或直接导出 Markdown / CSV 文件`
+                        : `Too many table rows (${context.visualRows.length}, limit 299). Use Top 15 / 50 / Custom / Select or export Markdown / CSV.`,
+                    'warning',
+                    3200
+                );
+                return;
+            }
+            const mdExportOptions = {
+                query: context.query,
+                totalMatchedCount: context.totalMatchedCount,
+                isSel: context.isSel
+            };
+            const mdBody = context.isTableView
+                ? buildSearchTableMarkdown(context.visualRows, isZh, mdExportOptions)
+                : buildSearchGridMarkdownList(context.visualRows, isZh, mdExportOptions);
+            if (!mdBody.trim()) {
+                showCanvasToastSafe(isZh ? '没有可写入的 Markdown 内容' : 'No Markdown content to create card', 'warning', 1800);
+                return;
+            }
+            const markdown = `## ${context.title}\n\n${mdBody}`;
+            const blankSize = (typeof window.CanvasModule.getBlankNodeDefaultSize === 'function')
+                ? window.CanvasModule.getBlankNodeDefaultSize()
+                : { width: 320, height: 220 };
+            let targetW = blankSize.width || 320;
+            let targetH = blankSize.height || 220;
+            if (context.isTableView) {
+                const visibleCols = getActiveTableExportDataColumns().filter(c => !getSearchExportTableExcludedColsSet(null, 'md').has(c.field));
+                const colCount = visibleCols.length || getActiveTableExportDataColumns().length || 4;
+                targetW = Math.min(680, Math.max(targetW, colCount * 115));
+                targetH = Math.min(460, Math.max(targetH, 130 + context.visualRows.length * 36));
+            }
+            const pos = getCanvasViewportCenterForTemp(targetW, targetH);
 
-    if (actionType === 'copy-csv' || actionType === 'export-csv') {
-        const csvText = buildSearchTableCsv(context.visualRows, isZh);
-        if (!csvText.trim()) {
-            showCanvasToastSafe(isZh ? '没有可导出的 CSV 内容' : 'No CSV content', 'warning', 1800);
+            hideSearchExportConfigPopover();
+            hideTempSectionBubble(true);
+            hideSearchResultsPanel();
+            if (isSel) exitCanvasSearchSelectionMode({ silent: true });
+
+            const createdId = await window.CanvasModule.createMdNode(pos.x, pos.y, markdown, context.isTableView ? { width: targetW, height: targetH } : undefined);
+            if (createdId) {
+                await locateNewlyCreatedMdNode(createdId);
+                showCanvasToastSafe(
+                    isZh ? `已生成并定位空白栏目（${context.visualRows.length} 项）` : `Created and located blank card (${context.visualRows.length} items)`,
+                    'success',
+                    2400
+                );
+            }
             return;
         }
-        hideSearchExportConfigPopover();
-        hideTempSectionBubble(true);
 
-        const formatName = isZh ? 'CSV 表格' : 'CSV table';
-        if (actionType === 'copy-csv') {
-            const ok = await copySearchExportText(csvText);
-            showCanvasToastSafe(
-                ok
-                    ? (isZh ? `已复制${formatName}（${context.visualRows.length} 项）` : `Copied ${formatName} (${context.visualRows.length})`)
-                    : (isZh ? '复制到剪贴板失败' : 'Copy failed'),
-                ok ? 'success' : 'error',
-                2200
-            );
-        } else {
-            const filename = `bookmark-canvas-search-${formatSearchExportTimestampForFilename()}.csv`;
-            downloadSearchExportTextFile(`\uFEFF${csvText}`, filename, 'text/csv;charset=utf-8');
-            showCanvasToastSafe(
-                isZh ? `已导出 ${filename}（${formatName}）` : `Exported ${filename}`,
-                'success',
-                2200
-            );
+        if (actionType === 'copy-json' || actionType === 'export-json') {
+            showCanvasToastSafe(isZh ? '正在整理 JSON…' : 'Preparing JSON…', 'info', 1200);
+            const protocolObj = await buildSearchExportJsonProtocol(context);
+            const jsonText = JSON.stringify(protocolObj, null, 2);
+            const isRich = getSearchExportJsonMode() === 'rich';
+            hideSearchExportConfigPopover();
+            hideTempSectionBubble(true);
+
+            if (actionType === 'copy-json') {
+                const ok = await copySearchExportText(jsonText);
+                showCanvasToastSafe(
+                    ok
+                        ? (isZh ? `已复制 JSON（${isRich ? '含搜索详情' : '默认导出格式'} · ${context.visualRows.length} 项）` : `Copied JSON (${context.visualRows.length} items)`)
+                        : (isZh ? '复制到剪贴板失败' : 'Copy failed'),
+                    ok ? 'success' : 'error',
+                    2200
+                );
+            } else {
+                const filename = `bookmark-canvas-search-${formatSearchExportTimestampForFilename()}.json`;
+                const downloaded = await downloadSearchExportTextFile(jsonText, filename, 'application/json;charset=utf-8');
+                showCanvasToastSafe(
+                    downloaded !== false
+                        ? (isZh ? `已导出 ${filename}（${isRich ? '含搜索详情' : '默认导出格式'}）` : `Exported ${filename}`)
+                        : (isZh ? '导出已取消或失败' : 'Export cancelled or failed'),
+                    downloaded !== false ? 'success' : 'warning',
+                    2200
+                );
+            }
+            return;
         }
+
+        if (actionType === 'copy-md' || actionType === 'export-md') {
+            const mdExportOptions = {
+                query: context.query,
+                totalMatchedCount: context.totalMatchedCount,
+                isSel: context.isSel
+            };
+            const mdText = context.isTableView
+                ? buildSearchTableMarkdown(context.visualRows, isZh, mdExportOptions)
+                : buildSearchGridMarkdownList(context.visualRows, isZh, mdExportOptions);
+            if (!mdText.trim()) {
+                showCanvasToastSafe(isZh ? '没有可导出的 Markdown 内容' : 'No Markdown content', 'warning', 1800);
+                return;
+            }
+            hideSearchExportConfigPopover();
+            hideTempSectionBubble(true);
+
+            const formatName = context.isTableView ? (isZh ? 'Markdown 表格' : 'Markdown table') : (isZh ? 'Markdown 清单' : 'Markdown list');
+            if (actionType === 'copy-md') {
+                const ok = await copySearchExportText(mdText);
+                showCanvasToastSafe(
+                    ok
+                        ? (isZh ? `已复制${formatName}（${context.visualRows.length} 项）` : `Copied ${formatName} (${context.visualRows.length})`)
+                        : (isZh ? '复制到剪贴板失败' : 'Copy failed'),
+                    ok ? 'success' : 'error',
+                    2200
+                );
+            } else {
+                const filename = `bookmark-canvas-search-${formatSearchExportTimestampForFilename()}.md`;
+                const downloaded = await downloadSearchExportTextFile(mdText, filename, 'text/markdown;charset=utf-8');
+                showCanvasToastSafe(
+                    downloaded !== false
+                        ? (isZh ? `已导出 ${filename}（${formatName}）` : `Exported ${filename}`)
+                        : (isZh ? '导出已取消或失败' : 'Export cancelled or failed'),
+                    downloaded !== false ? 'success' : 'warning',
+                    2200
+                );
+            }
+            return;
+        }
+
+        if (actionType === 'copy-csv' || actionType === 'export-csv') {
+            const csvText = buildSearchTableCsv(context.visualRows, isZh);
+            if (!csvText.trim()) {
+                showCanvasToastSafe(isZh ? '没有可导出的 CSV 内容' : 'No CSV content', 'warning', 1800);
+                return;
+            }
+            hideSearchExportConfigPopover();
+            hideTempSectionBubble(true);
+
+            const formatName = isZh ? 'CSV 表格' : 'CSV table';
+            if (actionType === 'copy-csv') {
+                const ok = await copySearchExportText(csvText);
+                showCanvasToastSafe(
+                    ok
+                        ? (isZh ? `已复制${formatName}（${context.visualRows.length} 项）` : `Copied ${formatName} (${context.visualRows.length})`)
+                        : (isZh ? '复制到剪贴板失败' : 'Copy failed'),
+                    ok ? 'success' : 'error',
+                    2200
+                );
+            } else {
+                const filename = `bookmark-canvas-search-${formatSearchExportTimestampForFilename()}.csv`;
+                const downloaded = await downloadSearchExportTextFile(`\uFEFF${csvText}`, filename, 'text/csv;charset=utf-8');
+                showCanvasToastSafe(
+                    downloaded !== false
+                        ? (isZh ? `已导出 ${filename}（${formatName}）` : `Exported ${filename}`)
+                        : (isZh ? '导出已取消或失败' : 'Export cancelled or failed'),
+                    downloaded !== false ? 'success' : 'warning',
+                    2200
+                );
+            }
+        }
+    } finally {
+        isSearchExportActionInProgress = false;
     }
 }
 
@@ -7470,9 +7702,16 @@ function getSearchTempBubbleScopeBadgeText(isZh, isSel) {
         return isZh ? `自定 (${n})` : `Custom (${n})`;
     }
     let visibleAll = 0;
-    if (typeof collectScopedGridCandidatePool === 'function') {
+    const isTableView = typeof isSearchPanelTableView === 'function' && isSearchPanelTableView() && typeof isCanvasSearchTabulatorReady === 'function' && isCanvasSearchTabulatorReady();
+    if (isTableView && typeof canvasSearchTabulatorInstance !== 'undefined' && canvasSearchTabulatorInstance && typeof canvasSearchTabulatorInstance.getData === 'function') {
+        const activeRows = canvasSearchTabulatorInstance.getData('active');
+        if (Array.isArray(activeRows) && activeRows.length > 0) {
+            visibleAll = activeRows.length;
+        }
+    }
+    if (!visibleAll && typeof collectScopedGridCandidatePool === 'function') {
         visibleAll = collectScopedGridCandidatePool().length;
-    } else if (typeof searchUiState !== 'undefined' && searchUiState && Array.isArray(searchUiState.resultAll)) {
+    } else if (!visibleAll && typeof searchUiState !== 'undefined' && searchUiState && Array.isArray(searchUiState.resultAll)) {
         visibleAll = searchUiState.resultAll.filter(r => r && !r.domainChild && !r.isChild && (r.type === 'bookmark-group' || r.type === 'bookmark-item' || r.type === 'domain-group')).length;
     }
     return isZh ? (visibleAll ? `全部 (${visibleAll})` : '全部') : (visibleAll ? `All (${visibleAll})` : 'All');
@@ -7517,7 +7756,7 @@ function showTempSectionBubble(targetBtn, options = {}) {
     const mdLabelText = isTableView ? (isZh ? 'Markdown 表格' : 'Markdown Table') : (isZh ? 'Markdown 清单' : 'Markdown List');
 
     bubble.innerHTML = `
-        <div class="canvas-temp-bubble-header">
+        <div class="canvas-temp-bubble-header" data-selection-ui="${isSel ? '1' : '0'}">
             <div class="canvas-temp-bubble-header-left">
                 <span class="canvas-temp-bubble-icon" aria-hidden="true"><i class="fas fa-file-export"></i></span>
                 <span class="canvas-temp-bubble-title">${escapeHtml(titleText)}</span>
@@ -8648,20 +8887,24 @@ function getOrCreateGridDetailsBubble() {
                     e.preventDefault();
                     e.stopPropagation();
                     const urlToCopy = copyBtn.getAttribute('data-url') || '';
-                    if (urlToCopy && navigator.clipboard) {
-                        navigator.clipboard.writeText(urlToCopy).then(() => {
-                            const origText = copyBtn.querySelector('span');
-                            if (origText) {
-                                const old = origText.textContent;
-                                origText.textContent = (typeof currentLang !== 'undefined' && currentLang === 'zh_CN') ? '已复制！' : 'Copied!';
-                                setTimeout(() => { origText.textContent = old; }, 1500);
-                            }
-                        }).catch(() => {
-                            const origText = copyBtn.querySelector('span');
-                            if (origText) {
-                                const old = origText.textContent;
-                                origText.textContent = (typeof currentLang !== 'undefined' && currentLang === 'zh_CN') ? '复制失败' : 'Copy failed';
-                                setTimeout(() => { origText.textContent = old; }, 1500);
+                    if (urlToCopy) {
+                        const origTextEl = copyBtn.querySelector('span');
+                        if (origTextEl && !copyBtn.dataset.origLabel) {
+                            copyBtn.dataset.origLabel = origTextEl.textContent || '';
+                        }
+                        if (copyBtn.__copyToastTimer) {
+                            clearTimeout(copyBtn.__copyToastTimer);
+                            copyBtn.__copyToastTimer = null;
+                        }
+                        Promise.resolve(copySearchExportText(urlToCopy)).then((ok) => {
+                            if (origTextEl) {
+                                origTextEl.textContent = ok
+                                    ? ((typeof currentLang !== 'undefined' && currentLang === 'zh_CN') ? '已复制！' : 'Copied!')
+                                    : ((typeof currentLang !== 'undefined' && currentLang === 'zh_CN') ? '复制失败' : 'Copy failed');
+                                copyBtn.__copyToastTimer = setTimeout(() => {
+                                    origTextEl.textContent = copyBtn.dataset.origLabel || '';
+                                    copyBtn.__copyToastTimer = null;
+                                }, 1500);
                             }
                         });
                     }

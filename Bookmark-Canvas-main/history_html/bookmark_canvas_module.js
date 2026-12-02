@@ -15024,6 +15024,7 @@ function __renderMdNodeImpl(node, options = {}) {
         const alignTitle = lang === 'en' ? 'Alignment' : '对齐';
         const listTitle = lang === 'en' ? 'List' : '列表';
         const quoteTitle = lang === 'en' ? 'Quote' : '引用';
+        const tableTitle = lang === 'en' ? 'Insert table' : '插入表格';
         const toolbarFontColor = currentFontColor || '#2DC26B';
 
         pop.innerHTML = `
@@ -15045,6 +15046,7 @@ function __renderMdNodeImpl(node, options = {}) {
                 <span class="md-format-sep"></span>
                 <button class="md-format-btn md-format-list-btn" data-action="md-list-toggle" title="${listTitle}"><i class="fas fa-list"></i></button>
                 <button class="md-format-btn" data-action="md-insert-quote" title="${quoteTitle}"><i class="fas fa-quote-left"></i></button>
+                <button class="md-format-btn" data-action="md-insert-table" title="${tableTitle}" aria-label="${tableTitle}"><i class="fas fa-table" aria-hidden="true"></i></button>
                 <button type="button" class="md-format-btn md-format-help-btn" data-action="md-editing-help" title="${lang === 'en' ? 'Editing help' : '编辑说明'}" aria-label="${lang === 'en' ? 'Editing help' : '编辑说明'}" aria-expanded="false"><i class="far fa-question-circle" aria-hidden="true"></i></button>
                 <button class="md-format-btn md-format-close-btn" data-action="md-format-close" title="${(typeof lang !== 'undefined' && lang === 'en') ? 'Close toolbar' : '关闭工具窗'}"><i class="fas fa-times"></i></button>
             </div>
@@ -15597,6 +15599,7 @@ function __renderMdNodeImpl(node, options = {}) {
                 case 'strike': activeInst.toggleStrike(); break;
                 case 'code': activeInst.toggleCode(); break;
                 case 'quote': activeInst.toggleBlockquote(); break;
+                case 'table': if (typeof activeInst.insertTable === 'function') activeInst.insertTable(); break;
                 case 'h1': activeInst.toggleHeading(1); break;
                 case 'h2': activeInst.toggleHeading(2); break;
                 case 'h3': activeInst.toggleHeading(3); break;
@@ -16424,9 +16427,7 @@ function __renderMdNodeImpl(node, options = {}) {
             target.closest('input[type="checkbox"]') ||
             target.closest('ul[data-type="taskList"] li > label') ||
             target.closest('a') ||
-            target.closest('.pele-diagram-container') ||
-            target.closest('.pele-diagram-toolbar') ||
-            target.closest('.canvas-mermaid-lightbox-overlay')) return;
+            __isCanvasInteractiveDiagramTarget(target)) return;
 
         // 按住Ctrl键时，暂停编辑模式，允许拖动和调整大小
         if (isSectionCtrlModeEvent(e)) {
@@ -16438,7 +16439,7 @@ function __renderMdNodeImpl(node, options = {}) {
 
         // 全屏时单击直接进入编辑（保持可输入）
         if (el.classList.contains('canvas-node-maximized')) {
-            if (target && target.closest && target.closest('.pele-diagram-container, .pele-diagram-toolbar, .canvas-mermaid-lightbox-overlay')) {
+            if (__isCanvasInteractiveDiagramTarget(target)) {
                 return;
             }
             if (!isInEditMode) {
@@ -16547,9 +16548,7 @@ function __renderMdNodeImpl(node, options = {}) {
             target.closest('input[type="checkbox"]') ||
             target.closest('ul[data-type="taskList"] li > label') ||
             target.closest('a') ||
-            target.closest('.pele-diagram-container') ||
-            target.closest('.pele-diagram-toolbar') ||
-            target.closest('.canvas-mermaid-lightbox-overlay')) {
+            __isCanvasInteractiveDiagramTarget(target)) {
             return;
         }
 
@@ -16582,9 +16581,7 @@ function __renderMdNodeImpl(node, options = {}) {
         if (target.closest('.resize-handle') ||
             target.closest('.md-node-toolbar-btn') ||
             target.closest('.canvas-layout-zoom-controls') ||
-            target.closest('.pele-diagram-container') ||
-            target.closest('.pele-diagram-toolbar') ||
-            target.closest('.canvas-mermaid-lightbox-overlay')) return;
+            __isCanvasInteractiveDiagramTarget(target)) return;
         if (CanvasState.lowDetailActive || el.classList.contains('low-detail-active')) return;
         e.preventDefault();
         e.stopPropagation();
@@ -16868,6 +16865,8 @@ function __renderMdNodeImpl(node, options = {}) {
             closeAlignPopover();
         } else if (action === 'md-insert-quote') {
             insertFormat('quote');
+        } else if (action === 'md-insert-table') {
+            insertFormat('table');
         } else if (action === 'md-format-close') {
             closeFormatPopover();
         }
@@ -17541,6 +17540,7 @@ function __sanitizeCanvasRichTextHtml(html) {
         'aria-label',
         'aria-expanded',
         'aria-hidden',
+        'data-canvas-md-table',
         'open',
         'color',
         'align',
@@ -17658,9 +17658,9 @@ function __sanitizeCanvasRichTextHtml(html) {
     tpl.innerHTML = raw;
 
     // Mermaid / Markdown 表格渲染外框与交互控件均为纯视图层：还原为纯净源码，交互控件与报错徽章不入库
-    tpl.content.querySelectorAll('.mermaid-live-preview, .table-live-preview, .pele-diagram-toolbar, .pele-diagram-error-badge').forEach((el) => el.remove());
-    tpl.content.querySelectorAll('.mermaid-live-source-hidden, .table-live-source-hidden').forEach((el) => {
-        el.classList.remove('mermaid-live-source-hidden', 'table-live-source-hidden');
+    tpl.content.querySelectorAll('.mermaid-live-preview, .table-live-preview, .canvas-md-table-live-preview, .pele-diagram-toolbar, .pele-diagram-error-badge').forEach((el) => el.remove());
+    tpl.content.querySelectorAll('.mermaid-live-source-hidden, .table-live-source-hidden, .canvas-md-table-source-hidden').forEach((el) => {
+        el.classList.remove('mermaid-live-source-hidden', 'table-live-source-hidden', 'canvas-md-table-source-hidden');
     });
     tpl.content.querySelectorAll('.canvas-md-table-container, .canvas-md-table-wrap').forEach((wrap) => {
         const innerTable = wrap.querySelector('table');
@@ -18438,12 +18438,7 @@ function __getCleanHtmlForStorage(editorEl) {
     targetRoot.querySelectorAll('br[data-md-auto-br]').forEach(el => {
         try { el.remove(); } catch (_) { }
     });
-    targetRoot.querySelectorAll('.mermaid-live-preview, .table-live-preview, .pele-diagram-toolbar, .pele-diagram-error-badge').forEach(el => {
-        try { el.remove(); } catch (_) { }
-    });
-    targetRoot.querySelectorAll('.mermaid-live-source-hidden, .table-live-source-hidden').forEach(el => {
-        try { el.classList.remove('mermaid-live-source-hidden', 'table-live-source-hidden'); } catch (_) { }
-    });
+    __cleanCanvasLiveDecorationsInDom(targetRoot);
     return targetRoot.innerHTML;
 }
 
@@ -18451,6 +18446,7 @@ function __extractCanvasNativeMarkdownFromEditor(editorEl) {
     if (!editorEl) return '';
 
     const clone = editorEl.cloneNode(true);
+    __cleanCanvasLiveDecorationsInDom(clone);
     clone.querySelectorAll('.md-heading-hidden').forEach((el) => {
         try { el.classList.remove('md-heading-hidden'); } catch (_) { }
     });
@@ -18542,6 +18538,13 @@ function __extractCanvasNativeMarkdownFromEditor(editorEl) {
         }
 
         if (tag === 'pre') {
+            if (child.hasAttribute && child.hasAttribute('data-canvas-md-table')) {
+                const tableMd = normalizeText(child.textContent || '').trim();
+                if (tableMd) {
+                    tableMd.split('\n').forEach((line) => pushLine(line));
+                }
+                return;
+            }
             const code = normalizeText(child.textContent || '');
             pushLine('```');
             if (code.length) {
@@ -19126,11 +19129,65 @@ function __isSelectionAll(editorEl, selection) {
     return !!fullText && selectedText === fullText;
 }
 
+function __isCanvasInteractiveDiagramTarget(target) {
+    return !!(target && target.closest && target.closest('.pele-diagram-container, .canvas-md-table-live-preview, .pele-diagram-toolbar, .canvas-mermaid-lightbox-overlay'));
+}
+
+function __handleCanvasEditModeLinkClick(e, linkContext) {
+    if (!e || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return false;
+    const sel = (typeof window !== 'undefined' && typeof window.getSelection === 'function')
+        ? window.getSelection()
+        : null;
+    if (sel && !sel.isCollapsed) return false;
+
+    const rawTarget = e.target;
+    const target = (rawTarget && rawTarget.nodeType === Node.ELEMENT_NODE)
+        ? rawTarget
+        : (rawTarget && rawTarget.parentElement ? rawTarget.parentElement : null);
+    const link = target && target.closest ? target.closest('a[href]') : null;
+    if (!link) return false;
+    // 正文普通超链接在编辑态需允许点击放置光标与修改文本，仅接管预览表格/图表块内的链接点击
+    if (!link.closest('.canvas-md-table-live-preview, .mermaid-live-preview')) return false;
+
+    const rawHref = (link.getAttribute('href') || '').trim();
+    if (!rawHref) return false;
+    e.preventDefault();
+    e.stopPropagation();
+
+    let resolvedHref = rawHref;
+    if (/^www\./i.test(resolvedHref)) {
+        resolvedHref = `http://${resolvedHref}`;
+    } else if (resolvedHref.startsWith('//')) {
+        resolvedHref = `https:${resolvedHref}`;
+    }
+    try {
+        if (typeof ObsidianMarkdown !== 'undefined' && typeof ObsidianMarkdown.sanitizeHref === 'function') {
+            resolvedHref = ObsidianMarkdown.sanitizeHref(resolvedHref) || '';
+        }
+    } catch (_) { }
+    if (!resolvedHref || /^\s*(?:javascript|data|vbscript):/i.test(resolvedHref)) {
+        return true;
+    }
+    if (resolvedHref.startsWith('#')) {
+        return true;
+    }
+    if (typeof window !== 'undefined' && typeof window.openHyperlinkWithDefaultMode === 'function') {
+        try {
+            window.openHyperlinkWithDefaultMode(resolvedHref, { context: linkContext });
+            return true;
+        } catch (_) { }
+    }
+    if (typeof window !== 'undefined' && typeof window.open === 'function') {
+        window.open(resolvedHref, '_blank', 'noopener,noreferrer');
+    }
+    return true;
+}
+
 function __cleanCanvasLiveDecorationsInDom(rootEl) {
     if (!rootEl || !rootEl.querySelectorAll) return;
-    rootEl.querySelectorAll('.mermaid-live-preview, .table-live-preview, .pele-diagram-toolbar, .pele-diagram-error-badge').forEach((el) => el.remove());
-    rootEl.querySelectorAll('.mermaid-live-source-hidden, .table-live-source-hidden').forEach((el) => {
-        el.classList.remove('mermaid-live-source-hidden', 'table-live-source-hidden');
+    rootEl.querySelectorAll('.mermaid-live-preview, .table-live-preview, .canvas-md-table-live-preview, .pele-diagram-toolbar, .pele-diagram-error-badge').forEach((el) => el.remove());
+    rootEl.querySelectorAll('.mermaid-live-source-hidden, .table-live-source-hidden, .canvas-md-table-source-hidden').forEach((el) => {
+        el.classList.remove('mermaid-live-source-hidden', 'table-live-source-hidden', 'canvas-md-table-source-hidden');
     });
 }
 
@@ -19365,24 +19422,6 @@ function __handleCanvasMarkdownCopyEvent(e, containerEl, options = {}) {
     const isAll = __isSelectionAll(containerEl, selection);
     const tiptapInst = containerEl.__tiptapInstance;
 
-    // 2. 非全选时，若激活中的 Tiptap 持有 CellSelection / 表格切片，优先使用 ProseMirror 的结构化选区结果，
-    // 防止残缺的 window.getSelection() Range 丢失跨列/整行内容。
-    if (!isAll && tiptapInst && typeof tiptapInst.getClipboardSelectionPayload === 'function') {
-        const pmTablePayload = tiptapInst.getClipboardSelectionPayload();
-        if (pmTablePayload && pmTablePayload.markdown) {
-            const safeHtml = __normalizeCanvasRichHtml(pmTablePayload.html || '');
-            if (safeHtml && e.clipboardData) {
-                try { e.clipboardData.setData('text/html', safeHtml); } catch (_) { }
-                try { e.clipboardData.setData('application/x-bookmark-canvas-html', safeHtml); } catch (_) { }
-            }
-            if (e.clipboardData) {
-                try { e.clipboardData.setData('text/plain', pmTablePayload.markdown); } catch (_) { }
-            }
-            e.preventDefault();
-            return;
-        }
-    }
-
     const range = selection.getRangeAt(0);
     const tmpDiv = document.createElement('div');
     tmpDiv.appendChild(range.cloneContents());
@@ -19517,10 +19556,16 @@ function __selectCanvasMermaidDiagram(wrapper) {
     if (existingToolbar) existingToolbar.remove();
 
     const isMdTable = wrapper.hasAttribute('data-canvas-md-table');
+    const lang = (typeof currentLang !== 'undefined' && currentLang)
+        ? currentLang
+        : ((typeof window !== 'undefined' && window.currentLang) ? window.currentLang : 'zh_CN');
+    const isZh = lang === 'zh_CN' || String(lang).startsWith('zh');
     const toolbar = document.createElement('div');
     toolbar.className = 'pele-diagram-toolbar';
     toolbar.setAttribute('role', 'toolbar');
-    toolbar.setAttribute('aria-label', isMdTable ? 'Markdown 表格工具栏' : 'Mermaid 图表工具栏');
+    toolbar.setAttribute('aria-label', isZh
+        ? (isMdTable ? 'Markdown 表格工具栏' : 'Mermaid 图表工具栏')
+        : (isMdTable ? 'Markdown table toolbar' : 'Mermaid diagram toolbar'));
 
     ['pointerdown', 'mousedown', 'click', 'dblclick'].forEach((evt) => {
         toolbar.addEventListener(evt, (e) => {
@@ -19534,8 +19579,12 @@ function __selectCanvasMermaidDiagram(wrapper) {
     const previewBtn = document.createElement('button');
     previewBtn.type = 'button';
     previewBtn.className = 'pele-diagram-toolbar-btn pele-btn-preview';
-    previewBtn.title = isMdTable ? '大图查看表格 (进入缩放微画布)' : '预览大图 (进入缩放微画布)';
-    previewBtn.setAttribute('aria-label', isMdTable ? '大图查看表格' : '预览大图');
+    previewBtn.title = isZh
+        ? (isMdTable ? '大图查看表格 (进入缩放微画布)' : '预览大图 (进入缩放微画布)')
+        : (isMdTable ? 'View full table (zoomable lightbox)' : 'View diagram (zoomable lightbox)');
+    previewBtn.setAttribute('aria-label', isZh
+        ? (isMdTable ? '大图查看表格' : '预览大图')
+        : (isMdTable ? 'View full table' : 'View diagram'));
     previewBtn.innerHTML = PELE_ICON_PREVIEW_SVG;
     previewBtn.addEventListener('click', (e) => {
         e.preventDefault();
@@ -19548,8 +19597,12 @@ function __selectCanvasMermaidDiagram(wrapper) {
     const editBtn = document.createElement('button');
     editBtn.type = 'button';
     editBtn.className = 'pele-diagram-toolbar-btn pele-btn-edit';
-    editBtn.title = isMdTable ? '编辑表格 (进入卡片编辑)' : '编辑源码 (进入卡片编辑)';
-    editBtn.setAttribute('aria-label', isMdTable ? '编辑表格' : '编辑源码');
+    editBtn.title = isZh
+        ? (isMdTable ? '编辑表格 (进入卡片编辑)' : '编辑源码 (进入卡片编辑)')
+        : (isMdTable ? 'Edit table (enter editor)' : 'Edit source (enter editor)');
+    editBtn.setAttribute('aria-label', isZh
+        ? (isMdTable ? '编辑表格' : '编辑源码')
+        : (isMdTable ? 'Edit table' : 'Edit source'));
     editBtn.innerHTML = PELE_ICON_EDIT_SVG;
     editBtn.addEventListener('click', (e) => {
         e.preventDefault();
@@ -19562,8 +19615,8 @@ function __selectCanvasMermaidDiagram(wrapper) {
     const closeBtn = document.createElement('button');
     closeBtn.type = 'button';
     closeBtn.className = 'pele-diagram-toolbar-btn pele-btn-close';
-    closeBtn.title = '退出选择 (Esc)';
-    closeBtn.setAttribute('aria-label', '退出');
+    closeBtn.title = isZh ? '退出选择 (Esc)' : 'Deselect (Esc)';
+    closeBtn.setAttribute('aria-label', isZh ? '退出' : 'Close');
     closeBtn.innerHTML = PELE_ICON_CLOSE_SVG;
     closeBtn.addEventListener('click', (e) => {
         e.preventDefault();
@@ -19623,7 +19676,7 @@ function __focusTiptapTableNode(inst, target) {
     if (!doc || !target || !Number.isInteger(target.tableIndex) || target.tableIndex < 0) return false;
     const candidates = [];
     doc.descendants((pmNode, pos) => {
-        if (pmNode.type && pmNode.type.name === 'canvasMarkdownTable') {
+        if (pmNode.type && (pmNode.type.name === 'canvasMarkdownTable' || pmNode.type.name === 'table')) {
             candidates.push({ pos, node: pmNode });
             return false;
         }
@@ -19631,22 +19684,42 @@ function __focusTiptapTableNode(inst, target) {
     const hit = candidates[target.tableIndex] || candidates[0] || null;
     if (!hit) return false;
 
-    // 文本表格：观察态行索引映射到源码行（header=源码第0行，第1行是定界行，body第i行=源码第i+2行）
-    const lines = hit.node.textContent.split('\n');
     const rowIndex = Number.isInteger(target.tableRowIndex) && target.tableRowIndex >= 0 ? target.tableRowIndex : 0;
-    const sourceLineIndex = rowIndex === 0 ? 0 : Math.min(rowIndex + 1, lines.length - 1);
-    let offset = 0;
-    for (let i = 0; i < sourceLineIndex; i++) offset += lines[i].length + 1;
-    // 列定位：粗略跳到该行第 N 个竖线单元格内
-    const lineText = lines[sourceLineIndex] || '';
-    if (Number.isInteger(target.tableColIndex) && target.tableColIndex > 0) {
-        let pipeCount = 0;
-        for (let i = 0; i < lineText.length; i++) {
-            if (lineText[i] === '|') {
-                pipeCount++;
-                if (pipeCount > target.tableColIndex) { offset += i + 1; break; }
+    const colIndex = Number.isInteger(target.tableColIndex) && target.tableColIndex >= 0 ? target.tableColIndex : 0;
+
+    if (hit.node.type.name === 'table') {
+        let targetPos = hit.pos + 1;
+        if (hit.node.childCount > 0) {
+            const clampedRow = Math.min(rowIndex, hit.node.childCount - 1);
+            let rowPos = hit.pos + 1;
+            for (let r = 0; r < clampedRow; r++) {
+                rowPos += hit.node.child(r).nodeSize;
+            }
+            const rowNode = hit.node.child(clampedRow);
+            if (rowNode && rowNode.childCount > 0) {
+                const clampedCol = Math.min(colIndex, rowNode.childCount - 1);
+                let cellPos = rowPos + 1;
+                for (let c = 0; c < clampedCol; c++) {
+                    cellPos += rowNode.child(c).nodeSize;
+                }
+                targetPos = cellPos + 2;
+            } else {
+                targetPos = rowPos + 1;
             }
         }
+        const safePos = Math.max(hit.pos + 1, Math.min(targetPos, hit.pos + hit.node.nodeSize - 1));
+        inst.focus(safePos, { scrollIntoView: false });
+        return true;
+    }
+
+    // 文本表格：与编辑态预览共用 resolveTableCellOffset，正确处理转义 \| 与无外边框 GFM 行
+    let offset = 0;
+    if (typeof window !== 'undefined' && window.CanvasTiptapEngine && typeof window.CanvasTiptapEngine.resolveTableCellOffset === 'function') {
+        offset = window.CanvasTiptapEngine.resolveTableCellOffset(hit.node.textContent, rowIndex, colIndex);
+    } else {
+        const lines = hit.node.textContent.split('\n');
+        const sourceLineIndex = rowIndex === 0 ? 0 : Math.min(rowIndex + 1, lines.length - 1);
+        for (let i = 0; i < sourceLineIndex; i++) offset += lines[i].length + 1;
     }
     const targetPos = Math.min(hit.pos + 1 + offset, hit.pos + hit.node.nodeSize - 1);
     inst.focus(targetPos, { scrollIntoView: false });
@@ -19787,8 +19860,22 @@ function __updateCanvasMermaidLightboxHint(overlay) {
     }
     if (helpBtn) {
         helpBtn.setAttribute('title', isZh ? '快捷键与手势说明' : 'Shortcuts & gestures');
-        helpBtn.setAttribute('aria-label', [headerText, ...rows.map(([desc, keys]) => `${desc} ${keys}`)].join('；'));
+        helpBtn.setAttribute('aria-label', [headerText, ...rows.map(([desc, keys]) => `${desc} ${keys}`)].join(isZh ? '；' : '; '));
     }
+    overlay.setAttribute('aria-label', isZh ? 'Mermaid 与表格全屏微画布' : 'Diagram & table zoomable lightbox');
+    const headerButtonsI18n = {
+        'zoom-in': [isZh ? '放大 (+)' : 'Zoom in (+)', isZh ? '放大' : 'Zoom in'],
+        'zoom-out': [isZh ? '缩小 (-)' : 'Zoom out (-)', isZh ? '缩小' : 'Zoom out'],
+        'reset': [isZh ? '定位复位 (1:1 / 居中)' : 'Reset view (1:1 / Center)', isZh ? '定位复位' : 'Reset view'],
+        'close': [isZh ? '关闭 (Esc)' : 'Close (Esc)', isZh ? '关闭' : 'Close']
+    };
+    Object.entries(headerButtonsI18n).forEach(([action, [titleText, ariaText]]) => {
+        const headerBtn = overlay.querySelector(`[data-action="${action}"]`);
+        if (headerBtn) {
+            headerBtn.setAttribute('title', titleText);
+            headerBtn.setAttribute('aria-label', ariaText);
+        }
+    });
 }
 
 function __ensureCanvasMermaidLightboxOverlay() {
@@ -21039,19 +21126,66 @@ function __bindCanvasMermaidSelectionClear() {
         const sel = typeof window.getSelection === 'function' ? window.getSelection() : null;
         return !!(sel && sel.rangeCount > 0 && !sel.isCollapsed);
     };
+    const execCommandCopyFallback = (text) => {
+        if (typeof document === 'undefined' || !document.body || typeof document.execCommand !== 'function') {
+            return false;
+        }
+        const prevActive = document.activeElement;
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.setAttribute('readonly', '');
+        ta.style.cssText = 'position:fixed;left:-9999px;top:-9999px;opacity:0;';
+        document.body.appendChild(ta);
+        let ok = false;
+        try {
+            ta.select();
+            ta.setSelectionRange(0, text.length);
+            ok = !!document.execCommand('copy');
+        } catch (_) {
+            ok = false;
+        } finally {
+            ta.remove();
+            if (prevActive && typeof prevActive.focus === 'function' && prevActive.isConnected) {
+                try { prevActive.focus({ preventScroll: true }); } catch (_) { }
+            }
+        }
+        return ok;
+    };
+    const notifyCopyFailed = () => {
+        try {
+            if (typeof showCanvasToast === 'function') {
+                const langVal = (typeof currentLang !== 'undefined' && currentLang)
+                    ? currentLang
+                    : ((typeof window !== 'undefined' && window.currentLang) ? window.currentLang : 'zh_CN');
+                const isEn = langVal === 'en';
+                showCanvasToast(isEn ? 'Failed to copy to clipboard' : '复制到剪贴板失败', 'error');
+            }
+        } catch (_) { }
+    };
     const writePayloadToClipboard = (payload) => {
-        if (typeof navigator === 'undefined' || !navigator.clipboard || typeof navigator.clipboard.writeText !== 'function') return false;
         const plain = String(payload && payload.markdown || '');
         if (!plain) return false;
         const safeHtml = __normalizeCanvasRichHtml(payload && payload.html || '');
         const writePlain = () => {
-            try {
-                const result = navigator.clipboard.writeText(plain);
-                if (result && typeof result.catch === 'function') result.catch(() => {});
-            } catch (_) { }
+            if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+                try {
+                    const result = navigator.clipboard.writeText(plain);
+                    if (result && typeof result.catch === 'function') {
+                        result.catch(() => {
+                            if (!execCommandCopyFallback(plain)) notifyCopyFailed();
+                        });
+                    }
+                    return true;
+                } catch (_) { }
+            }
+            if (execCommandCopyFallback(plain)) return true;
+            notifyCopyFailed();
+            return false;
         };
         try {
             if (safeHtml
+                && typeof navigator !== 'undefined'
+                && navigator.clipboard
                 && typeof ClipboardItem !== 'undefined'
                 && typeof Blob !== 'undefined'
                 && typeof navigator.clipboard.write === 'function') {
@@ -21060,40 +21194,18 @@ function __bindCanvasMermaidSelectionClear() {
                     'text/plain': new Blob([plain], { type: 'text/plain' })
                 });
                 const result = navigator.clipboard.write([item]);
-                if (result && typeof result.catch === 'function') result.catch(writePlain);
-            } else {
-                writePlain();
+                if (result && typeof result.catch === 'function') result.catch(() => writePlain());
+                return true;
             }
-            return true;
+            return writePlain();
         } catch (_) {
-            writePlain();
-            return true;
+            return writePlain();
         }
     };
     const copySelectedTableWithClipboardApi = () => {
         const active = getActiveSelectedTable();
         if (!active) return false;
         const payload = __resolveCanvasSelectedTableClipboardPayload(active);
-        if (!payload || !payload.markdown) return false;
-        return writePayloadToClipboard(payload);
-    };
-    const resolveTiptapInstanceFromTarget = (target) => {
-        let el = target && target.nodeType === 1 ? target : (target && target.parentElement);
-        while (el) {
-            if (el.__tiptapInstance) return el.__tiptapInstance;
-            el = el.parentElement;
-        }
-        el = document.activeElement;
-        while (el) {
-            if (el.__tiptapInstance) return el.__tiptapInstance;
-            el = el.parentElement;
-        }
-        return null;
-    };
-    const copyTiptapTableSelectionWithClipboardApi = (target) => {
-        const inst = resolveTiptapInstanceFromTarget(target);
-        if (!inst || typeof inst.getClipboardSelectionPayload !== 'function') return false;
-        const payload = inst.getClipboardSelectionPayload();
         if (!payload || !payload.markdown) return false;
         return writePayloadToClipboard(payload);
     };
@@ -21118,7 +21230,7 @@ function __bindCanvasMermaidSelectionClear() {
         const target = e.target;
         if (target && target.closest && target.closest('input, textarea, select')) return;
         if (hasTextSelection()) return;
-        if (!copyTiptapTableSelectionWithClipboardApi(target) && !copySelectedTableWithClipboardApi()) return;
+        if (!copySelectedTableWithClipboardApi()) return;
         e.preventDefault();
         e.stopPropagation();
     }, true);
@@ -21799,6 +21911,7 @@ function __mountMdCloneDescriptionEditor({ editor, toolbar, formatToggleBtn, isE
         const alignTitle = lang === 'en' ? 'Alignment' : '对齐';
         const listTitle = lang === 'en' ? 'List' : '列表';
         const quoteTitle = lang === 'en' ? 'Quote' : '引用';
+        const tableTitle = lang === 'en' ? 'Insert table' : '插入表格';
         const currentFontColor = editor.__htmlToolFontColor || '#2DC26B';
 
         pop.innerHTML = `
@@ -21820,6 +21933,7 @@ function __mountMdCloneDescriptionEditor({ editor, toolbar, formatToggleBtn, isE
                 <span class="md-format-sep"></span>
                 <button class="md-format-btn md-format-list-btn" data-action="md-list-toggle" title="${listTitle}"><i class="fas fa-list"></i></button>
                 <button class="md-format-btn" data-action="md-insert-quote" title="${quoteTitle}"><i class="fas fa-quote-left"></i></button>
+                <button class="md-format-btn" data-action="md-insert-table" title="${tableTitle}" aria-label="${tableTitle}"><i class="fas fa-table" aria-hidden="true"></i></button>
                 <button type="button" class="md-format-btn md-format-help-btn" data-action="md-editing-help" title="${lang === 'en' ? 'Editing help' : '编辑说明'}" aria-label="${lang === 'en' ? 'Editing help' : '编辑说明'}" aria-expanded="false"><i class="far fa-question-circle" aria-hidden="true"></i></button>
                 <button class="md-format-btn md-format-close-btn" data-action="md-format-close" title="${(typeof currentLang !== 'undefined' && currentLang === 'en') ? 'Close toolbar' : '关闭工具窗'}"><i class="fas fa-times"></i></button>
             </div>
@@ -22341,6 +22455,7 @@ function __mountMdCloneDescriptionEditor({ editor, toolbar, formatToggleBtn, isE
                 case 'strike': activeInst.toggleStrike(); break;
                 case 'code': activeInst.toggleCode(); break;
                 case 'quote': activeInst.toggleBlockquote(); break;
+                case 'table': if (typeof activeInst.insertTable === 'function') activeInst.insertTable(); break;
                 case 'h1': activeInst.toggleHeading(1); break;
                 case 'h2': activeInst.toggleHeading(2); break;
                 case 'h3': activeInst.toggleHeading(3); break;
@@ -22562,6 +22677,7 @@ function __mountMdCloneDescriptionEditor({ editor, toolbar, formatToggleBtn, isE
         if (action === 'md-insert-strike') return insertFormat('strike');
         if (action === 'md-insert-code') return insertFormat('code');
         if (action === 'md-insert-quote') return insertFormat('quote');
+        if (action === 'md-insert-table') return insertFormat('table');
         if (action === 'md-fontcolor-toggle') return toggleFontColorPopover(btn);
         if (action === 'md-fontcolor-apply') {
             insertFontColor(btn.getAttribute('data-color'));
@@ -23392,7 +23508,7 @@ function __renderTempNodeImpl(section, options = {}) {
         const target = (rawTarget && rawTarget.nodeType === Node.ELEMENT_NODE)
             ? rawTarget
             : (rawTarget && rawTarget.parentElement ? rawTarget.parentElement : null);
-        if (target && target.closest && target.closest('.pele-diagram-container, .pele-diagram-toolbar, .canvas-mermaid-lightbox-overlay')) {
+        if (__isCanvasInteractiveDiagramTarget(target)) {
             return;
         }
         e.preventDefault();
@@ -23403,13 +23519,16 @@ function __renderTempNodeImpl(section, options = {}) {
     // 单击选中说明区；若已选中，再次单击进入编辑（观察态支持直接勾选待办与折叠标题）
     descriptionText.addEventListener('click', (e) => {
         if (e.defaultPrevented) return;
-        if (isEditingDesc) return;
+        if (isEditingDesc) {
+            __handleCanvasEditModeLinkClick(e, { type: 'temp', sectionId: section.id });
+            return;
+        }
         const rawTarget = e.target;
         const target = (rawTarget && rawTarget.nodeType === Node.ELEMENT_NODE)
             ? rawTarget
             : (rawTarget && rawTarget.parentElement ? rawTarget.parentElement : null);
         if (!target) return;
-        if (target.closest('.pele-diagram-container, .pele-diagram-toolbar, .canvas-mermaid-lightbox-overlay')) {
+        if (__isCanvasInteractiveDiagramTarget(target)) {
             return;
         }
         if (__handleHeadingCollapseClick(descriptionText, e)) {
@@ -27663,7 +27782,7 @@ function bindPermanentSectionTipBehavior(sectionEl) {
         const target = (rawTarget && rawTarget.nodeType === Node.ELEMENT_NODE)
             ? rawTarget
             : (rawTarget && rawTarget.parentElement ? rawTarget.parentElement : null);
-        if (target && target.closest && target.closest('.pele-diagram-container, .pele-diagram-toolbar, .canvas-mermaid-lightbox-overlay')) {
+        if (__isCanvasInteractiveDiagramTarget(target)) {
             return;
         }
         e.preventDefault();
@@ -27674,13 +27793,16 @@ function bindPermanentSectionTipBehavior(sectionEl) {
     // 单击选中说明区；若已选中，再次单击进入编辑（观察态支持直接勾选待办与折叠标题）
     tipText.addEventListener('click', (e) => {
         if (e.defaultPrevented) return;
-        if (isEditingTip) return;
+        if (isEditingTip) {
+            __handleCanvasEditModeLinkClick(e, { type: 'permanent', sectionKey: getStorageKey() });
+            return;
+        }
         const rawTarget = e.target;
         const target = (rawTarget && rawTarget.nodeType === Node.ELEMENT_NODE)
             ? rawTarget
             : (rawTarget && rawTarget.parentElement ? rawTarget.parentElement : null);
         if (!target) return;
-        if (target.closest('.pele-diagram-container, .pele-diagram-toolbar, .canvas-mermaid-lightbox-overlay')) {
+        if (__isCanvasInteractiveDiagramTarget(target)) {
             return;
         }
         if (__handleHeadingCollapseClick(tipText, e)) {

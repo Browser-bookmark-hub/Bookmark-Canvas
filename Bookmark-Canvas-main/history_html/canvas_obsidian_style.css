@@ -5560,17 +5560,17 @@ html.side-panel-mode .perf-tri-state button {
 
 /* Mermaid / Markdown 表格编辑态实时预览：光标不在块内时隐藏源码、原位显示预览；点击保持选中，双击/编辑/方向键进入编辑 */
 .ProseMirror pre.mermaid-live-source-hidden,
-.ProseMirror .table-live-source-hidden {
+.ProseMirror pre.canvas-md-table-source-hidden {
     display: none !important;
 }
 
 .ProseMirror .mermaid-live-preview,
-.ProseMirror .table-live-preview {
+.ProseMirror .canvas-md-table-live-preview {
     cursor: default;
 }
 
 .ProseMirror .mermaid-live-preview:hover,
-.ProseMirror .table-live-preview:hover {
+.ProseMirror .canvas-md-table-live-preview:hover {
     outline: 1px dashed var(--section-color, var(--accent-primary, #1877f2));
     outline-offset: -1px;
 }

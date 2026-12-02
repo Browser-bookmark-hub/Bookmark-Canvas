@@ -6280,10 +6280,18 @@ html[lang="en"] .canvas-zoom-indicator #zoomLocateBtn>span {
     width: 100%;
     max-width: 100%;
     box-sizing: border-box;
-    overflow-x: auto;
+    overflow: visible;
     margin: 0.4em 0;
     cursor: default;
     transition: outline-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.tiptap.ProseMirror .canvas-md-table-live-preview > .canvas-md-table-scroll {
+    width: 100%;
+    max-width: 100%;
+    box-sizing: border-box;
+    overflow-x: auto;
+    overflow-y: visible;
 }
 
 .tiptap.ProseMirror .canvas-md-table-live-preview.pele-selected {
@@ -6292,6 +6300,7 @@ html[lang="en"] .canvas-zoom-indicator #zoomLocateBtn>span {
     border-radius: 6px;
 }
 
+.tiptap.ProseMirror .canvas-md-table-live-preview .canvas-md-table-scroll > table,
 .tiptap.ProseMirror .canvas-md-table-live-preview > table {
     margin: 0;
     width: 100%;
@@ -6301,12 +6310,6 @@ html[lang="en"] .canvas-zoom-indicator #zoomLocateBtn>span {
     font-size: 0.8em;
     color: rgba(220, 38, 38, 0.85);
     padding: 0.2em 0.5em;
-}
-
-.tiptap.ProseMirror .table-live-preview {
-    width: 100%;
-    max-width: 100%;
-    box-sizing: border-box;
 }
 
 .md-canvas-text table,
