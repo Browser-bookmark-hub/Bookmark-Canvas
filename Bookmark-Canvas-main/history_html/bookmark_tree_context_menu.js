@@ -655,6 +655,20 @@ if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.onChanged)
                 shouldRefreshOpenFocusSubmenu = true;
             }
         }
+        if (changes[SINGLE_NEW_WINDOW_MARKER_STORAGE_KEY]) {
+            const next = normalizeOpenFocusBoolean(changes[SINGLE_NEW_WINDOW_MARKER_STORAGE_KEY].newValue, true);
+            if (next !== singleNewWindowWithMarker) {
+                singleNewWindowWithMarker = next;
+                shouldRefreshOpenFocusSubmenu = true;
+            }
+        }
+        if (changes[BATCH_NEW_WINDOW_MARKER_STORAGE_KEY]) {
+            const next = normalizeOpenFocusBoolean(changes[BATCH_NEW_WINDOW_MARKER_STORAGE_KEY].newValue, true);
+            if (next !== batchNewWindowWithMarker) {
+                batchNewWindowWithMarker = next;
+                shouldRefreshOpenFocusSubmenu = true;
+            }
+        }
         if (shouldRefreshOpenFocusSubmenu) {
             refreshOpenFocusSubmenuIfVisible();
         }
@@ -715,12 +729,16 @@ let singleOpenFocusInSidePanel = false; // 单个组·侧边栏中点击打开�
 let singleOpenFocusCrossWindow = false; // 单个组·复用已存在的其他窗口时是否跟过去；默认不跟
 const SINGLE_OPEN_FOCUS_NEWWINDOW_STORAGE_KEY = 'singleOpenFocusNewWindow';
 let singleOpenFocusNewWindow = true; // 单个组·新建窗口时是否前置窗口；默认前置（保持旧行为，全书唯一默认开的行）
+const SINGLE_NEW_WINDOW_MARKER_STORAGE_KEY = 'singleNewWindowWithMarker';
+let singleNewWindowWithMarker = true; // 单个组·新建普通窗口时是否默认在最左侧附带网页管理页；默认开启
 const BATCH_OPEN_FOCUS_PAGE_STORAGE_KEY = 'batchOpenFocusInPage';
 const BATCH_OPEN_FOCUS_SIDEPANEL_STORAGE_KEY = 'batchOpenFocusInSidePanel';
 let batchOpenFocusInPage = false; // 批量组·标签页中点击打开后是否跳转；默认不跳转
 let batchOpenFocusInSidePanel = false; // 批量组·侧边栏中点击打开后是否跳转；默认不跳转
 const BATCH_OPEN_FOCUS_NEWWINDOW_STORAGE_KEY = 'batchOpenFocusNewWindow';
 let batchOpenFocusNewWindow = true; // 批量组·新建窗口时是否前置窗口；默认前置（保持旧行为）
+const BATCH_NEW_WINDOW_MARKER_STORAGE_KEY = 'batchNewWindowWithMarker';
+let batchNewWindowWithMarker = true; // 批量组·新建普通窗口时是否默认在最左侧附带网页管理页；默认开启
 let specificWindowId = null; // chrome.windows Window ID
 let specificTabGroupId = null; // chrome.tabGroups Group ID（在“特定标签组”模式下复用）
 let specificGroupWindowId = null; // 保存分组所在窗口，确保新开的标签在同一窗口
@@ -778,7 +796,9 @@ try {
                     BATCH_OPEN_FOCUS_PAGE_STORAGE_KEY,
                     BATCH_OPEN_FOCUS_SIDEPANEL_STORAGE_KEY,
                     SINGLE_OPEN_FOCUS_NEWWINDOW_STORAGE_KEY,
+                    SINGLE_NEW_WINDOW_MARKER_STORAGE_KEY,
                     BATCH_OPEN_FOCUS_NEWWINDOW_STORAGE_KEY,
+                    BATCH_NEW_WINDOW_MARKER_STORAGE_KEY,
                     'bookmarkSpecificWindowId',
                     'bookmarkSpecificGroupId',
                     'bookmarkSpecificGroupWindowId',
@@ -805,7 +825,9 @@ try {
                 batchOpenFocusInPage = normalizeOpenFocusBoolean(data[BATCH_OPEN_FOCUS_PAGE_STORAGE_KEY], false);
                 batchOpenFocusInSidePanel = normalizeOpenFocusBoolean(data[BATCH_OPEN_FOCUS_SIDEPANEL_STORAGE_KEY], false);
                 singleOpenFocusNewWindow = normalizeOpenFocusBoolean(data[SINGLE_OPEN_FOCUS_NEWWINDOW_STORAGE_KEY], true);
+                singleNewWindowWithMarker = normalizeOpenFocusBoolean(data[SINGLE_NEW_WINDOW_MARKER_STORAGE_KEY], true);
                 batchOpenFocusNewWindow = normalizeOpenFocusBoolean(data[BATCH_OPEN_FOCUS_NEWWINDOW_STORAGE_KEY], true);
+                batchNewWindowWithMarker = normalizeOpenFocusBoolean(data[BATCH_NEW_WINDOW_MARKER_STORAGE_KEY], true);
             }
             if (data && Number.isInteger(data.bookmarkSpecificWindowId)) {
                 specificWindowId = data.bookmarkSpecificWindowId;
@@ -844,7 +866,9 @@ try {
             batchOpenFocusInPage = normalizeOpenFocusBoolean(localStorage.getItem(BATCH_OPEN_FOCUS_PAGE_STORAGE_KEY), false);
             batchOpenFocusInSidePanel = normalizeOpenFocusBoolean(localStorage.getItem(BATCH_OPEN_FOCUS_SIDEPANEL_STORAGE_KEY), false);
             singleOpenFocusNewWindow = normalizeOpenFocusBoolean(localStorage.getItem(SINGLE_OPEN_FOCUS_NEWWINDOW_STORAGE_KEY), true);
+            singleNewWindowWithMarker = normalizeOpenFocusBoolean(localStorage.getItem(SINGLE_NEW_WINDOW_MARKER_STORAGE_KEY), true);
             batchOpenFocusNewWindow = normalizeOpenFocusBoolean(localStorage.getItem(BATCH_OPEN_FOCUS_NEWWINDOW_STORAGE_KEY), true);
+            batchNewWindowWithMarker = normalizeOpenFocusBoolean(localStorage.getItem(BATCH_NEW_WINDOW_MARKER_STORAGE_KEY), true);
             if (Number.isInteger(winId)) specificWindowId = winId;
             try {
                 specificTabGroups = JSON.parse(localStorage.getItem('bookmarkSpecificTabGroups') || '{}');
@@ -981,14 +1005,17 @@ function getOpenFocusDomainState(domain) {
             sidePanelKey: BATCH_OPEN_FOCUS_SIDEPANEL_STORAGE_KEY,
             crossKey: null, // 批量路径从不开进已存在的其他窗口，无跨窗口设置
             newWindowKey: BATCH_OPEN_FOCUS_NEWWINDOW_STORAGE_KEY,
+            newWindowMarkerKey: BATCH_NEW_WINDOW_MARKER_STORAGE_KEY,
             get page() { return batchOpenFocusInPage; },
             get sidePanel() { return batchOpenFocusInSidePanel; },
             get cross() { return false; },
             get newWindow() { return batchOpenFocusNewWindow; },
+            get newWindowMarker() { return batchNewWindowWithMarker; },
             set page(v) { batchOpenFocusInPage = v; },
             set sidePanel(v) { batchOpenFocusInSidePanel = v; },
             set cross(v) { },
-            set newWindow(v) { batchOpenFocusNewWindow = v; }
+            set newWindow(v) { batchOpenFocusNewWindow = v; },
+            set newWindowMarker(v) { batchNewWindowWithMarker = v; }
         };
     }
     return {
@@ -996,14 +1023,17 @@ function getOpenFocusDomainState(domain) {
         sidePanelKey: SINGLE_OPEN_FOCUS_SIDEPANEL_STORAGE_KEY,
         crossKey: SINGLE_OPEN_FOCUS_CROSS_STORAGE_KEY,
         newWindowKey: SINGLE_OPEN_FOCUS_NEWWINDOW_STORAGE_KEY,
+        newWindowMarkerKey: SINGLE_NEW_WINDOW_MARKER_STORAGE_KEY,
         get page() { return singleOpenFocusInPage; },
         get sidePanel() { return singleOpenFocusInSidePanel; },
         get cross() { return singleOpenFocusCrossWindow; },
         get newWindow() { return singleOpenFocusNewWindow; },
+        get newWindowMarker() { return singleNewWindowWithMarker; },
         set page(v) { singleOpenFocusInPage = v; },
         set sidePanel(v) { singleOpenFocusInSidePanel = v; },
         set cross(v) { singleOpenFocusCrossWindow = v; },
-        set newWindow(v) { singleOpenFocusNewWindow = v; }
+        set newWindow(v) { singleOpenFocusNewWindow = v; },
+        set newWindowMarker(v) { singleNewWindowWithMarker = v; }
     };
 }
 
@@ -1020,6 +1050,14 @@ function shouldActivateOpenedTab() {
 // 新建窗口前置读取：域级开关，不分侧边栏/标签页场景；默认 true 保持旧行为
 function shouldFocusNewWindowForDomain(domain) {
     return !!getOpenFocusDomainState(domain).newWindow;
+}
+
+function shouldAttachMarkerForSingleNewWindow() {
+    return !!singleNewWindowWithMarker;
+}
+
+function shouldAttachMarkerForBatchNewWindow() {
+    return !!batchNewWindowWithMarker;
 }
 
 // C 类复用窗口模式的跳转裁决：
@@ -1045,16 +1083,17 @@ function refreshOpenFocusSubmenuIfVisible() {
 }
 
 const OPEN_FOCUS_SETTING_TARGETS = Object.freeze({
-    page: { keyProp: 'pageKey', stateProp: 'page' },
-    sidepanel: { keyProp: 'sidePanelKey', stateProp: 'sidePanel' },
-    crosswindow: { keyProp: 'crossKey', stateProp: 'cross' },
-    newwindow: { keyProp: 'newWindowKey', stateProp: 'newWindow' }
+    page: { keyProp: 'pageKey', stateProp: 'page', defaultVal: false },
+    sidepanel: { keyProp: 'sidePanelKey', stateProp: 'sidePanel', defaultVal: false },
+    crosswindow: { keyProp: 'crossKey', stateProp: 'cross', defaultVal: false },
+    newwindow: { keyProp: 'newWindowKey', stateProp: 'newWindow', defaultVal: true },
+    newWindowMarker: { keyProp: 'newWindowMarkerKey', stateProp: 'newWindowMarker', defaultVal: true }
 });
 
 async function setOpenFocusSetting(target, focusEnabled, domain = 'single') {
     const targetConfig = OPEN_FOCUS_SETTING_TARGETS[target];
     if (!targetConfig) return false;
-    const normalized = normalizeOpenFocusBoolean(focusEnabled, false);
+    const normalized = normalizeOpenFocusBoolean(focusEnabled, !!targetConfig.defaultVal);
     const state = getOpenFocusDomainState(domain === 'batch' ? 'batch' : 'single');
     const storageKey = state[targetConfig.keyProp];
     if (!storageKey) return false;
@@ -1073,6 +1112,8 @@ try {
     window.shouldActivateOpenedTab = shouldActivateOpenedTab;
     window.shouldActivateForDomain = shouldActivateForDomain;
     window.shouldFocusNewWindowForDomain = shouldFocusNewWindowForDomain;
+    window.shouldAttachMarkerForSingleNewWindow = shouldAttachMarkerForSingleNewWindow;
+    window.shouldAttachMarkerForBatchNewWindow = shouldAttachMarkerForBatchNewWindow;
     window.setOpenFocusSetting = setOpenFocusSetting;
 } catch (_) { }
 
@@ -1335,6 +1376,109 @@ function getScopeFromContext(context) {
             return '';
         }
     };
+
+    const resolveBlankCardScope = () => {
+        let mdEl = (context && context.node && context.node.closest)
+            ? context.node.closest('.md-canvas-node')
+            : null;
+        const mdNodeId = String((context && context.mdNodeId) || (mdEl && mdEl.id) || '').trim();
+        if (!mdEl && mdNodeId && typeof document !== 'undefined' && document.getElementById) {
+            const candidateEl = document.getElementById(mdNodeId);
+            if (candidateEl && candidateEl.classList && candidateEl.classList.contains('md-canvas-node')) {
+                mdEl = candidateEl;
+            }
+        }
+        const mdNodes = (typeof window !== 'undefined' && window.CanvasModule && window.CanvasModule.CanvasState && Array.isArray(window.CanvasModule.CanvasState.mdNodes))
+            ? window.CanvasModule.CanvasState.mdNodes
+            : null;
+        const mdData = (mdNodeId && mdNodes)
+            ? (mdNodes.find((n) => n && String(n.id || '') === mdNodeId) || null)
+            : null;
+        if (!mdEl && !mdData) return null;
+
+        let blankTitle = '';
+        try {
+            const dir = (typeof window !== 'undefined') ? window.CanvasSidebarDirectory : null;
+            if (dir && typeof dir.getMdNodeTitle === 'function' && mdData) {
+                const dirTitle = String(dir.getMdNodeTitle(mdData) || '').trim();
+                if (dirTitle && dirTitle !== '--') {
+                    blankTitle = dirTitle;
+                }
+            }
+        } catch (_) {}
+
+        if (!blankTitle) {
+            const extractFirstLine = (rawText) => {
+                const lines = String(rawText || '').replace(/\u200B/g, '').replace(/\r\n?/g, '\n').split(/\n+/)
+                    .map((line) => line.replace(/<[^>]*>/g, ' ')
+                        .replace(/!\[([^\]]*)\]\([^)]+\)/g, '$1')
+                        .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+                        .replace(/\s+/g, ' ')
+                        .trim())
+                    .filter(Boolean);
+                if (!lines.length) return '';
+                let line = lines[0];
+                while (/^#{1,6}\s+/.test(line)) line = line.replace(/^#{1,6}\s+/, '').trim();
+                return line.replace(/^>+\s*/, '').replace(/^[-*+]\s+/, '').replace(/^\d+[.)]\s+/, '').trim();
+            };
+            const dataText = mdData
+                ? ((typeof mdData.title === 'string' && mdData.title.trim()) ? mdData.title.trim() : (mdData.markdownSource || mdData.text || mdData.html || ''))
+                : '';
+            blankTitle = extractFirstLine(dataText);
+            if (!blankTitle && mdEl) {
+                const domFallback = (mdEl.dataset && mdEl.dataset.title)
+                    || (mdEl.querySelector ? (mdEl.querySelector('.md-canvas-text, .md-canvas-editor')?.textContent || '') : '');
+                blankTitle = extractFirstLine(domFallback);
+            }
+        }
+
+        if (!blankTitle || blankTitle === '--') {
+            const lang = (typeof currentLang !== 'undefined' && currentLang) ? currentLang : 'zh_CN';
+            const isEn = String(lang).toLowerCase().startsWith('en');
+            blankTitle = isEn ? 'Blank Card' : '空白栏目';
+        }
+        try {
+            const dir = (typeof window !== 'undefined') ? window.CanvasSidebarDirectory : null;
+            if (dir && typeof dir.clampCardTitle === 'function') {
+                blankTitle = dir.clampCardTitle(blankTitle, 30);
+            } else if (blankTitle.length > 30) {
+                blankTitle = blankTitle.slice(0, 30) + '...';
+            }
+        } catch (_) {
+            if (blankTitle.length > 30) blankTitle = blankTitle.slice(0, 30) + '...';
+        }
+
+        let blankColor = '';
+        if (mdEl && mdEl.getAttribute && mdEl.getAttribute('data-has-color') === 'true') {
+            blankColor = resolveCardColor(mdEl);
+        }
+        if (!blankColor && mdData) {
+            if (typeof mdData.colorHex === 'string' && mdData.colorHex.trim()) {
+                blankColor = mdData.colorHex.trim();
+            } else if (mdData.color) {
+                const presetMap = {
+                    '1': '#fb464c', '2': '#e9973f', '3': '#e0de71',
+                    '4': '#44cf6e', '5': '#53dfdd', '6': '#a882ff',
+                    red: '#fb464c', orange: '#e9973f', yellow: '#e0de71',
+                    green: '#44cf6e', cyan: '#53dfdd', purple: '#a882ff'
+                };
+                blankColor = presetMap[String(mdData.color).toLowerCase()] || '';
+            }
+        }
+
+        return {
+            key: mdNodeId ? `blank:${mdNodeId}` : 'blank',
+            prefix: 'md',
+            kind: 'blank',
+            mdNodeId,
+            title: blankTitle,
+            color: blankColor
+        };
+    };
+
+    if (type === 'blank') {
+        return resolveBlankCardScope();
+    }
 
     // Try to resolve color from DOM
     try {
@@ -3263,17 +3407,7 @@ async function openBookmarkWithManualSelection(url, context = null) {
             if (tab && tab.id != null) {
                 await reportExtensionBookmarkOpen({ tabId: tab.id, url, source: 'history_ui' });
                 if (context) {
-                    try {
-                        const scope = getScopeFromContext(context);
-                        if (scope) {
-                            const prefix = scope.prefix || '';
-                            const titleText = scope.title || '';
-                            const label = (prefix && titleText) ? `${prefix} - ${titleText}` : (prefix || titleText || '');
-                            if (label) {
-                                await saveTabSourceLabel(tab.id, { text: label, color: scope.color || '' });
-                            }
-                        }
-                    } catch (_) {}
+                    await attachSingleCreatedTabSourceIfMarked(url, tab, context);
                 }
             }
         };
@@ -3401,26 +3535,360 @@ async function getUrlsFromContext(context) {
     }
 }
 
+function getWindowMarkerBaseUrl() {
+    try {
+        if (typeof chrome !== 'undefined' && chrome.runtime && typeof chrome.runtime.getURL === 'function') {
+            return chrome.runtime.getURL('history_html/window_marker.html');
+        }
+    } catch (_) {}
+    return '';
+}
+
+function isWindowMarkerTab(tab, markerBaseUrl = getWindowMarkerBaseUrl()) {
+    const tabUrl = (tab && (tab.url || tab.pendingUrl)) || '';
+    if (!tabUrl) return false;
+    return markerBaseUrl ? tabUrl.startsWith(markerBaseUrl) : tabUrl.includes('window_marker.html');
+}
+
+function buildWindowMarkerUrl({ mode = 'workspace', title = '', lt = '', sid = '', nid = '', type = '' } = {}) {
+    const baseUrl = getWindowMarkerBaseUrl() || 'history_html/window_marker.html';
+    const params = new URLSearchParams();
+    if (title) params.set('t', String(title));
+    if (type) params.set('type', String(type));
+    if (lt) params.set('lt', String(lt));
+    if (sid) params.set('sid', String(sid));
+    if (nid) params.set('nid', String(nid));
+    if (mode) params.set('mode', String(mode));
+    const qs = params.toString();
+    return qs ? `${baseUrl}?${qs}` : baseUrl;
+}
+
+async function findWindowMarkerTab(windowId) {
+    if (!Number.isInteger(windowId) || typeof chrome === 'undefined' || !chrome.tabs || typeof chrome.tabs.query !== 'function') {
+        return null;
+    }
+    try {
+        const markerBaseUrl = getWindowMarkerBaseUrl();
+        const tabs = await chrome.tabs.query({ windowId });
+        if (!Array.isArray(tabs)) return null;
+        const sorted = [...tabs].sort((a, b) => (a.index ?? 0) - (b.index ?? 0));
+        return sorted.find((t) => isWindowMarkerTab(t, markerBaseUrl)) || null;
+    } catch (_) {
+        return null;
+    }
+}
+
+const pendingEnsureWindowMarkerByWindowId = new Map();
+
+async function ensureWindowMarkerTab(windowId, { mode = 'workspace', title = '', lt = '', sid = '', nid = '', active = false } = {}) {
+    if (!Number.isInteger(windowId) || typeof chrome === 'undefined' || !chrome.tabs) {
+        return { tab: null, existed: false };
+    }
+    const existingLock = pendingEnsureWindowMarkerByWindowId.get(windowId);
+    if (existingLock) {
+        return await existingLock;
+    }
+
+    const task = (async () => {
+        const existing = await findWindowMarkerTab(windowId);
+        if (existing) {
+            if (active && existing.id != null && typeof chrome.tabs.update === 'function') {
+                await chrome.tabs.update(existing.id, { active: true });
+            }
+            return { tab: existing, existed: true };
+        }
+        if (typeof chrome.tabs.query !== 'function' || typeof chrome.tabs.create !== 'function') {
+            return { tab: null, existed: false };
+        }
+        const markerUrl = buildWindowMarkerUrl({ mode, title, lt, sid, nid });
+        if (!markerUrl) {
+            return { tab: null, existed: false };
+        }
+        const tabs = await chrome.tabs.query({ windowId });
+        const pinnedCount = Array.isArray(tabs) ? tabs.filter((t) => Boolean(t && t.pinned)).length : 0;
+        const createdTab = await chrome.tabs.create({
+            windowId,
+            url: markerUrl,
+            pinned: false,
+            index: pinnedCount,
+            active: Boolean(active)
+        });
+        return { tab: createdTab || null, existed: false };
+    })();
+
+    pendingEnsureWindowMarkerByWindowId.set(windowId, task);
+    try {
+        return await task;
+    } finally {
+        if (pendingEnsureWindowMarkerByWindowId.get(windowId) === task) {
+            pendingEnsureWindowMarkerByWindowId.delete(windowId);
+        }
+    }
+}
+
+async function openCurrentWindowMarkerPage() {
+    const lang = (typeof currentLang !== 'undefined' ? currentLang : 'zh_CN') || 'zh_CN';
+    const isZh = lang === 'zh_CN';
+    if (typeof chrome === 'undefined' || !chrome.tabs || !chrome.windows) {
+        return null;
+    }
+    try {
+        await ensureCurrentWindowId();
+        let winId = Number.isInteger(currentWindowId) ? currentWindowId : null;
+        if (!Number.isInteger(winId) && typeof chrome.windows.getCurrent === 'function') {
+            const currentWin = await chrome.windows.getCurrent({ populate: false }).catch(() => null);
+            if (currentWin && Number.isInteger(currentWin.id)) {
+                winId = currentWin.id;
+                currentWindowId = winId;
+            }
+        }
+        if (!Number.isInteger(winId)) return null;
+
+        const shouldJump = shouldActivateForDomain('single');
+        const { tab, existed } = await ensureWindowMarkerTab(winId, {
+            mode: 'workspace',
+            active: shouldJump
+        });
+
+        if (!tab) {
+            if (typeof showToast === 'function') {
+                showToast(isZh ? '当前窗口无法开启网页管理页' : 'Unable to open Tab Manager in this window');
+            }
+            return null;
+        }
+
+        if (!shouldJump && typeof showToast === 'function') {
+            const msg = existed
+                ? (isZh ? '当前窗口已开启网页管理页' : 'Tab Manager is already open in this window')
+                : (isZh ? '已在当前窗口左侧开启网页管理页' : 'Opened Tab Manager on the left of this window');
+            showToast(msg);
+        }
+        return { tab, existed };
+    } catch (err) {
+        console.warn('[网页管理] 开启失败:', err);
+        if (typeof showToast === 'function') {
+            showToast(isZh
+                ? '当前窗口无法开启网页管理页（无痕窗口请先在扩展设置中允许无痕访问）'
+                : 'Cannot open Tab Manager in this window (enable Incognito access if in an incognito window)');
+        }
+        return null;
+    }
+}
+
+try {
+    window.openCurrentWindowMarkerPage = openCurrentWindowMarkerPage;
+} catch (_) { }
+
+function buildScopeSourceLabel(scope) {
+    if (!scope) return null;
+    const prefix = scope.prefix || '';
+    const titleText = scope.title || '';
+    const label = (prefix && titleText) ? `${prefix} - ${titleText}` : (prefix || titleText || '');
+    if (!label) return null;
+    return { text: label, color: scope.color || '' };
+}
+
+function resolvePermanentNodeContext(folderId, context = null) {
+    let element = context && context.node ? context.node : null;
+    if (!element && folderId && typeof document !== 'undefined' && document.querySelector) {
+        try {
+            element = document.querySelector(`.tree-item[data-node-id="${folderId}"]`);
+        } catch (_) {}
+    }
+    return {
+        ...(context || {}),
+        treeType: 'permanent',
+        nodeId: (context && context.nodeId) || folderId,
+        node: element,
+        permanentCopyId: (context && (context.permanentCopyId || context.permanentSectionCopyId))
+            || (element ? (element.dataset.permanentCopyId || element.dataset.permanentSectionCopyId) : null),
+        permanentDisplayIndex: (context && (context.permanentDisplayIndex || context.permanentSectionDisplayIndex))
+            || (element ? element.dataset.permanentDisplayIndex : null),
+        nodeTitle: (context && context.nodeTitle) || (element && element.dataset ? element.dataset.nodeTitle : '') || ''
+    };
+}
+
+function collectSourceLabelEntriesForTabs(tabs, { urlToScopeMap = null, singleScope = null, fallbackUrls = [] } = {}) {
+    if (!Array.isArray(tabs) || !tabs.length) return [];
+    const singleLabel = singleScope ? buildScopeSourceLabel(singleScope) : null;
+    const entries = [];
+    for (let i = 0; i < tabs.length; i++) {
+        const tab = tabs[i];
+        if (!tab || !Number.isFinite(tab.id)) continue;
+        let label = singleLabel;
+        if (!label && urlToScopeMap) {
+            const candidateUrls = [tab.pendingUrl, tab.url, fallbackUrls[i]].filter(Boolean);
+            for (const candidate of candidateUrls) {
+                const scope = urlToScopeMap[candidate];
+                if (scope) {
+                    label = buildScopeSourceLabel(scope);
+                    if (label) break;
+                }
+            }
+        }
+        if (label) {
+            entries.push({ tabId: tab.id, label });
+        }
+    }
+    return entries;
+}
+
+function resolveHyperlinkSourceMarkerArgs(context = null) {
+    const hasBlankCardNode = Boolean(
+        context && context.treeType === 'blank' && (
+            context.mdNodeId
+            || (context.node && context.node.closest && context.node.closest('.md-canvas-node'))
+        )
+    );
+    const hasSectionScope = Boolean(
+        context && (
+            context.treeType === 'temporary'
+            || context.treeType === 'permanent'
+            || hasBlankCardNode
+            || context.sectionId
+            || context.permanentCopyId
+        )
+    );
+    return {
+        markerContext: hasSectionScope ? context : null,
+        fallbackLabel: null
+    };
+}
+
+async function attachSourceLabelsToCreatedItemsIfMarked(createdItems, { sourceMode = '', singleScope = null, context = null, fallbackLabel = null } = {}) {
+    if (!Array.isArray(createdItems) || !createdItems.length) return;
+    try {
+        const firstTab = createdItems[0] && createdItems[0].tab;
+        let targetWindowId = (firstTab && Number.isInteger(firstTab.windowId)) ? firstTab.windowId : currentWindowId;
+        if (targetWindowId == null) {
+            await ensureCurrentWindowId();
+            targetWindowId = currentWindowId;
+        }
+        if (!await windowHasSourceMarkerPage(targetWindowId)) return;
+
+        let resolvedSingleScope = singleScope;
+        let urlToScopeMap = null;
+        if (!resolvedSingleScope && context) {
+            resolvedSingleScope = getScopeFromContext(context);
+        } else if (!resolvedSingleScope && sourceMode === 'selection') {
+            urlToScopeMap = await buildSelectionUrlToScopeMap();
+        }
+
+        const tabs = [];
+        const fallbackUrls = [];
+        createdItems.forEach((item) => {
+            if (item && item.tab && Number.isFinite(item.tab.id)) {
+                tabs.push(item.tab);
+                fallbackUrls.push(item.url || '');
+            }
+        });
+        let labelEntries = collectSourceLabelEntriesForTabs(tabs, {
+            urlToScopeMap,
+            singleScope: resolvedSingleScope,
+            fallbackUrls
+        });
+        if (!labelEntries.length && fallbackLabel) {
+            labelEntries = tabs.map((t) => ({ tabId: t.id, label: fallbackLabel }));
+        }
+        if (labelEntries.length) {
+            await saveTabSourceLabelsBatch(labelEntries);
+        }
+    } catch (err) {
+        console.warn('[window_marker] attachSourceLabelsToCreatedItemsIfMarked failed:', err);
+    }
+}
+
+async function attachSingleCreatedTabSourceIfMarked(url, tab, context = null, isHyperlink = false) {
+    if (!tab || tab.id == null) return;
+    const isLink = Boolean(isHyperlink || (context && context.isHyperlink));
+    if (!context && !isLink) return;
+    if (isLink) {
+        const { markerContext } = resolveHyperlinkSourceMarkerArgs(context);
+        if (!markerContext) return;
+        await attachSourceLabelsToCreatedItemsIfMarked([{ url, tab }], {
+            context: markerContext
+        });
+        return;
+    }
+    await attachSourceLabelsToCreatedItemsIfMarked([{ url, tab }], { context });
+}
+
+async function attachMarkerToCreatedWindow(createdWin, { urls = [], markerMeta = {}, incognito = false, domain = 'batch' } = {}) {
+    if (!createdWin || !Number.isInteger(createdWin.id)) return null;
+    if (incognito || createdWin.incognito === true) return null;
+    const isSingleDomain = domain === 'single';
+    const shouldAttach = isSingleDomain ? shouldAttachMarkerForSingleNewWindow() : shouldAttachMarkerForBatchNewWindow();
+    if (!shouldAttach) return null;
+
+    try {
+        let singleScope = markerMeta && markerMeta.singleScope ? markerMeta.singleScope : null;
+        let urlToScopeMap = null;
+        if (!singleScope && markerMeta && markerMeta.context) {
+            singleScope = getScopeFromContext(markerMeta.context);
+        } else if (!singleScope && markerMeta && markerMeta.sourceMode === 'selection') {
+            urlToScopeMap = await buildSelectionUrlToScopeMap();
+        }
+
+        const markerBaseUrl = getWindowMarkerBaseUrl();
+        let contentTabs = Array.isArray(createdWin.tabs) ? createdWin.tabs : [];
+        if (!contentTabs.length && typeof chrome !== 'undefined' && chrome.tabs && typeof chrome.tabs.query === 'function') {
+            contentTabs = await chrome.tabs.query({ windowId: createdWin.id });
+        }
+        const filteredTabs = (Array.isArray(contentTabs) ? contentTabs : [])
+            .filter((t) => t && Number.isFinite(t.id) && !isWindowMarkerTab(t, markerBaseUrl))
+            .sort((a, b) => (a.index ?? 0) - (b.index ?? 0));
+
+        let labelEntries = collectSourceLabelEntriesForTabs(filteredTabs, {
+            urlToScopeMap,
+            singleScope,
+            fallbackUrls: urls
+        });
+        if (!labelEntries.length && markerMeta && markerMeta.fallbackLabel) {
+            labelEntries = filteredTabs.map((t) => ({ tabId: t.id, label: markerMeta.fallbackLabel }));
+        }
+        if (labelEntries.length) {
+            await saveTabSourceLabelsBatch(labelEntries);
+        }
+
+        const defaultMode = isSingleDomain ? 'workspace' : 'batch-window';
+        return await ensureWindowMarkerTab(createdWin.id, {
+            mode: (markerMeta && markerMeta.mode) || defaultMode,
+            title: (markerMeta && markerMeta.title) || '',
+            lt: (markerMeta && markerMeta.lt) || '',
+            sid: (markerMeta && markerMeta.sid) || '',
+            nid: (markerMeta && markerMeta.nid) || '',
+            active: false
+        });
+    } catch (err) {
+        console.warn('[window_marker] attachMarkerToCreatedWindow failed:', err);
+        return null;
+    }
+}
+
 // 仅当目标窗口存在启用了「来源」列的 window_marker.html 管理页时才需采集并写入来源标记
 async function windowHasSourceMarkerPage(targetWindowId) {
     if (!targetWindowId || typeof chrome === 'undefined' || !chrome.tabs || !chrome.tabs.query) {
         return false;
     }
     try {
-        const markerBaseUrl = (chrome.runtime && chrome.runtime.getURL)
-            ? chrome.runtime.getURL('history_html/window_marker.html')
-            : '';
+        const markerBaseUrl = getWindowMarkerBaseUrl();
         const tabs = await chrome.tabs.query({ windowId: targetWindowId });
         if (!Array.isArray(tabs)) return false;
         return tabs.some((t) => {
+            if (!isWindowMarkerTab(t, markerBaseUrl)) return false;
             const tabUrl = (t && (t.url || t.pendingUrl)) || '';
-            if (!tabUrl) return false;
-            if (markerBaseUrl ? !tabUrl.startsWith(markerBaseUrl) : !tabUrl.includes('window_marker.html')) {
-                return false;
-            }
             try {
-                const mode = new URL(tabUrl).searchParams.get('mode') || '';
-                return mode === 'same-window' || mode === 'scoped-window' || mode === 'same-window-specific-group';
+                const parsed = new URL(tabUrl, 'http://localhost');
+                const mode = parsed.searchParams.get('mode') || '';
+                const type = parsed.searchParams.get('type') || '';
+                if (!mode) {
+                    return type !== 'hyperlink';
+                }
+                return mode === 'same-window'
+                    || mode === 'scoped-window'
+                    || mode === 'same-window-specific-group'
+                    || mode === 'batch-window'
+                    || mode === 'workspace';
             } catch (_) {
                 return false;
             }
@@ -3597,8 +4065,9 @@ try {
 // ========== 超链接系统：独立的打开函数（不与书签共享状态） ==========
 
 // 超链接：新标签页打开
-async function openHyperlinkNewTab(url) {
+async function openHyperlinkNewTab(url, options = {}) {
     if (!url) return;
+    const context = options && options.context ? options.context : null;
     try {
         if (typeof chrome !== 'undefined' && chrome.tabs && chrome.tabs.create) {
             const placement = await getNewTabPlacementProperties();
@@ -3610,6 +4079,7 @@ async function openHyperlinkNewTab(url) {
                 ...createPlacement
             });
             await groupCreatedTabIfNeeded(tab, groupId, placementMode, currentTabId);
+            await attachSingleCreatedTabSourceIfMarked(url, tab, context, true);
         } else {
             window.open(url, '_blank');
         }
@@ -3619,53 +4089,59 @@ async function openHyperlinkNewTab(url) {
     }
 }
 
-// 超链接：新窗口打开
-async function openHyperlinkNewWindow(url) {
+async function openHyperlinkWindowImpl(url, { incognito = false, context = null, logTag = '[超链接]' } = {}) {
     if (!url) return;
     try {
         if (typeof chrome !== 'undefined' && chrome.windows && chrome.windows.create) {
-            await chrome.windows.create({ url, focused: shouldFocusNewWindowForDomain('single') });
-        } else {
-            window.open(url, '_blank');
-        }
-    } catch (error) {
-        console.error('[超链接] 新窗口打开失败:', error);
-        window.open(url, '_blank');
-    }
-}
-
-// 超链接：无痕窗口打开（独立于书签系统）
-async function openHyperlinkIncognito(url) {
-    if (!url) return;
-    const lang = currentLang || 'zh_CN';
-
-    try {
-        if (typeof chrome !== 'undefined' && chrome.windows && chrome.windows.create) {
-            try {
-                await chrome.windows.create({ url, incognito: true, focused: shouldFocusNewWindowForDomain('single') });
-            } catch (error) {
-                if (error.message && error.message.includes('Incognito mode is disabled')) {
-                    const msg = lang === 'zh_CN'
-                        ? '无痕模式已禁用。正在普通窗口中打开。\n\n如需使用无痕模式，请在扩展程序设置中启用"在无痕模式下运行"。'
-                        : 'Incognito mode is disabled. Opening in normal window.\n\nTo use incognito mode, enable "Allow in Incognito" in extension settings.';
-                    alert(msg);
-                    await chrome.windows.create({ url, incognito: false, focused: shouldFocusNewWindowForDomain('single') });
-                } else {
-                    throw error;
-                }
+            const { createdWin, actualIncognito } = await createWindowWithIncognitoFallback({
+                url,
+                incognito,
+                domain: 'single',
+                logTag
+            });
+            if (createdWin && !actualIncognito && createdWin.incognito !== true && shouldAttachMarkerForSingleNewWindow()) {
+                const { markerContext, fallbackLabel } = resolveHyperlinkSourceMarkerArgs(context);
+                await attachMarkerToCreatedWindow(createdWin, {
+                    urls: [url],
+                    incognito: actualIncognito,
+                    domain: 'single',
+                    markerMeta: {
+                        mode: 'workspace',
+                        context: markerContext,
+                        fallbackLabel
+                    }
+                });
             }
         } else {
             window.open(url, '_blank');
         }
     } catch (error) {
-        console.error('[超链接] 无痕窗口打开失败:', error);
+        console.error(`${logTag} 打开失败:`, error);
         window.open(url, '_blank');
     }
 }
 
+// 超链接：新窗口打开
+async function openHyperlinkNewWindow(url, opts = {}) {
+    await openHyperlinkWindowImpl(url, {
+        incognito: false,
+        context: opts && opts.context ? opts.context : null,
+        logTag: '[超链接] 新窗口'
+    });
+}
+
+// 超链接：无痕窗口打开（独立于书签系统）
+async function openHyperlinkIncognito(url, opts = {}) {
+    await openHyperlinkWindowImpl(url, {
+        incognito: true,
+        context: opts && opts.context ? opts.context : null,
+        logTag: '[超链接] 无痕窗口'
+    });
+}
+
 // 超链接：在特定标签组中打开（Group名："Hyperlink 1", "Hyperlink 2"...）
 async function openHyperlinkInSpecificTabGroup(url, options = {}) {
-    const { forceNew = false } = options;
+    const { forceNew = false, context = null } = options || {};
     const lang = currentLang || 'zh_CN';
 
     if (!url) return;
@@ -3711,7 +4187,7 @@ async function openHyperlinkInSpecificTabGroup(url, options = {}) {
                     });
                 }
 
-                ;
+                await attachSingleCreatedTabSourceIfMarked(url, tab, context, true);
                 return;
             } catch (error) {
                 console.warn('[超链接] 分组已失效或窗口不匹配，创建新分组');
@@ -3738,9 +4214,9 @@ async function openHyperlinkInSpecificTabGroup(url, options = {}) {
             });
 
             await setHyperlinkSpecificGroupInfo(groupId, winId);
-
-            ;
         }
+
+        await attachSingleCreatedTabSourceIfMarked(url, tab, context, true);
     } catch (error) {
         console.error('[超链接] 分组打开失败:', error);
         window.open(url, '_blank');
@@ -3749,7 +4225,7 @@ async function openHyperlinkInSpecificTabGroup(url, options = {}) {
 
 // 超链接：在特定窗口中打开（带书签画布tab + Window名："Hyperlink 1", "Hyperlink 2"...）
 async function openHyperlinkInSpecificWindow(url, options = {}) {
-    const { forceNew = false } = options;
+    const { forceNew = false, context = null } = options || {};
     const lang = currentLang || 'zh_CN';
 
     if (!url) return;
@@ -3777,12 +4253,11 @@ async function openHyperlinkInSpecificWindow(url, options = {}) {
                                 await chrome.windows.update(hyperlinkSpecificWindowId, { focused: true });
                             } catch (_) {}
                         }
-                        const reg = await readHyperlinkWindowRegistry();
-                        const entry = reg.find(e => e.windowId === hyperlinkSpecificWindowId);
-                        const num = entry ? entry.number : 1;
-                        const label = (currentLang || 'zh_CN') === 'zh_CN' ? `超链接-${num}` : `Hyperlink-${num}`;
-                        await saveTabSourceLabel(tab.id, label);
-                        ;
+                        const { markerContext } = resolveHyperlinkSourceMarkerArgs(context);
+                        if (markerContext && tab && tab.id != null) {
+                            const label = buildScopeSourceLabel(getScopeFromContext(markerContext));
+                            if (label) await saveTabSourceLabel(tab.id, label);
+                        }
                         return;
                     }
                 } catch (error) {
@@ -3815,9 +4290,10 @@ async function openHyperlinkInSpecificWindow(url, options = {}) {
             await setHyperlinkSpecificWindowId(created.id);
 
             const firstTabId = created?.tabs?.[0]?.id ?? null;
-            if (firstTabId != null) {
-                const label = (currentLang || 'zh_CN') === 'zh_CN' ? `超链接-${nextNumber}` : `Hyperlink-${nextNumber}`;
-                await saveTabSourceLabel(firstTabId, label);
+            const { markerContext } = resolveHyperlinkSourceMarkerArgs(context);
+            if (firstTabId != null && markerContext) {
+                const label = buildScopeSourceLabel(getScopeFromContext(markerContext));
+                if (label) await saveTabSourceLabel(firstTabId, label);
             }
 
             // 注册到超链接窗口注册表
@@ -4955,6 +5431,34 @@ function rememberBatchSelection(nodeElement) {
 // VI. CONTEXT MENU INIT, RENDERING, POSITIONING & HYPERLINK MENU (右键菜单初始化、渲染、定位与超链接菜单)
 // =================================================================================
 
+function buildHyperlinkDomContext(linkElement, rawUrl = '') {
+    const url = rawUrl || (linkElement && linkElement.href) || '';
+    const permanentSection = linkElement && linkElement.closest
+        ? linkElement.closest('#permanentSection, .permanent-bookmark-section')
+        : null;
+    const tempNode = linkElement && linkElement.closest
+        ? linkElement.closest('.temp-canvas-node')
+        : null;
+    const mdNode = (!tempNode && !permanentSection && linkElement && linkElement.closest)
+        ? linkElement.closest('.md-canvas-node')
+        : null;
+    return {
+        url: url,
+        title: (linkElement && (linkElement.textContent || linkElement.title)) || url,
+        isHyperlink: true,
+        node: linkElement || null,
+        treeType: tempNode ? 'temporary' : (permanentSection ? 'permanent' : 'blank'),
+        sectionId: (tempNode && tempNode.dataset) ? (tempNode.dataset.sectionId || null) : null,
+        mdNodeId: (mdNode && mdNode.id) ? mdNode.id : null,
+        permanentCopyId: (permanentSection && permanentSection.dataset) ? (permanentSection.dataset.permanentSectionCopyId || null) : null,
+        permanentDisplayIndex: (permanentSection && permanentSection.dataset) ? (permanentSection.dataset.permanentSectionDisplayIndex || null) : null
+    };
+}
+
+try {
+    window.buildHyperlinkDomContext = buildHyperlinkDomContext;
+} catch (_) { }
+
 // 绑定超链接的右键菜单和左键点击（用于描述区域中的链接）
 function attachHyperlinkContextMenu() {
     // 1. 右键菜单：使用事件委托，监听整个文档的右键点击
@@ -5012,13 +5516,7 @@ function attachHyperlinkContextMenu() {
             e.stopPropagation();
 
             const url = linkElement.href;
-            const context = {
-                url: url,
-                title: linkElement.textContent || linkElement.title || url,
-                isHyperlink: true,
-                treeType: linkElement.closest('.temp-canvas-node') ? 'temporary' : 'permanent',
-                sectionId: linkElement.closest('.temp-canvas-node')?.dataset.sectionId || null
-            };
+            const context = buildHyperlinkDomContext(linkElement, url);
 
             ;
 
@@ -5271,22 +5769,13 @@ async function showHyperlinkContextMenu(e, linkElement) {
         return;
     }
 
+    // 获取上下文（判断是永久栏目、临时栏目还是空白卡片）
+    const context = buildHyperlinkDomContext(linkElement, url);
+
     // 移除链接元素的title属性，避免显示浏览器默认tooltip
     if (linkElement.hasAttribute('title')) {
         linkElement.removeAttribute('title');
     }
-
-    // 获取上下文（判断是永久栏目还是临时栏目）
-    const permanentSection = linkElement.closest('#permanentSection, .permanent-bookmark-section');
-    const tempNode = linkElement.closest('.temp-canvas-node');
-
-    const context = {
-        url: url,
-        title: linkElement.textContent || linkElement.title || url,
-        isHyperlink: true,
-        treeType: tempNode ? 'temporary' : 'permanent',
-        sectionId: tempNode ? tempNode.dataset.sectionId : null
-    };
 
     ;
 
@@ -5343,12 +5832,12 @@ async function showHyperlinkContextMenu(e, linkElement) {
                     // 同一标签组的"新分组"徽标
                     case 'hyperlink-same-group-new':
                         setHyperlinkDefaultOpenMode('specific-group');
-                        await openHyperlinkInSpecificTabGroup(context.url, { forceNew: true });
+                        await openHyperlinkInSpecificTabGroup(context.url, { forceNew: true, context });
                         break;
                     // 同一窗口的"新窗口"徽标
                     case 'hyperlink-same-window-new':
                         setHyperlinkDefaultOpenMode('specific-window');
-                        await openHyperlinkInSpecificWindow(context.url, { forceNew: true });
+                        await openHyperlinkInSpecificWindow(context.url, { forceNew: true, context });
                         break;
                     case 'hyperlink-open-manual-select-template-run':
                         hideContextMenu();
@@ -5559,24 +6048,24 @@ async function handleHyperlinkMenuAction(action, context) {
         switch (action) {
             case 'hyperlink-open-new-tab':
                 setHyperlinkDefaultOpenMode('new-tab');
-                await openHyperlinkNewTab(url);
+                await openHyperlinkNewTab(url, { context });
                 break;
 
             case 'hyperlink-open-new-window':
                 setHyperlinkDefaultOpenMode('new-window');
-                await openHyperlinkNewWindow(url);
+                await openHyperlinkNewWindow(url, { context });
                 break;
 
             case 'hyperlink-open-same-group':
                 // 右键点击 = 勾选模式 + 复用已有分组打开（点击 sub-badge 才强制新建）
                 setHyperlinkDefaultOpenMode('specific-group');
-                await openHyperlinkInSpecificTabGroup(url);
+                await openHyperlinkInSpecificTabGroup(url, { context });
                 break;
 
             case 'hyperlink-open-specific-window':
                 // 右键点击 = 勾选模式 + 复用已有窗口打开（点击 sub-badge 才强制新建）
                 setHyperlinkDefaultOpenMode('specific-window');
-                await openHyperlinkInSpecificWindow(url);
+                await openHyperlinkInSpecificWindow(url, { context });
                 break;
 
             case 'hyperlink-open-manual-select':
@@ -5589,7 +6078,7 @@ async function handleHyperlinkMenuAction(action, context) {
             case 'hyperlink-open-incognito':
                 // 无痕窗口
                 setHyperlinkDefaultOpenMode('incognito');
-                await openHyperlinkIncognito(url);
+                await openHyperlinkIncognito(url, { context });
                 break;
 
             default:
@@ -5626,10 +6115,10 @@ async function openHyperlinkWithDefaultMode(url, options = {}) {
     try {
         switch (hyperlinkDefaultOpenMode) {
             case 'new-tab':
-                await openHyperlinkNewTab(url);
+                await openHyperlinkNewTab(url, { context });
                 break;
             case 'new-window':
-                await openHyperlinkNewWindow(url);
+                await openHyperlinkNewWindow(url, { context });
                 break;
             case 'specific-window':
                 await openHyperlinkInSpecificWindow(url, { context });
@@ -5639,16 +6128,16 @@ async function openHyperlinkWithDefaultMode(url, options = {}) {
                 break;
             case 'manual-select':
                 if (typeof openBookmarkWithManualSelection === 'function') {
-                    await openBookmarkWithManualSelection(url);
+                    await openBookmarkWithManualSelection(url, context);
                 } else {
-                    await openHyperlinkNewTab(url);
+                    await openHyperlinkNewTab(url, { context });
                 }
                 break;
             case 'incognito':
-                await openHyperlinkIncognito(url);
+                await openHyperlinkIncognito(url, { context });
                 break;
             default:
-                await openHyperlinkNewTab(url);
+                await openHyperlinkNewTab(url, { context });
         }
     } catch (err) {
         console.warn('[超链接] openHyperlinkWithDefaultMode 失败，回退 window.open:', err);
@@ -6730,6 +7219,7 @@ function renderOpenFocusSubmenu() {
     const helpTitle = isZh ? '跳转规则说明' : 'Jump Rules';
     const intraHelpTitle = isZh ? '本窗口内打开' : 'Open in This Window';
     const crossHelpTitle = isZh ? '其他窗口打开' : 'Open in Other Windows';
+    const monitorHelpTitle = isZh ? '窗口管理' : 'Window Monitor';
 
     // 头部总说明：不属于任何一分区的通用事实（新建窗口行为、共用范围、手动选择独立性）
     const headerHelpItems = isBatchDomain
@@ -6769,12 +7259,12 @@ function renderOpenFocusSubmenu() {
             ])
         : (isZh
             ? [
-                '• 涉及：新标签页、同一标签组、专属标签组。',
-                '• 这些都在当前窗口里开标签，跳转只是窗内的事——激活新标签并切过去；不跳转则后台静默。'
+                '• 涉及：新标签页、同一标签组、专属标签组，以及顶栏「设置 → 网页管理」。',
+                '• 这些都在当前窗口里开标签，跳转只是窗内的事——激活新标签/管理页并切过去；不跳转则后台静默。'
             ]
             : [
-                '• Covers: New Tab, Same Group, Exclusive Group.',
-                '• These open tabs in the current window — jumping only activates the new tab and switches to it; staying keeps it in the background.'
+                '• Covers: New Tab, Same Group, Exclusive Group, and Settings → Tab Manager.',
+                '• These open tabs in the current window — jumping only activates the new tab/manager and switches to it; staying keeps it in the background.'
             ]);
 
     // 其他窗口分区说明
@@ -6802,6 +7292,26 @@ function renderOpenFocusSubmenu() {
                 '• If the target window happens to be the current one, the "Open in This Window" rules apply; on macOS, following into a window on another Space triggers a system-level Space switch.'
             ]);
 
+    const monitorHelpItems = isBatchDomain
+        ? (isZh
+            ? [
+                '• 仅控制批量与文件夹新建普通窗口时，是否在窗口最左侧静默附带「网页管理」页（默认开启；无痕窗口除外，与单个设置互不影响）。',
+                '• 管理页静默挂载，不影响也不改变上方的跳转设置。'
+            ]
+            : [
+                '• Only controls whether new normal windows from batch or folder opens silently include a Tab Manager page on the far left (enabled by default; skipped in incognito, independent of Single).',
+                '• Mounts quietly in the background without changing any Jump Settings above.'
+            ])
+        : (isZh
+            ? [
+                '• 控制单个书签与超链接以「新窗口」模式新建普通窗口时，是否在最左侧静默附带「网页管理」页（默认开启；无痕窗口除外，与批量设置互不影响）。',
+                '• 管理页静默挂载，不影响上方「新建窗口时」设定；顶栏「设置 → 网页管理」手动打开时的跳转行为则直接跟随上方「侧边栏 / 标签页」开关。'
+            ]
+            : [
+                '• Controls whether new normal windows from single bookmarks or hyperlinks silently include a Tab Manager page on the far left (enabled by default; skipped in incognito, independent of Batch).',
+                '• Mounts quietly without changing "Creating a window" above; opening Tab Manager manually from Settings follows the "Side Panel / Tab Page" switches above.'
+            ]);
+
     const surfaces = [
         {
             target: 'sidepanel',
@@ -6817,17 +7327,23 @@ function renderOpenFocusSubmenu() {
         }
     ];
 
-    const renderFocusRow = (row) => `
+    const defaultOnLabel = isZh ? '跳转' : 'Jump';
+    const defaultOffLabel = isZh ? '不跳转' : 'Stay';
+    const renderFocusRow = (row) => {
+        const onLabel = row.onLabel || defaultOnLabel;
+        const offLabel = row.offLabel || defaultOffLabel;
+        return `
                     <div class="open-focus-row${row.isCurrent ? ' is-current-surface' : ''}" data-surface="${row.target}">
                         <div class="open-focus-row-label">
                             <span>${row.label}</span>
                             ${row.isCurrent ? `<span class="open-focus-current-pill">${isZh ? '当前' : 'Now'}</span>` : ''}
                         </div>
-                        <button type="button" class="open-focus-toggle${row.enabled ? ' is-on' : ''}" data-action="set-open-focus" data-focus-target="${row.target}" data-focus-value="${row.enabled ? 'false' : 'true'}" role="switch" aria-checked="${row.enabled}" aria-label="${row.label}">
-                            <span class="open-focus-toggle-state">${row.enabled ? (isZh ? '跳转' : 'Jump') : (isZh ? '不跳转' : 'Stay')}</span>
+                        <button type="button" class="open-focus-toggle${row.enabled ? ' is-on' : ''}" data-action="set-open-focus" data-focus-target="${row.target}" data-focus-value="${row.enabled ? 'false' : 'true'}" data-on-label="${onLabel}" data-off-label="${offLabel}" role="switch" aria-checked="${row.enabled}" aria-label="${row.label}">
+                            <span class="open-focus-toggle-state">${row.enabled ? onLabel : offLabel}</span>
                             <span class="open-focus-switch"><span class="open-focus-switch-knob"></span></span>
                         </button>
                     </div>`;
+    };
 
     const newWindowRow = {
         target: 'newwindow',
@@ -6843,6 +7359,15 @@ function renderOpenFocusSubmenu() {
         enabled: !!focusState.cross
     };
 
+    const newWindowMarkerRow = {
+        target: 'newWindowMarker',
+        label: isZh ? '新窗口带管理页' : 'Monitor tab in new window',
+        isCurrent: false,
+        enabled: !!focusState.newWindowMarker,
+        onLabel: isZh ? '开启' : 'On',
+        offLabel: isZh ? '关闭' : 'Off'
+    };
+
     // 可复用的帮助按钮 + tooltip 结构；inline 版本用于分区标题内联，tooltip 向右展开
     // helpKey 用于重渲染后恢复打开状态
     const renderFocusHelpWrap = (helpKey, title, items, inline = false) => `
@@ -6855,6 +7380,14 @@ function renderOpenFocusSubmenu() {
                         ${items.map(line => `<p>${line}</p>`).join('')}
                     </div>
                 </div>`;
+
+    const monitorSectionHtml = `
+            <div class="open-focus-section">
+                <div class="open-focus-section-title"><span>${monitorHelpTitle}</span>${renderFocusHelpWrap('monitor', monitorHelpTitle, monitorHelpItems, true)}</div>
+                <div class="open-focus-rows">
+                    ${renderFocusRow(newWindowMarkerRow)}
+                </div>
+            </div>`;
 
     openFocusSubmenu.innerHTML = `
         <div class="open-focus-card">
@@ -6876,6 +7409,7 @@ function renderOpenFocusSubmenu() {
                     ${isBatchDomain ? '' : renderFocusRow(crossRow)}
                 </div>
             </div>
+            ${monitorSectionHtml}
         </div>
     `;
 
@@ -6972,7 +7506,9 @@ function renderOpenFocusSubmenu() {
             btn.dataset.focusValue = nextEnabled ? 'false' : 'true';
             const stateEl = btn.querySelector('.open-focus-toggle-state');
             if (stateEl) {
-                stateEl.textContent = nextEnabled ? (isZh ? '跳转' : 'Jump') : (isZh ? '不跳转' : 'Stay');
+                const onLabel = btn.dataset.onLabel || (isZh ? '跳转' : 'Jump');
+                const offLabel = btn.dataset.offLabel || (isZh ? '不跳转' : 'Stay');
+                stateEl.textContent = nextEnabled ? onLabel : offLabel;
             }
         });
     });
@@ -9953,7 +10489,42 @@ function collectTempUrls(sectionId, nodeId) {
     return urls;
 }
 
-async function openUrlList(urls, { newWindow = false, incognito = false, tabGroup = false, groupTitle = '' } = {}) {
+async function createWindowWithIncognitoFallback({ url, incognito = false, domain = 'batch', logTag = '[openUrlList]' } = {}) {
+    const urls = Array.isArray(url) ? url : (url ? [url] : []);
+    let createdWin = null;
+    let actualIncognito = Boolean(incognito);
+    try {
+        createdWin = await chrome.windows.create({
+            url,
+            incognito: actualIncognito,
+            focused: shouldFocusNewWindowForDomain(domain)
+        });
+    } catch (error) {
+        if (incognito && error && error.message && error.message.includes('Incognito mode is disabled')) {
+            const lang = (typeof currentLang !== 'undefined' ? currentLang : 'zh_CN');
+            const message = domain === 'single'
+                ? (lang === 'zh_CN'
+                    ? '无痕模式已被禁用。将在普通窗口中打开。\n\n若要使用无痕模式，请在扩展管理页面启用"在无痕模式下启用"。'
+                    : 'Incognito mode is disabled. Opening in normal window.\n\nTo use incognito mode, enable "Allow in Incognito" in extension settings.')
+                : (lang === 'zh_CN'
+                    ? '无痕模式已被禁用。将在普通窗口中打开。\n\n若要使用无痕模式，请在扩展管理页面启用"在无痕模式下启用"。'
+                    : 'Incognito mode is disabled. Opening in normal window.\n\nTo use incognito mode, enable "Allow in Incognito" in extension settings.');
+            alert(message);
+            actualIncognito = false;
+            createdWin = await chrome.windows.create({
+                url,
+                incognito: false,
+                focused: shouldFocusNewWindowForDomain(domain)
+            });
+        } else {
+            console.error(`${logTag} 新窗口失败:`, error);
+            urls.forEach(u => window.open(u, '_blank'));
+        }
+    }
+    return { createdWin, actualIncognito };
+}
+
+async function openUrlList(urls, { newWindow = false, incognito = false, tabGroup = false, groupTitle = '', markerMeta = null } = {}) {
     if (!urls || !urls.length) {
         const lang = (typeof currentLang !== 'undefined' ? currentLang : 'zh_CN');
         alert(lang === 'zh_CN' ? '没有可打开的书签' : 'No bookmarks to open');
@@ -9970,21 +10541,19 @@ async function openUrlList(urls, { newWindow = false, incognito = false, tabGrou
 
     if (newWindow) {
         if (chrome && chrome.windows) {
-            try {
-                await chrome.windows.create({ url: urls, incognito, focused: shouldFocusNewWindowForDomain('batch') });
-            } catch (error) {
-                if (incognito && error.message && error.message.includes('Incognito mode is disabled')) {
-                    const lang = (typeof currentLang !== 'undefined' ? currentLang : 'zh_CN');
-                    const message = lang === 'zh_CN'
-                         ? '无痕模式已被禁用。将在普通窗口中打开。\n\n若要使用无痕模式，请在扩展管理页面启用"在无痕模式下启用"。'
-                         : 'Incognito mode is disabled. Opening in normal window.\n\nTo use incognito mode, enable "Allow in Incognito" in extension settings.';
-                    alert(message);
-                    // 降级为普通新窗口
-                    await chrome.windows.create({ url: urls, incognito: false, focused: shouldFocusNewWindowForDomain('batch') });
-                } else {
-                    console.error('[openUrlList] 新窗口失败:', error);
-                    urls.forEach(url => window.open(url, '_blank'));
-                }
+            const { createdWin, actualIncognito } = await createWindowWithIncognitoFallback({
+                url: urls,
+                incognito,
+                domain: 'batch',
+                logTag: '[openUrlList]'
+            });
+            if (createdWin && !actualIncognito && createdWin.incognito !== true) {
+                await attachMarkerToCreatedWindow(createdWin, {
+                    urls,
+                    incognito: actualIncognito,
+                    domain: 'batch',
+                    markerMeta: markerMeta || { sourceMode: 'selection' }
+                });
             }
         } else {
             urls.forEach(url => window.open(url, '_blank'));
@@ -10011,6 +10580,11 @@ async function openUrlList(urls, { newWindow = false, incognito = false, tabGrou
                 try { await chrome.tabs.update(openedTabIds[0], { active: true }); } catch (_) {}
             }
         }
+
+        const sourceOpts = (markerMeta && (markerMeta.singleScope || markerMeta.context))
+            ? { singleScope: markerMeta.singleScope || null, context: markerMeta.context || null }
+            : { sourceMode: 'selection' };
+        await attachSourceLabelsToCreatedItemsIfMarked(created, sourceOpts);
     } else {
         urls.forEach(url => window.open(url, '_blank'));
     }
@@ -10023,7 +10597,20 @@ async function openTempUrls(sectionId, nodeId, options = {}) {
         alert(lang === 'zh_CN' ? '文件夹中没有书签' : 'No bookmarks in folder');
         return;
     }
-    await openUrlList(urls, options);
+    let markerMeta = options && options.markerMeta ? options.markerMeta : null;
+    if (!markerMeta) {
+        const manager = getTempManager();
+        const entry = (manager && typeof manager.findItem === 'function') ? manager.findItem(sectionId, nodeId) : null;
+        const folderTitle = (entry && entry.item && entry.item.title) ? String(entry.item.title).trim() : (options.groupTitle || '');
+        markerMeta = {
+            title: folderTitle,
+            lt: 'temporary',
+            sid: sectionId || '',
+            nid: nodeId || '',
+            context: { treeType: 'temporary', sectionId, nodeId }
+        };
+    }
+    await openUrlList(urls, { ...options, markerMeta });
 }
 
 function normalizePastePlacement(isFolder, requestedPlacement) {
@@ -10477,21 +11064,21 @@ function markClipboardPayloadSource(itemsInput, sourceKind) {
 async function handleTempMenuAction(action, context) {
     switch (action) {
         case 'open':
-            await openBookmark(context.nodeUrl);
+            await openBookmark(context.nodeUrl, context);
             break;
         case 'open-new-tab':
             if (!shouldAllowBookmarkOpen(`${action}-${context.nodeUrl}`)) return;
-            await openBookmarkNewTab(context.nodeUrl);
+            await openBookmarkNewTab(context.nodeUrl, { context });
             await setDefaultOpenMode('new-tab');
             break;
         case 'open-new-window':
             if (!shouldAllowBookmarkOpen(`${action}-${context.nodeUrl}`)) return;
-            await openBookmarkNewWindow(context.nodeUrl, false);
+            await openBookmarkNewWindow(context.nodeUrl, false, { context });
             await setDefaultOpenMode('new-window');
             break;
         case 'open-incognito':
             if (!shouldAllowBookmarkOpen(`${action}-${context.nodeUrl}`)) return;
-            await openBookmarkNewWindow(context.nodeUrl, true);
+            await openBookmarkNewWindow(context.nodeUrl, true, { context });
             await setDefaultOpenMode('incognito');
             break;
         case 'open-specific-window':
@@ -10501,7 +11088,7 @@ async function handleTempMenuAction(action, context) {
             break;
         case 'open-specific-group':
             if (!shouldAllowBookmarkOpen(`${action}-${context.nodeUrl}`)) return;
-            await openInSpecificTabGroup(context.nodeUrl, { forceNew: true });
+            await openInSpecificTabGroup(context.nodeUrl, { forceNew: true, context });
             await setDefaultOpenMode('specific-group');
             break;
         case 'open-same-window-specific-group':
@@ -12961,30 +13548,30 @@ async function handleMenuAction(action, context) {
     try {
         switch (action) {
             case 'open':
-                await openBookmark(nodeUrl);
+                await openBookmark(nodeUrl, context);
                 break;
 
             case 'open-new-tab':
                 if (!shouldAllowBookmarkOpen(`${action}-${nodeUrl}`)) return;
-                await openBookmarkNewTab(nodeUrl);
+                await openBookmarkNewTab(nodeUrl, { context });
                 await setDefaultOpenMode('new-tab');
                 break;
 
             case 'open-new-window':
                 if (!shouldAllowBookmarkOpen(`${action}-${nodeUrl}`)) return;
-                await openBookmarkNewWindow(nodeUrl, false);
+                await openBookmarkNewWindow(nodeUrl, false, { context });
                 await setDefaultOpenMode('new-window');
                 break;
 
             case 'open-incognito':
                 if (!shouldAllowBookmarkOpen(`${action}-${nodeUrl}`)) return;
-                await openBookmarkNewWindow(nodeUrl, true);
+                await openBookmarkNewWindow(nodeUrl, true, { context });
                 await setDefaultOpenMode('incognito');
                 break;
 
             case 'open-specific-group':
                 if (!shouldAllowBookmarkOpen(`${action}-${nodeUrl}`)) return;
-                await openInSpecificTabGroup(nodeUrl, { forceNew: true });
+                await openInSpecificTabGroup(nodeUrl, { forceNew: true, context });
                 await setDefaultOpenMode('specific-group');
                 break;
 
@@ -13013,19 +13600,19 @@ async function handleMenuAction(action, context) {
                 break;
 
             case 'open-all':
-                await openAllBookmarks(nodeId, false, false);
+                await openAllBookmarks(nodeId, false, false, context);
                 break;
 
             case 'open-all-new-window':
-                await openAllBookmarks(nodeId, true, false);
+                await openAllBookmarks(nodeId, true, false, context);
                 break;
 
             case 'open-all-incognito':
-                await openAllBookmarks(nodeId, true, true);
+                await openAllBookmarks(nodeId, true, true, context);
                 break;
 
             case 'open-all-tab-group':
-                await openAllInTabGroup(nodeId);
+                await openAllInTabGroup(nodeId, context);
                 break;
 
             case 'open-all-manual-select':
@@ -13205,17 +13792,17 @@ async function handleMenuAction(action, context) {
 // =================================================================================
 
 // 打开书签（根据defaultOpenMode决定打开方式）
-async function openBookmark(url) {
+async function openBookmark(url, context = null) {
     if (!url) return;
 
     // 如果默认打开方式是手动选择，使用保存的窗口/组打开
     if (defaultOpenMode === 'manual-select') {
-        await openBookmarkWithManualSelection(url);
+        await openBookmarkWithManualSelection(url, context);
         return;
     }
 
     // 使用 tabs.create 以便 background 能拿到 tabId 做“点击记录/时间追踪”归因
-    await openBookmarkNewTab(url, { source: 'history_ui' });
+    await openBookmarkNewTab(url, { source: 'history_ui', context });
 }
 
 async function reportExtensionBookmarkOpen({ tabId, url, title = '', bookmarkId = null, source = 'history_ui' } = {}) {
@@ -13372,6 +13959,7 @@ async function groupCreatedTabIfNeeded(tab, groupId, placement = 'root', current
 
 async function openBookmarkNewTab(url, meta = {}) {
     if (!url) return;
+    const context = meta && meta.context ? meta.context : null;
     if (chrome && chrome.tabs) {
         try {
             const placement = await getNewTabPlacementProperties();
@@ -13391,6 +13979,7 @@ async function openBookmarkNewTab(url, meta = {}) {
                     bookmarkId: meta.bookmarkId || null,
                     source: meta.source || 'history_ui'
                 });
+                await attachSingleCreatedTabSourceIfMarked(url, tab, context, Boolean(meta && meta.isHyperlink));
             }
         } catch (_) {
             window.open(url, '_blank');
@@ -13420,43 +14009,7 @@ async function openInNewWindow(url, opts = {}) {
     if (!url) return;
 
     if (isHyperlink) {
-        // 超链接在新窗口打开：创建带"超链接"标记的窗口
-        try {
-            if (typeof chrome !== 'undefined' && chrome.windows && chrome.tabs) {
-                const lang = currentLang || 'zh_CN';
-                const hyperlinkTitle = lang === 'zh_CN' ? '超链接' : 'Hyperlink';
-                const created = await chrome.windows.create({ url, focused: shouldFocusNewWindowForDomain('single') });
-
-                // 添加标记页
-                if (created && created.id) {
-                    try {
-                        const params = new URLSearchParams();
-                        params.set('t', hyperlinkTitle);
-                        const markerUrl = (chrome && chrome.runtime && chrome.runtime.getURL)
-                            ? chrome.runtime.getURL(`history_html/window_marker.html?${params.toString()}`)
-                            : null;
-                        if (markerUrl) {
-                            const markerTab = await chrome.tabs.create({
-                                windowId: created.id,
-                                url: markerUrl,
-                                pinned: false,
-                                active: false
-                            });
-                            try {
-                                if (markerTab && markerTab.id != null) {
-                                    await chrome.tabs.move(markerTab.id, { index: 0 });
-                                }
-                            } catch (_) { }
-                        }
-                    } catch (_) { }
-                }
-            } else {
-                window.open(url, '_blank');
-            }
-        } catch (error) {
-            console.error('[超链接新窗口] 打开失败:', error);
-            window.open(url, '_blank');
-        }
+        await openHyperlinkWindowImpl(url, { incognito, context, logTag: '[超链接新窗口]' });
     } else {
         await openBookmarkNewWindow(url, incognito, opts);
     }
@@ -13508,6 +14061,7 @@ async function openInSameGroup(url, opts = {}) {
                 } catch (groupErr) {
                     console.warn('[超链接标签组] 复用分组加入失败 (仅保留标签):', groupErr);
                 }
+                await attachSingleCreatedTabSourceIfMarked(url, tab, context, true);
             } else {
                 // 创建新的超链接组
                 const tab = await chrome.tabs.create({ url, active: shouldJump });
@@ -13523,12 +14077,10 @@ async function openInSameGroup(url, opts = {}) {
                         } catch (_) { }
                     }
                     localStorage.setItem(HYPERLINK_GROUP_KEY, String(groupId));
-                    const scope = getScopeFromContext(context || {});
-                    const label = (scope.prefix || scope.title) ? `${scope.prefix || ''}${scope.prefix && scope.title ? ' - ' : ''}${scope.title || ''}` : '';
-                    if (label) await saveTabSourceLabel(tab.id, { text: label, color: scope.color || '' });
                 } catch (groupErr) {
                     console.warn('[超链接标签组] 新建标签组失败 (仅保留标签):', groupErr);
                 }
+                await attachSingleCreatedTabSourceIfMarked(url, tab, context, true);
             }
         } catch (error) {
             console.warn('[超链接标签组] 打开失败:', error);
@@ -13537,7 +14089,7 @@ async function openInSameGroup(url, opts = {}) {
             }
         }
     } else {
-        await openInSpecificTabGroup(url, { forceNew });
+        await openInSpecificTabGroup(url, { forceNew, context });
     }
 }
 
@@ -13545,42 +14097,34 @@ async function openInSameGroup(url, opts = {}) {
 async function openBookmarkNewWindow(url, incognito = false, meta = {}) {
     if (!url) return;
     if (chrome && chrome.windows) {
-        try {
-            const created = await chrome.windows.create({ url: url, incognito: incognito, focused: shouldFocusNewWindowForDomain('single') });
-            const tabId = created?.tabs?.[0]?.id ?? null;
-            if (tabId != null) {
-                await reportExtensionBookmarkOpen({
-                    tabId,
-                    url,
-                    title: meta.title || '',
-                    bookmarkId: meta.bookmarkId || null,
-                    source: meta.source || 'history_ui'
-                });
-            }
-        } catch (error) {
-            // 处理无痕模式被禁用的错误
-            if (incognito && error.message && error.message.includes('Incognito mode is disabled')) {
-                const lang = currentLang || 'zh_CN';
-                const message = lang === 'zh_CN'
-                    ? '无痕模式已被禁用。\n\n请在扩展管理页面启用"在无痕模式下启用"选项：\n1. 右键点击扩展图标\n2. 选择"管理扩展程序"\n3. 启用"在无痕模式下启用"'
-                    : 'Incognito mode is disabled.\n\nPlease enable "Allow in Incognito" in extension settings:\n1. Right-click extension icon\n2. Select "Manage extensions"\n3. Enable "Allow in Incognito"';
-                alert(message);
-                // 降级为普通新窗口
-                const created = await chrome.windows.create({ url: url, incognito: false, focused: shouldFocusNewWindowForDomain('single') });
-                const tabId = created?.tabs?.[0]?.id ?? null;
-                if (tabId != null) {
-                    await reportExtensionBookmarkOpen({
-                        tabId,
-                        url,
-                        title: meta.title || '',
-                        bookmarkId: meta.bookmarkId || null,
-                        source: meta.source || 'history_ui'
-                    });
+        const { createdWin, actualIncognito } = await createWindowWithIncognitoFallback({
+            url,
+            incognito,
+            domain: 'single',
+            logTag: '[新窗口]'
+        });
+        if (!createdWin) return;
+        const tabId = createdWin?.tabs?.[0]?.id ?? null;
+        if (tabId != null) {
+            await reportExtensionBookmarkOpen({
+                tabId,
+                url,
+                title: meta.title || '',
+                bookmarkId: meta.bookmarkId || null,
+                source: meta.source || 'history_ui'
+            });
+        }
+        if (!actualIncognito && createdWin.incognito !== true && shouldAttachMarkerForSingleNewWindow()) {
+            const ctx = meta && meta.context ? meta.context : null;
+            await attachMarkerToCreatedWindow(createdWin, {
+                urls: [url],
+                incognito: actualIncognito,
+                domain: 'single',
+                markerMeta: {
+                    mode: 'workspace',
+                    context: ctx
                 }
-            } else {
-                console.error('[新窗口] 打开失败:', error);
-                window.open(url, '_blank');
-            }
+            });
         }
     } else {
         window.open(url, '_blank');
@@ -13589,7 +14133,7 @@ async function openBookmarkNewWindow(url, incognito = false, meta = {}) {
 
 // 在特定标签页组中打开：首次创建标签组，后续复用
 async function openInSpecificTabGroup(url, options = {}) {
-    const { forceNew = false } = options;
+    const { forceNew = false, context = null } = options || {};
     if (!url) return;
     if (typeof chrome === 'undefined' || !chrome.tabs) {
         // 回退
@@ -13638,6 +14182,7 @@ async function openInSpecificTabGroup(url, options = {}) {
                     } catch (groupErr) {
                         console.warn('[特定标签组] 复用分组加入失败 (仅保留标签，不重新打开):', groupErr);
                     }
+                    await attachSingleCreatedTabSourceIfMarked(url, tab, context);
                 }
                 return;
             }
@@ -13660,6 +14205,7 @@ async function openInSpecificTabGroup(url, options = {}) {
             } catch (groupErr) {
                 console.warn('[特定标签组] 新建标签组失败 (仅保留标签):', groupErr);
             }
+            await attachSingleCreatedTabSourceIfMarked(url, tab, context);
         }
     } catch (error) {
         console.warn('[特定标签组] 打开失败:', error);
@@ -13823,6 +14369,7 @@ async function openInScopedTabGroup(url, opts = {}) {
                             } catch (groupErr) {
                                 console.warn('[分栏特定标签组] 复用分组加入失败 (仅保留标签):', groupErr);
                             }
+                            await attachSingleCreatedTabSourceIfMarked(url, tab, context);
                         }
                         return;
                     } else {
@@ -13861,6 +14408,7 @@ async function openInScopedTabGroup(url, opts = {}) {
             } catch (groupErr) {
                 console.warn('[分栏特定标签组] 新建标签组失败 (仅保留标签):', groupErr);
             }
+            await attachSingleCreatedTabSourceIfMarked(url, tab, context);
         }
     } catch (error) {
         console.warn('[分栏特定标签组] 打开失败:', error);
@@ -14180,7 +14728,7 @@ try {
 } catch (_) { }
 
 // 打开文件夹中所有书签
-async function openAllBookmarks(folderId, newWindow = false, incognito = false) {
+async function openAllBookmarks(folderId, newWindow = false, incognito = false, context = null) {
     if (!chrome || !chrome.bookmarks) {
         alert('此功能需要Chrome扩展环境');
         return;
@@ -14224,28 +14772,43 @@ async function openAllBookmarks(folderId, newWindow = false, incognito = false) 
     if (newWindow) {
         // 在新窗口中打开
         if (chrome.windows) {
-            try {
-                await chrome.windows.create({ url: urls, incognito: incognito, focused: shouldFocusNewWindowForDomain('batch') });
-            } catch (error) {
-                if (incognito && error.message && error.message.includes('Incognito mode is disabled')) {
-                    const lang = currentLang || 'zh_CN';
-                    const message = lang === 'zh_CN'
-                        ? '无痕模式已被禁用。将在普通窗口中打开。\n\n若要使用无痕模式，请在扩展管理页面启用"在无痕模式下启用"。'
-                        : 'Incognito mode is disabled. Opening in normal window.\n\nTo use incognito mode, enable "Allow in Incognito" in extension settings.';
-                    alert(message);
-                    // 降级为普通新窗口
-                    await chrome.windows.create({ url: urls, incognito: false, focused: shouldFocusNewWindowForDomain('batch') });
-                } else {
-                    console.error('[打开全部] 新窗口失败:', error);
-                    urls.forEach(url => window.open(url, '_blank'));
+            const { createdWin, actualIncognito } = await createWindowWithIncognitoFallback({
+                url: urls,
+                incognito,
+                domain: 'batch',
+                logTag: '[打开全部]'
+            });
+            if (createdWin && !actualIncognito && createdWin.incognito !== true && shouldAttachMarkerForBatchNewWindow()) {
+                const resolvedContext = resolvePermanentNodeContext(folderId, context);
+                let folderTitle = (resolvedContext && resolvedContext.nodeTitle) ? String(resolvedContext.nodeTitle).trim() : '';
+                if (!folderTitle && typeof chrome.bookmarks.get === 'function') {
+                    try {
+                        const [folderNode] = await chrome.bookmarks.get(folderId);
+                        if (folderNode && folderNode.title) folderTitle = String(folderNode.title).trim();
+                    } catch (_) {}
                 }
+                const singleScope = getScopeFromContext(resolvedContext);
+                await attachMarkerToCreatedWindow(createdWin, {
+                    urls,
+                    incognito: actualIncognito,
+                    domain: 'batch',
+                    markerMeta: {
+                        title: folderTitle,
+                        lt: 'permanent',
+                        nid: folderId,
+                        singleScope
+                    }
+                });
             }
         }
     } else {
         // 在新标签页中打开
         if (chrome.tabs) {
             const shouldJump = shouldActivateForDomain('batch');
-            await createTabsParallel(urls, { jump: shouldJump, logTag: '[打开全部]' });
+            const created = await createTabsParallel(urls, { jump: shouldJump, logTag: '[打开全部]' });
+            await attachSourceLabelsToCreatedItemsIfMarked(created, {
+                context: resolvePermanentNodeContext(folderId, context)
+            });
         }
     }
 }
@@ -14774,7 +15337,7 @@ function unmarkCutNode() {
 // ==================== 标签页组功能 ====================
 
 // 在新标签页组中打开所有书签
-async function openAllInTabGroup(folderId) {
+async function openAllInTabGroup(folderId, context = null) {
     if (!chrome || !chrome.bookmarks || !chrome.tabs) {
         alert('此功能需要Chrome扩展环境');
         return;
@@ -14828,7 +15391,9 @@ async function openAllInTabGroup(folderId) {
             }
         }
 
-        ;
+        await attachSourceLabelsToCreatedItemsIfMarked(created, {
+            context: resolvePermanentNodeContext(folderId, context)
+        });
 
     } catch (error) {
         console.error('[标签页组] 打开失败:', error);
@@ -15779,8 +16344,8 @@ async function buildSelectionUrlToScopeMap() {
             }
         }
 
-        // 2. 映射永久栏目节点
-        for (const nodeId of permanentIds) {
+        // 2. 映射永久栏目节点（并行获取，消除多选永久书签时的串行 IPC 阻塞）
+        const permanentResults = await Promise.all(permanentIds.map(async (nodeId) => {
             const element = document.querySelector(`.tree-item[data-node-id="${nodeId}"]`);
             const nodeContext = {
                 treeType: 'permanent',
@@ -15792,18 +16357,26 @@ async function buildSelectionUrlToScopeMap() {
             const isFolder = element ? (element.dataset.nodeType === 'folder') : false;
             if (isFolder) {
                 const folderUrls = await getAllUrlsFromFolder(nodeId);
-                folderUrls.forEach(u => {
-                    if (u) urlToScopeMap[u] = nodeScope;
-                });
-            } else {
-                try {
-                    const [node] = await chrome.bookmarks.get(nodeId);
-                    if (node && node.url) {
-                        urlToScopeMap[node.url] = nodeScope;
-                    }
-                } catch (_) {}
+                return { nodeScope, urls: folderUrls };
             }
-        }
+            try {
+                const [node] = await chrome.bookmarks.get(nodeId);
+                if (node && node.url) {
+                    return { nodeScope, urls: [node.url] };
+                }
+                if (node && !node.url) {
+                    const folderUrls = await getAllUrlsFromFolder(nodeId);
+                    return { nodeScope, urls: folderUrls };
+                }
+            } catch (_) {}
+            return null;
+        }));
+        permanentResults.forEach((res) => {
+            if (!res || !res.nodeScope || !Array.isArray(res.urls)) return;
+            res.urls.forEach((u) => {
+                if (u) urlToScopeMap[u] = res.nodeScope;
+            });
+        });
     } catch (e) {
         console.warn('[批量选择] 构建 URL 来源映射失败:', e);
     }
@@ -16426,7 +16999,8 @@ async function batchOpen() {
     }
 
     const shouldJump = shouldActivateForDomain('batch');
-    await createTabsParallel(urls, { jump: shouldJump, logTag: '[批量]' });
+    const created = await createTabsParallel(urls, { jump: shouldJump, logTag: '[批量]' });
+    await attachSourceLabelsToCreatedItemsIfMarked(created, { sourceMode: 'selection' });
 }
 
 // 批量打开（新窗口）
@@ -16454,7 +17028,10 @@ async function batchOpenNewWindow() {
         });
     }
     const urls = Array.from(urlSet);
-    await openUrlList(urls, { newWindow: true });
+    await openUrlList(urls, {
+        newWindow: true,
+        markerMeta: { sourceMode: 'selection', title: '', lt: '' }
+    });
 }
 
 // 批量打开（标签页组）
@@ -16514,6 +17091,8 @@ async function batchOpenTabGroup() {
                 try { await chrome.tabs.update(tabIds[0], { active: true }); } catch (_) {}
             }
         }
+
+        await attachSourceLabelsToCreatedItemsIfMarked(created, { sourceMode: 'selection' });
     } catch (error) {
         console.error('[批量] 打开失败:', error);
         alert(lang === 'zh_CN' ? `打开失败: ${error.message}` : `Failed to open: ${error.message}`);

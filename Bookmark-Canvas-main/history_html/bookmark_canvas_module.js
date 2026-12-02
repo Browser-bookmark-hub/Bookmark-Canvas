@@ -16040,7 +16040,25 @@ function __renderMdNodeImpl(node, options = {}) {
             e.stopPropagation();
             try {
                 if (typeof window.openHyperlinkWithDefaultMode === 'function') {
-                    window.openHyperlinkWithDefaultMode(link.href);
+                    let linkContext;
+                    if (typeof window.buildHyperlinkDomContext === 'function') {
+                        linkContext = window.buildHyperlinkDomContext(link, link.href);
+                    } else {
+                        const permSec = link.closest ? link.closest('#permanentSection, .permanent-bookmark-section') : null;
+                        const tempSec = link.closest ? link.closest('.temp-canvas-node') : null;
+                        const mdSec = (!tempSec && !permSec && link.closest) ? link.closest('.md-canvas-node') : null;
+                        linkContext = {
+                            url: link.href,
+                            isHyperlink: true,
+                            node: link,
+                            treeType: tempSec ? 'temporary' : (permSec ? 'permanent' : 'blank'),
+                            sectionId: (tempSec && tempSec.dataset) ? tempSec.dataset.sectionId : null,
+                            mdNodeId: (mdSec && mdSec.id) ? mdSec.id : null,
+                            permanentCopyId: (permSec && permSec.dataset) ? (permSec.dataset.permanentSectionCopyId || null) : null,
+                            permanentDisplayIndex: (permSec && permSec.dataset) ? (permSec.dataset.permanentSectionDisplayIndex || null) : null
+                        };
+                    }
+                    window.openHyperlinkWithDefaultMode(link.href, { context: linkContext });
                 } else {
                     window.open(link.href, '_blank', 'noopener,noreferrer');
                 }
@@ -30715,15 +30733,15 @@ function addAnchorsToNode(nodeElement, nodeId) {
         } catch (_) { }
         const mode = (typeof window !== 'undefined' && window.defaultOpenMode) || 'specific-window';
         if (mode === 'new-window') {
-            if (typeof window.openBookmarkNewWindow === 'function') window.openBookmarkNewWindow(url, false); else window.open(url, '_blank');
+            if (typeof window.openBookmarkNewWindow === 'function') window.openBookmarkNewWindow(url, false, { context: scopedContext }); else window.open(url, '_blank');
         } else if (mode === 'incognito') {
-            if (typeof window.openBookmarkNewWindow === 'function') window.openBookmarkNewWindow(url, true); else window.open(url, '_blank');
+            if (typeof window.openBookmarkNewWindow === 'function') window.openBookmarkNewWindow(url, true, { context: scopedContext }); else window.open(url, '_blank');
         } else if (mode === 'specific-window') {
             if (typeof window.openInSpecificWindow === 'function') window.openInSpecificWindow(url, { context: scopedContext }); else window.open(url, '_blank');
         } else if (mode === 'scoped-window') {
             if (typeof window.openInScopedWindow === 'function') window.openInScopedWindow(url, { context: scopedContext }); else window.open(url, '_blank');
         } else if (mode === 'specific-group') {
-            if (typeof window.openInSpecificTabGroup === 'function') window.openInSpecificTabGroup(url); else window.open(url, '_blank');
+            if (typeof window.openInSpecificTabGroup === 'function') window.openInSpecificTabGroup(url, { context: scopedContext }); else window.open(url, '_blank');
         } else if (mode === 'scoped-group') {
             if (typeof window.openInScopedTabGroup === 'function') window.openInScopedTabGroup(url, { context: scopedContext }); else window.open(url, '_blank');
         } else if (mode === 'same-window-specific-group') {
@@ -30731,7 +30749,7 @@ function addAnchorsToNode(nodeElement, nodeId) {
         } else if (mode === 'manual-select') {
             if (typeof window.openBookmarkWithManualSelection === 'function') window.openBookmarkWithManualSelection(url, scopedContext); else window.open(url, '_blank');
         } else {
-            if (typeof window.openBookmarkNewTab === 'function') window.openBookmarkNewTab(url); else window.open(url, '_blank');
+            if (typeof window.openBookmarkNewTab === 'function') window.openBookmarkNewTab(url, { context: scopedContext }); else window.open(url, '_blank');
         }
     };
     document.addEventListener('click', tempLinkClickHandler, true);

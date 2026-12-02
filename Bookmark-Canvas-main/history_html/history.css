@@ -7903,6 +7903,11 @@ html.side-panel-mode .bookmark-add-secondary-actions .modal-btn {
     border-color: color-mix(in srgb, var(--accent-primary) 45%, var(--border-color));
 }
 
+.open-focus-toggle:focus-visible .open-focus-switch {
+    outline: 2px solid var(--accent-primary);
+    outline-offset: 2px;
+}
+
 .open-focus-toggle.is-on .open-focus-switch {
     background: var(--accent-primary);
     border-color: var(--accent-primary);

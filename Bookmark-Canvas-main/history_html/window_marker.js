@@ -9,8 +9,31 @@
   const mode = urlParams.get('mode') || '';
   const isHyperlink = type === 'hyperlink';
 
-  // 浏览器原生 Favicon 服务 URL 构建函数
-  function getFaviconUrl(url) {
+  const DEFAULT_EXTENSION_ICON = '../icons/icon16.png';
+
+  function getOfficialFallbackIcon() {
+    if (typeof fallbackIcon === 'string' && fallbackIcon) {
+      return fallbackIcon;
+    }
+    return DEFAULT_EXTENSION_ICON;
+  }
+
+  function isStoredDataUrl(src) {
+    if (typeof src !== 'string' || !src) return false;
+    if (typeof FaviconCache !== 'undefined' && typeof FaviconCache.isStoredFaviconData === 'function') {
+      return FaviconCache.isStoredFaviconData(src);
+    }
+    return src.startsWith('data:image/');
+  }
+
+  function isSafeDirectIconUrl(src) {
+    if (typeof src !== 'string') return false;
+    const trimmed = src.trim();
+    if (!trimmed) return false;
+    return /^(?:data:image\/|https?:\/\/|chrome-extension:\/\/)/i.test(trimmed);
+  }
+
+  function buildBrowserFaviconUrl(url) {
     if (!url) return '';
     try {
       return chrome.runtime.getURL(`/_favicon/?pageUrl=${encodeURIComponent(url)}&size=32`);
@@ -19,118 +42,116 @@
     }
   }
 
-  // 批量从系统的 FaviconCache (IndexedDB) 读取高精度/缓存的图标
-  function getCachedFaviconsInBatch(urls) {
-    return new Promise((resolve) => {
-      if (!urls || urls.length === 0) return resolve({});
-
-      const domainMap = {};
-      const domains = [];
-      urls.forEach(url => {
-        if (!url) return;
-        try {
-          const parsed = new URL(url);
-          let domain = parsed.hostname;
-          if (domain) {
-            domain = domain.toLowerCase().replace(/\.$/, '');
-            domainMap[url] = domain;
-            domains.push(domain);
-          }
-        } catch (_) {}
-      });
-
-      if (domains.length === 0) return resolve({});
-
-      const request = indexedDB.open('BookmarkFaviconCache', 1);
-      request.onerror = () => resolve({});
-      request.onsuccess = () => {
-        const db = request.result;
-        if (!db.objectStoreNames.contains('favicons')) {
-          db.close();
-          resolve({});
-          return;
-        }
-        try {
-          const tx = db.transaction(['favicons'], 'readonly');
-          const store = tx.objectStore('favicons');
-
-          const results = {};
-          const uniqueDomains = Array.from(new Set(domains));
-          const domainCache = {};
-          let completed = 0;
-
-          if (uniqueDomains.length === 0) {
-            db.close();
-            resolve({});
-            return;
-          }
-
-          uniqueDomains.forEach(domain => {
-            const getReq = store.get(domain);
-            getReq.onsuccess = () => {
-              if (getReq.result && getReq.result.dataUrl) {
-                domainCache[domain] = getReq.result.dataUrl;
-              }
-              completed++;
-              if (completed === uniqueDomains.length) {
-                db.close();
-                // Map domains back to URLs
-                urls.forEach(url => {
-                  const dom = domainMap[url];
-                  if (dom && domainCache[dom]) {
-                    results[url] = domainCache[dom];
-                  }
-                });
-                resolve(results);
-              }
-            };
-            getReq.onerror = () => {
-              completed++;
-              if (completed === uniqueDomains.length) {
-                db.close();
-                urls.forEach(url => {
-                  const dom = domainMap[url];
-                  if (dom && domainCache[dom]) {
-                    results[url] = domainCache[dom];
-                  }
-                });
-                resolve(results);
-              }
-            };
-          });
-        } catch (_) {
-          db.close();
-          resolve({});
-        }
-      };
-    });
-  }
-
-  // 异步获取并渲染容器内所有 img[data-url] 的缓存 favicon
-  function updateFaviconsFromCache(container) {
-    if (!container) return;
-    const imgs = container.querySelectorAll('img[data-url]');
-    const urls = [];
-    imgs.forEach(img => {
-      const url = img.dataset.url;
-      if (url && url.startsWith('http')) {
-        urls.push(url);
+  function syncFaviconLanguageState(currentLanguage) {
+    try {
+      if (typeof window !== 'undefined') {
+        window.__bookmarkCanvasCurrentLang = currentLanguage || '';
       }
-    });
-
-    if (urls.length === 0) return;
-
-    getCachedFaviconsInBatch(urls).then(cachedMap => {
-      imgs.forEach(img => {
-        const url = img.dataset.url;
-        const cached = cachedMap[url];
-        if (cached && cached.startsWith('data:image/')) {
-          img.src = cached;
-          img.style.display = '';
-        }
-      });
-    }).catch(() => {});
+    } catch (_) {}
   }
+
+  async function prewarmFavicons(urls) {
+    const list = Array.isArray(urls) ? urls.filter(Boolean) : [];
+    if (list.length === 0) return;
+    try {
+      if (typeof warmupFaviconCache === 'function') {
+        await warmupFaviconCache(list);
+      }
+    } catch (_) {}
+  }
+
+  async function backfillLiveTabFavicon(tab, effectiveUrl) {
+    if (!tab || !effectiveUrl || typeof FaviconCache === 'undefined') return false;
+    if (typeof FaviconCache.isInvalidUrl === 'function' && FaviconCache.isInvalidUrl(effectiveUrl)) {
+      return false;
+    }
+    const liveFavIconUrl = typeof tab.favIconUrl === 'string' ? tab.favIconUrl.trim() : '';
+    if (!liveFavIconUrl || !isSafeDirectIconUrl(liveFavIconUrl) || failedIconSrcs.has(liveFavIconUrl)) {
+      return false;
+    }
+    const dedupeKey = `${tab.id != null ? tab.id : ''}|${effectiveUrl}|${liveFavIconUrl}`;
+    if (backfilledTabFaviconKeys.has(dedupeKey)) {
+      return false;
+    }
+    if (backfilledTabFaviconKeys.size >= 500) {
+      backfilledTabFaviconKeys.clear();
+    }
+    backfilledTabFaviconKeys.add(dedupeKey);
+
+    try {
+      if (isStoredDataUrl(liveFavIconUrl)) {
+        if (typeof handleIncomingTabFaviconUpdate === 'function') {
+          return await handleIncomingTabFaviconUpdate(effectiveUrl, liveFavIconUrl);
+        }
+        return false;
+      }
+      if (/^https?:\/\//i.test(liveFavIconUrl) && typeof FaviconCache.get === 'function') {
+        const existing = await FaviconCache.get(effectiveUrl);
+        const needsBackfill = !existing || existing === 'failed' || existing === getOfficialFallbackIcon();
+        if (!needsBackfill) return false;
+        if (typeof FaviconCache._fetchImageAsDataUrl === 'function') {
+          const result = await FaviconCache._fetchImageAsDataUrl(liveFavIconUrl, 16, { speedFirst: true });
+          if (result && isStoredDataUrl(result.dataUrl) && typeof handleIncomingTabFaviconUpdate === 'function') {
+            return await handleIncomingTabFaviconUpdate(effectiveUrl, result.dataUrl);
+          }
+        }
+      }
+    } catch (_) {}
+    return false;
+  }
+
+  function resolveTabIconSrc(tab, effectiveUrl) {
+    const officialFallback = getOfficialFallbackIcon();
+    if (!effectiveUrl) return officialFallback;
+
+    const liveFavIconUrl = tab && typeof tab.favIconUrl === 'string' ? tab.favIconUrl.trim() : '';
+    const usableLiveFavicon = isSafeDirectIconUrl(liveFavIconUrl) && !failedIconSrcs.has(liveFavIconUrl)
+      ? liveFavIconUrl
+      : '';
+
+    const hasSharedCache = typeof FaviconCache !== 'undefined' && typeof getFaviconUrl === 'function';
+    if (hasSharedCache && !FaviconCache.isInvalidUrl(effectiveUrl)) {
+      const resolved = getFaviconUrl(effectiveUrl);
+      if (resolved && resolved !== officialFallback && !failedIconSrcs.has(resolved)) {
+        return resolved;
+      }
+      if (usableLiveFavicon) {
+        backfillLiveTabFavicon(tab, effectiveUrl);
+        return usableLiveFavicon;
+      }
+      return officialFallback;
+    }
+
+    // 本地/内网或 chrome:// 等特殊页面不走外网探测：优先标签页实时图标，其次浏览器原生 /_favicon/
+    if (usableLiveFavicon) {
+      return usableLiveFavicon;
+    }
+    if (/^https?:\/\//i.test(effectiveUrl)) {
+      const nativeUrl = buildBrowserFaviconUrl(effectiveUrl);
+      if (nativeUrl && !failedIconSrcs.has(nativeUrl)) {
+        return nativeUrl;
+      }
+    }
+    return officialFallback;
+  }
+
+  const MARKER_PREFIXES_TO_STRIP = [
+    'same window exclusive group',
+    'same-window-exclusive-group',
+    'same window',
+    'same-window',
+    'exclusive window',
+    'batch window',
+    'batch-window',
+    'tab manager',
+    'hyperlink',
+    '同窗专属组',
+    '同一窗口',
+    '专属窗口',
+    '批量窗口',
+    '网页管理',
+    '超链接'
+  ];
 
   // Helper to get translated prefix based on type/mode
   function getModePrefix(currentLang) {
@@ -147,45 +168,36 @@
     if (mode === 'scoped-window') {
       return isZh ? '专属窗口' : 'Exclusive Window';
     }
+    if (mode === 'batch-window') {
+      return isZh ? '批量窗口' : 'Batch Window';
+    }
+    if (mode === 'workspace') {
+      return isZh ? '网页管理' : 'Tab Manager';
+    }
     return '';
   }
 
-  // 1. 立即执行：同步设置网页 Tab 标题，防止白屏或闪烁默认文件名
-  function updateTabTitle(currentLang) {
-    if (!t) return;
+  function formatMarkerDisplayTitle(rawTitle, currentLang) {
+    const cleanT = String(rawTitle || '').trim();
     const prefix = getModePrefix(currentLang);
-    const cleanT = t.trim();
-    
-    // List of prefixes to strip from the title, ordered by length descending to avoid partial matches
-    const prefixesToStrip = [
-      'same window exclusive group',
-      'same-window-exclusive-group',
-      'same window',
-      'same-window',
-      'exclusive window',
-      'hyperlink',
-      '同窗专属组',
-      '同一窗口',
-      '专属窗口',
-      '超链接'
-    ];
-    
     let strippedT = cleanT;
-    for (const p of prefixesToStrip) {
+    for (const p of MARKER_PREFIXES_TO_STRIP) {
       if (strippedT.toLowerCase().startsWith(p)) {
         strippedT = strippedT.slice(p.length).replace(/^[-—\s]+/, '');
         break;
       }
     }
-    
     if (prefix) {
-      if (strippedT === '') {
-        document.title = prefix;
-      } else {
-        document.title = `${prefix} ${strippedT}`;
-      }
-    } else {
-      document.title = cleanT;
+      return strippedT ? `${prefix} ${strippedT}` : prefix;
+    }
+    return cleanT;
+  }
+
+  // 1. 立即执行：同步设置网页 Tab 标题，防止白屏或闪烁默认文件名
+  function updateTabTitle(currentLang) {
+    const displayTitle = formatMarkerDisplayTitle(t, currentLang);
+    if (displayTitle) {
+      document.title = displayTitle;
     }
   }
 
@@ -210,6 +222,8 @@
       modeSameWindow: '同一窗口',
       modeSameWindowSpecificGroup: '同窗专属组',
       modeScopedWindow: '专属窗口',
+      modeBatchWindow: '批量窗口',
+      modeWorkspace: '网页管理',
       metaWorkspace: '工作区 / 窗口 ID',
       metaTarget: '归属卡片 / 栏目',
       metaWindowCount: '工作区窗口总数',
@@ -258,6 +272,8 @@
       modeSameWindow: 'Same Window',
       modeSameWindowSpecificGroup: 'Same Window Exclusive Group',
       modeScopedWindow: 'Exclusive Window',
+      modeBatchWindow: 'Batch Window',
+      modeWorkspace: 'Tab Manager',
       metaWorkspace: 'Workspace / Window ID',
       metaTarget: 'Target Card / Column',
       metaWindowCount: 'Total Windows',
@@ -309,7 +325,14 @@
   let currentWindowGroups = []; // 缓存当前窗口的标签组
   let isSelectMode = false; // 默认不展示勾选列，点击「勾选」进入多选模式后再展示
   let selectedTabIds = new Set(); // 记录勾选的标签页 ID（刷新列表时保持勾选状态）
+  let currentTableTotalCols = 6; // 包含勾选列在内的总列数，供同步 #dragEndDropZone colspan 使用
   let lastTabSourceLabels = {}; // 缓存最近一次读取的来源映射，折叠组重渲染时不丢失来源列
+  let lastRenderedStructureKey = '';
+  let refreshCoalesceTimer = null;
+  let refreshInFlightPromise = null;
+  let pendingRefreshQueued = false;
+  const failedIconSrcs = new Set();
+  const backfilledTabFaviconKeys = new Set();
   let dragSession = null; // 当前指针拖拽会话
   let isApplyingDropMove = false;
   let pendingRefreshAfterDrag = false;
@@ -428,6 +451,7 @@
 
     watchSystemThemeChanges();
     applyTheme(currentThemePreference);
+    syncFaviconLanguageState(lang);
     t_str = i18n[lang] || i18n.zh_CN;
     updateStaticLabels();
     updateTabTitle(lang);
@@ -467,6 +491,10 @@
       dynamicBrand = t_str.modeSameWindowSpecificGroup;
     } else if (mode === 'scoped-window') {
       dynamicBrand = t_str.modeScopedWindow;
+    } else if (mode === 'batch-window') {
+      dynamicBrand = t_str.modeBatchWindow;
+    } else if (mode === 'workspace') {
+      dynamicBrand = t_str.modeWorkspace;
     }
 
     const elMap = {
@@ -507,40 +535,9 @@
     const btnLangToggle = document.getElementById('btnLangToggle');
     const btnThemeToggle = document.getElementById('btnThemeToggle');
 
-    const cleanTitle = t.trim();
-
     // 填充窗口 ID
     if (metaNameEl) {
-      const prefix = getModePrefix(lang);
-      
-      const prefixesToStrip = [
-        'same window exclusive group',
-        'same-window-exclusive-group',
-        'same window',
-        'same-window',
-        'exclusive window',
-        'hyperlink',
-        '同窗专属组',
-        '同一窗口',
-        '专属窗口',
-        '超链接'
-      ];
-      
-      let strippedT = cleanTitle;
-      for (const p of prefixesToStrip) {
-        if (strippedT.toLowerCase().startsWith(p)) {
-          strippedT = strippedT.slice(p.length).replace(/^[-—\s]+/, '');
-          break;
-        }
-      }
-      
-      let windowIdText;
-      if (prefix) {
-        windowIdText = strippedT ? `${prefix} ${strippedT}` : prefix;
-      } else {
-        windowIdText = cleanTitle || t_str.workspaceTitle;
-      }
-      
+      const windowIdText = formatMarkerDisplayTitle(t, lang) || t_str.workspaceTitle;
       metaNameEl.textContent = `ID: ${windowIdText}`;
     }
 
@@ -557,6 +554,7 @@
           localStorage.setItem('preferredLang', newLang);
           // 手动触发模拟
           lang = newLang;
+          syncFaviconLanguageState(lang);
           t_str = i18n[lang] || i18n.zh_CN;
           updateStaticLabels();
           initUI();
@@ -725,7 +723,7 @@
     try {
       const freshInitial = await queryWindowTabs();
       const movingSet = new Set(movingTabIds);
-      const movingTabs = freshInitial.filter(t => movingSet.has(t.id) && !(t.url && t.url.includes('window_marker.html')));
+      const movingTabs = freshInitial.filter(t => movingSet.has(t.id) && !getTabEffectiveUrl(t).includes('window_marker.html'));
       if (movingTabs.length === 0) return;
 
       const unpinnedMovingTabs = movingTabs.filter(t => !t.pinned);
@@ -1142,9 +1140,33 @@
     window.addEventListener('blur', cancelDragSession);
   }
 
+  function getTabEffectiveUrl(tab) {
+    return String((tab && (tab.url || tab.pendingUrl)) || '');
+  }
+
+  function extractDisplayDomain(rawUrl) {
+    const urlStr = String(rawUrl || '').trim();
+    if (!urlStr) return 'Local Page';
+    try {
+      const parsed = new URL(urlStr);
+      return parsed.hostname || (urlStr.includes(':') ? urlStr.split(':')[0] : '') || 'Local Page';
+    } catch (_) {
+      return 'Local Page';
+    }
+  }
+
+  function isSelfMarkerTab(tab) {
+    const effectiveUrl = getTabEffectiveUrl(tab);
+    return Boolean(effectiveUrl && effectiveUrl.includes('window_marker.html'));
+  }
+
   function getVisibleOtherTabs(tabs) {
     if (!Array.isArray(tabs)) return [];
-    return tabs.filter(tab => tab && tab.url && !tab.url.includes('window_marker.html'));
+    return tabs.filter(tab => {
+      if (!tab) return false;
+      const effectiveUrl = getTabEffectiveUrl(tab);
+      return Boolean(effectiveUrl) && !isSelfMarkerTab(tab);
+    });
   }
 
   function syncSelectionUI(otherTabsOverride = null) {
@@ -1165,6 +1187,11 @@
     const panelEl = document.getElementById('activeTabsPanel');
     if (panelEl) {
       panelEl.classList.toggle('is-select-mode', isSelectMode);
+    }
+
+    const endDropZoneCell = document.getElementById('dragEndDropZoneText');
+    if (endDropZoneCell) {
+      endDropZoneCell.colSpan = isSelectMode ? currentTableTotalCols : Math.max(1, currentTableTotalCols - 1);
     }
 
     const tabListEl = document.getElementById('tabList');
@@ -1335,26 +1362,329 @@
   }
 
   // 5. 渲染标签页（包含 Chrome Tab Groups 的折叠显示）
+  function applyFaviconSrcIfNeeded(imgEl, nextSrc, effectiveUrl) {
+    if (!imgEl) return;
+    const fallback = getOfficialFallbackIcon();
+    const targetSrc = nextSrc || fallback;
+    const prevUrl = (imgEl.dataset && imgEl.dataset.url) || imgEl.getAttribute('data-url') || '';
+    if (prevUrl !== effectiveUrl) {
+      if (imgEl.dataset) imgEl.dataset.url = effectiveUrl;
+      imgEl.setAttribute('data-url', effectiveUrl);
+      if (imgEl.getAttribute('src') !== targetSrc) {
+        imgEl.src = targetSrc;
+      }
+      imgEl.style.display = '';
+      return;
+    }
+    const currentAttrSrc = imgEl.getAttribute('src') || '';
+    if (!currentAttrSrc) {
+      imgEl.src = targetSrc;
+    } else if (currentAttrSrc === fallback && targetSrc !== fallback) {
+      imgEl.src = targetSrc;
+    } else if (isStoredDataUrl(targetSrc) && (!isStoredDataUrl(currentAttrSrc) || currentAttrSrc !== targetSrc)) {
+      imgEl.src = targetSrc;
+    }
+    imgEl.style.display = '';
+  }
+
+  function computeSerialCellStyle(isCurrentActive, tabGroupId, groupsMap) {
+    if (isCurrentActive) {
+      return { color: 'var(--accent)', fontWeight: 'bold' };
+    }
+    if (tabGroupId) {
+      const group = groupsMap && groupsMap.get(tabGroupId);
+      if (group && group.color) {
+        return { color: `var(--color-group-${group.color})`, fontWeight: '600' };
+      }
+    }
+    return { color: 'var(--text-muted)', fontWeight: '' };
+  }
+
+  function resolveTabSourceInfo(tabId, tabSourceLabels) {
+    const info = tabSourceLabels ? tabSourceLabels[tabId] : null;
+    let sourceLabel = '';
+    let sourceColor = '';
+    if (info) {
+      if (typeof info === 'object') {
+        sourceLabel = info.text || '';
+        sourceColor = info.color || '';
+      } else {
+        sourceLabel = String(info);
+      }
+    }
+    return { sourceLabel, sourceColor };
+  }
+
+  function buildTabStructureKey(otherTabs, showSource) {
+    const parts = [showSource ? 'src:1' : 'src:0'];
+    let currentGroupId = null;
+    otherTabs.forEach(tab => {
+      const tabGroupId = (tab.groupId && tab.groupId !== -1) ? tab.groupId : null;
+      if (tabGroupId !== currentGroupId) {
+        currentGroupId = tabGroupId;
+        if (currentGroupId) {
+          parts.push(`G:${currentGroupId}`);
+        }
+      }
+      parts.push(`T:${tab.id}:${tabGroupId || 0}`);
+    });
+    return parts.join('|');
+  }
+
+  function handleTabActivatedInPlace(activeInfo) {
+    if (!activeInfo || typeof activeInfo.tabId !== 'number') {
+      scheduleRefreshTabsList(16);
+      return;
+    }
+    if (typeof activeInfo.windowId === 'number' && currentWindowId !== null && activeInfo.windowId !== currentWindowId) {
+      return;
+    }
+    if ((dragSession && dragSession.active) || isApplyingDropMove) {
+      pendingRefreshAfterDrag = true;
+      return;
+    }
+    if (currentWindowId === null) {
+      if (refreshInFlightPromise) {
+        pendingRefreshQueued = true;
+      }
+      return;
+    }
+    const tabListEl = document.getElementById('tabList');
+    if (!tabListEl || !Array.isArray(currentWindowTabs) || currentWindowTabs.length === 0) {
+      scheduleRefreshTabsList(16);
+      return;
+    }
+    const hasTargetTab = currentWindowTabs.some(t => t && t.id === activeInfo.tabId);
+    if (!hasTargetTab) {
+      scheduleRefreshTabsList(16);
+      return;
+    }
+
+    const groupsMap = new Map();
+    (currentWindowGroups || []).forEach(g => {
+      if (g && g.id !== undefined) groupsMap.set(g.id, g);
+    });
+
+    currentWindowTabs = currentWindowTabs.map(t => (
+      t ? { ...t, active: t.id === activeInfo.tabId } : t
+    ));
+
+    currentWindowTabs.forEach(t => {
+      if (!t || t.id == null) return;
+      const row = tabListEl.querySelector(`.tab-row[data-tab-id="${t.id}"]`);
+      if (!row) return;
+      const serialCell = row.querySelector('.tab-serial-cell');
+      if (!serialCell) return;
+      const tabGroupId = (t.groupId && t.groupId !== -1) ? t.groupId : null;
+      const serialStyle = computeSerialCellStyle(t.id === activeInfo.tabId, tabGroupId, groupsMap);
+      serialCell.style.color = serialStyle.color;
+      serialCell.style.fontWeight = serialStyle.fontWeight;
+    });
+  }
+
+  function tryPatchTabRowsInPlace(tabListEl, { otherTabs, groupsMap, activeTabId, showSource, totalCols, tabSourceLabels }) {
+    if (!tabListEl) return false;
+    const children = Array.from(tabListEl.children);
+    if (children.length === 0) return false;
+
+    const groupCounts = new Map();
+    otherTabs.forEach(t => {
+      const gId = (t.groupId && t.groupId !== -1) ? t.groupId : null;
+      if (gId) groupCounts.set(gId, (groupCounts.get(gId) || 0) + 1);
+    });
+
+    const patchPlan = [];
+    let cursor = 0;
+    let currentGroupId = null;
+    for (const tab of otherTabs) {
+      const tabGroupId = (tab.groupId && tab.groupId !== -1) ? tab.groupId : null;
+      if (tabGroupId !== currentGroupId) {
+        currentGroupId = tabGroupId;
+        if (currentGroupId) {
+          const headerEl = children[cursor++];
+          if (!headerEl || !headerEl.classList.contains('group-header-row') || Number(headerEl.dataset.groupId) !== currentGroupId) {
+            return false;
+          }
+          patchPlan.push({ kind: 'group', el: headerEl, groupId: currentGroupId });
+        }
+      }
+      const rowEl = children[cursor++];
+      if (!rowEl || !rowEl.classList.contains('tab-row') || Number(rowEl.dataset.tabId) !== tab.id) {
+        return false;
+      }
+      patchPlan.push({ kind: 'tab', el: rowEl, tab, tabGroupId });
+    }
+    const endDropEl = children[cursor++];
+    if (!endDropEl || endDropEl.id !== 'dragEndDropZone' || cursor !== children.length) {
+      return false;
+    }
+
+    let tabIndex = 1;
+    patchPlan.forEach(entry => {
+      if (entry.kind === 'group') {
+        const headerEl = entry.el;
+        const groupId = entry.groupId;
+        const group = groupsMap.get(groupId) || { title: `Group ${groupId}`, color: 'grey', id: groupId };
+        const groupColor = group.color || 'grey';
+        const colorVar = `var(--color-group-${groupColor})`;
+        const isCollapsed = collapsedGroups.has(groupId);
+        const groupTitle = group.title || `${t_str.workspaceTitle} Group`;
+        const groupTabsCount = groupCounts.get(groupId) || 0;
+
+        headerEl.classList.toggle('collapsed', isCollapsed);
+        const selectHit = headerEl.querySelector('.select-checkbox-hit');
+        if (selectHit) selectHit.setAttribute('title', t_str.selectGroup);
+        const groupCb = headerEl.querySelector('.group-select-checkbox');
+        if (groupCb) groupCb.setAttribute('aria-label', `${t_str.selectGroup}: ${groupTitle}`);
+        const headerSpanCell = headerEl.children[1];
+        if (headerSpanCell) headerSpanCell.colSpan = totalCols - 1;
+
+        const arrowEl = headerEl.querySelector('.group-arrow');
+        if (arrowEl) arrowEl.style.color = colorVar;
+        const prefixEl = headerEl.querySelector('.group-prefix-label');
+        if (prefixEl) {
+          prefixEl.textContent = t_str.tabGroupPrefix || '';
+          prefixEl.style.color = colorVar;
+        }
+        const dotEl = headerEl.querySelector('.group-color-dot');
+        if (dotEl) dotEl.className = `group-color-dot color-${groupColor}`;
+        const titleEl = headerEl.querySelector('.group-title');
+        if (titleEl) {
+          if (titleEl.textContent !== groupTitle) titleEl.textContent = groupTitle;
+          titleEl.style.color = colorVar;
+        }
+        const countEl = headerEl.querySelector('.panel-count');
+        if (countEl) {
+          const countText = String(groupTabsCount);
+          if (countEl.textContent !== countText) countEl.textContent = countText;
+          countEl.style.color = colorVar;
+        }
+        const hintEl = headerEl.querySelector('.group-drop-hint');
+        if (hintEl && hintEl.textContent !== t_str.groupDropHint) {
+          hintEl.textContent = t_str.groupDropHint;
+        }
+        const dragBtn = headerEl.querySelector('.action-group-drag');
+        if (dragBtn) {
+          dragBtn.setAttribute('title', t_str.actionDrag || 'Drag to Reorder');
+          dragBtn.style.color = colorVar;
+        }
+        const closeGroupBtn = headerEl.querySelector('.action-group-close');
+        if (closeGroupBtn) {
+          closeGroupBtn.setAttribute('title', t_str.actionCloseGroup || 'Close Tab Group');
+          closeGroupBtn.style.color = colorVar;
+        }
+        return;
+      }
+
+      const { el: rowEl, tab, tabGroupId } = entry;
+      const isCollapsed = Boolean(tabGroupId && collapsedGroups.has(tabGroupId));
+      rowEl.style.display = isCollapsed ? 'none' : '';
+
+      const effectiveUrl = getTabEffectiveUrl(tab);
+      const domain = extractDisplayDomain(effectiveUrl);
+      const displayTitle = tab.title || effectiveUrl || 'Loading...';
+      const serialStyle = computeSerialCellStyle(tab.id === activeTabId, tabGroupId, groupsMap);
+
+      const selectHit = rowEl.querySelector('.select-checkbox-hit');
+      if (selectHit) selectHit.setAttribute('title', t_str.selectTab);
+      const tabCb = rowEl.querySelector('.tab-select-checkbox');
+      if (tabCb) tabCb.setAttribute('aria-label', `${t_str.selectTab}: ${displayTitle}`);
+
+      const serialCell = rowEl.querySelector('.tab-serial-cell');
+      if (serialCell) {
+        const nextIdx = String(tabIndex++);
+        if (serialCell.textContent.trim() !== nextIdx) {
+          serialCell.textContent = nextIdx;
+        }
+        serialCell.style.color = serialStyle.color;
+        serialCell.style.fontWeight = serialStyle.fontWeight;
+      }
+
+      const imgEl = rowEl.querySelector('.cell-icon img');
+      if (imgEl) {
+        imgEl.classList.add('marker-favicon-img');
+        const resolvedSrc = resolveTabIconSrc(tab, effectiveUrl);
+        applyFaviconSrcIfNeeded(imgEl, resolvedSrc, effectiveUrl);
+      }
+
+      const titleEl = rowEl.querySelector('.cell-title');
+      if (titleEl) {
+        if (titleEl.textContent !== displayTitle) titleEl.textContent = displayTitle;
+        if (titleEl.getAttribute('title') !== displayTitle) titleEl.setAttribute('title', displayTitle);
+      }
+
+      const domainEl = rowEl.querySelector('.cell-domain');
+      if (domainEl) {
+        if (domainEl.textContent !== domain) domainEl.textContent = domain;
+        if (domainEl.getAttribute('title') !== effectiveUrl) domainEl.setAttribute('title', effectiveUrl);
+      }
+
+      if (showSource) {
+        const sourceEl = rowEl.querySelector('.cell-source');
+        if (sourceEl) {
+          const { sourceLabel, sourceColor } = resolveTabSourceInfo(tab.id, tabSourceLabels);
+          if (sourceEl.textContent !== sourceLabel) sourceEl.textContent = sourceLabel;
+          if (sourceEl.getAttribute('title') !== sourceLabel) sourceEl.setAttribute('title', sourceLabel);
+          if (sourceColor) {
+            sourceEl.style.setProperty('color', sourceColor, 'important');
+            sourceEl.style.fontWeight = '600';
+          } else {
+            sourceEl.style.removeProperty('color');
+            sourceEl.style.fontWeight = '';
+          }
+        }
+      }
+
+      const dragBtn = rowEl.querySelector('.action-drag');
+      if (dragBtn) dragBtn.setAttribute('title', t_str.actionDrag || 'Drag to Reorder');
+      const focusBtn = rowEl.querySelector('.action-focus');
+      if (focusBtn) focusBtn.setAttribute('title', t_str.actionFocus);
+      const closeBtn = rowEl.querySelector('.action-close');
+      if (closeBtn) closeBtn.setAttribute('title', t_str.actionClose);
+    });
+
+    const endDropCell = document.getElementById('dragEndDropZoneText');
+    if (endDropCell) {
+      endDropCell.colSpan = isSelectMode ? totalCols : totalCols - 1;
+      if (endDropCell.textContent !== t_str.dragDropEnd) {
+        endDropCell.textContent = t_str.dragDropEnd;
+      }
+    }
+
+    return true;
+  }
+
   function renderTabsUI(tabs, groups, tabSourceLabels = lastTabSourceLabels) {
     lastTabSourceLabels = tabSourceLabels || {};
+    if (Array.isArray(tabs)) {
+      currentWindowTabs = tabs;
+    }
     currentWindowGroups = Array.isArray(groups) ? groups : [];
     const tabListEl = document.getElementById('tabList');
     const tabCountEl = document.getElementById('tabCount');
     if (!tabListEl) return;
 
     // 过滤掉标识页本身
-    const otherTabs = getVisibleOtherTabs(tabs);
+    const otherTabs = getVisibleOtherTabs(currentWindowTabs);
 
     tabCountEl.textContent = otherTabs.length;
 
-    const showSource = ['same-window', 'scoped-window', 'same-window-specific-group'].includes(mode);
+    const hasAnyDynamicSource = (mode === 'workspace' || isHyperlink) && otherTabs.some(tab => {
+      const info = lastTabSourceLabels[tab.id];
+      if (!info) return false;
+      if (typeof info === 'object') return Boolean(String(info.text || '').trim());
+      return Boolean(String(info).trim());
+    });
+    const showSource = (!isHyperlink && ['same-window', 'scoped-window', 'same-window-specific-group', 'batch-window'].includes(mode)) || hasAnyDynamicSource;
     const totalCols = showSource ? 7 : 6;
+    currentTableTotalCols = totalCols;
     const thSource = document.getElementById('thSource');
     if (thSource) {
       thSource.style.display = showSource ? '' : 'none';
     }
 
     if (otherTabs.length === 0) {
+      lastRenderedStructureKey = '__empty__';
       tabListEl.innerHTML = `
         <tr>
           <td colspan="${totalCols - 1}" class="empty-message">${t_str.emptyTabs}</td>
@@ -1365,13 +1695,40 @@
     }
 
     // 缓存当前活跃 Tab ID
-    const activeTab = tabs.find(t => t.active);
+    const activeTab = currentWindowTabs.find(t => t.active);
     const activeTabId = activeTab ? activeTab.id : null;
 
     // 映射 TabGroups 信息
     const groupsMap = new Map();
-    groups.forEach(g => {
+    currentWindowGroups.forEach(g => {
       groupsMap.set(g.id, g);
+    });
+
+    const nextStructureKey = buildTabStructureKey(otherTabs, showSource);
+    if (nextStructureKey === lastRenderedStructureKey) {
+      const patched = tryPatchTabRowsInPlace(tabListEl, {
+        otherTabs,
+        groupsMap,
+        activeTabId,
+        showSource,
+        totalCols,
+        tabSourceLabels: lastTabSourceLabels
+      });
+      if (patched) {
+        syncSelectionUI(otherTabs);
+        return;
+      }
+    }
+
+    // 结构发生变化（新增/关闭/移动/分组变更）时，保留既有行的 <img> DOM 节点，避免老图标随整体 innerHTML 重建而闪烁
+    const preservedImgs = new Map();
+    tabListEl.querySelectorAll('.tab-row').forEach(existingRow => {
+      const existingTabId = existingRow.dataset.tabId;
+      const existingImg = existingRow.querySelector('.cell-icon img');
+      const existingUrl = existingImg && (existingImg.dataset.url || existingImg.getAttribute('data-url') || '');
+      if (existingTabId && existingImg && existingUrl) {
+        preservedImgs.set(`${existingTabId}|${existingUrl}`, existingImg);
+      }
     });
 
     let tabIndex = 1;
@@ -1429,56 +1786,45 @@
       const rowStyle = isCollapsed ? 'style="display:none;"' : '';
       const isCurrentActive = tab.id === activeTabId;
       const isSelected = selectedTabIds.has(tab.id);
-      const domain = tab.url ? new URL(tab.url).hostname : 'Local Page';
-      const faviconUrl = getFaviconUrl(tab.url);
+      const effectiveUrl = getTabEffectiveUrl(tab);
+      const domain = extractDisplayDomain(effectiveUrl);
+      const resolvedSrc = resolveTabIconSrc(tab, effectiveUrl);
+      const displayTitle = tab.title || effectiveUrl || 'Loading...';
+      const preserveKey = `${tab.id}|${effectiveUrl}`;
+      const iconCellHtml = preservedImgs.has(preserveKey)
+        ? `<span class="marker-img-slot" data-preserve-key="${escapeHTML(preserveKey)}" data-url="${escapeHTML(effectiveUrl)}" data-target-src="${escapeHTML(resolvedSrc)}"></span>`
+        : `<img class="marker-favicon-img" data-url="${escapeHTML(effectiveUrl)}" src="${escapeHTML(resolvedSrc)}" />`;
 
-      const sourceLabelInfo = tabSourceLabels[tab.id];
-      let sourceLabel = '';
-      let sourceColor = '';
-      if (sourceLabelInfo) {
-        if (typeof sourceLabelInfo === 'object') {
-          sourceLabel = sourceLabelInfo.text || '';
-          sourceColor = sourceLabelInfo.color || '';
-        } else {
-          sourceLabel = String(sourceLabelInfo);
-        }
-      }
+      const { sourceLabel, sourceColor } = resolveTabSourceInfo(tab.id, lastTabSourceLabels);
       const sourceTd = showSource ? `
         <td>
           <div class="cell-source" title="${escapeHTML(sourceLabel)}" style="${sourceColor ? `color: ${sourceColor} !important; font-weight: 600;` : ''}">${escapeHTML(sourceLabel)}</div>
         </td>
       ` : '';
 
-      let serialColorStyle = 'color: var(--text-muted);';
-      if (isCurrentActive) {
-        serialColorStyle = 'color: var(--accent); font-weight: bold;';
-      } else if (tabGroupId) {
-        const group = groupsMap.get(tabGroupId);
-        if (group && group.color) {
-          serialColorStyle = `color: var(--color-group-${group.color}); font-weight: 600;`;
-        }
-      }
+      const serialStyle = computeSerialCellStyle(isCurrentActive, tabGroupId, groupsMap);
+      const serialColorStyle = `color: ${serialStyle.color};${serialStyle.fontWeight ? ` font-weight: ${serialStyle.fontWeight};` : ''}`;
 
       html += `
         <tr class="tab-row${isSelected ? ' is-selected' : ''}" data-tab-id="${tab.id}" ${rowStyle}>
           <td class="col-select-cell" data-stop-propagation>
             <label class="select-checkbox-hit" title="${escapeHTML(t_str.selectTab)}">
-              <input type="checkbox" class="marker-checkbox tab-select-checkbox" data-tab-id="${tab.id}" aria-label="${escapeHTML(`${t_str.selectTab}: ${tab.title || 'Untitled Tab'}`)}" ${isSelected ? 'checked' : ''} />
+              <input type="checkbox" class="marker-checkbox tab-select-checkbox" data-tab-id="${tab.id}" aria-label="${escapeHTML(`${t_str.selectTab}: ${displayTitle}`)}" ${isSelected ? 'checked' : ''} />
             </label>
           </td>
-          <td style="text-align: center; font-family: var(--font-mono); padding-left: 4px !important; padding-right: 4px !important; ${serialColorStyle}">
+          <td class="tab-serial-cell" style="text-align: center; font-family: var(--font-mono); padding-left: 4px !important; padding-right: 4px !important; ${serialColorStyle}">
             ${tabIndex++}
           </td>
           <td style="text-align: center; padding-left: 4px !important; padding-right: 4px !important;">
             <div class="cell-icon" style="margin: 0 auto;">
-              <img data-url="${escapeHTML(tab.url || '')}" src="${faviconUrl || '../icons/icon16.png'}" data-hide-on-error />
+              ${iconCellHtml}
             </div>
           </td>
           <td>
-            <div class="cell-title" title="${escapeHTML(tab.title || '')}">${escapeHTML(tab.title || 'Untitled Tab')}</div>
+            <div class="cell-title" title="${escapeHTML(displayTitle)}">${escapeHTML(displayTitle)}</div>
           </td>
           <td>
-            <div class="cell-domain" title="${escapeHTML(tab.url || '')}">${escapeHTML(domain)}</div>
+            <div class="cell-domain" title="${escapeHTML(effectiveUrl)}">${escapeHTML(domain)}</div>
           </td>
           ${sourceTd}
           <td style="text-align: center;" data-stop-propagation>
@@ -1502,16 +1848,38 @@
 
     html += `
       <tr id="dragEndDropZone" class="drag-end-drop-zone">
-        <td colspan="${totalCols}" id="dragEndDropZoneText">${escapeHTML(t_str.dragDropEnd)}</td>
+        <td colspan="${isSelectMode ? totalCols : totalCols - 1}" id="dragEndDropZoneText">${escapeHTML(t_str.dragDropEnd)}</td>
       </tr>
     `;
 
     tabListEl.innerHTML = html;
+    tabListEl.querySelectorAll('.marker-img-slot').forEach(slotEl => {
+      const preserveKey = slotEl.getAttribute('data-preserve-key') || '';
+      const targetUrl = slotEl.getAttribute('data-url') || '';
+      const targetSrc = slotEl.getAttribute('data-target-src') || getOfficialFallbackIcon();
+      const preservedImg = preservedImgs.get(preserveKey);
+      if (preservedImg) {
+        preservedImgs.delete(preserveKey);
+        preservedImg.classList.add('marker-favicon-img');
+        applyFaviconSrcIfNeeded(preservedImg, targetSrc, targetUrl);
+        slotEl.replaceWith(preservedImg);
+      } else {
+        const imgEl = document.createElement('img');
+        imgEl.className = 'marker-favicon-img';
+        imgEl.dataset.url = targetUrl;
+        imgEl.src = targetSrc;
+        slotEl.replaceWith(imgEl);
+      }
+    });
+    lastRenderedStructureKey = nextStructureKey;
+
     bindInlineReplacementHandlers(tabListEl);
-    syncSelectionUI(otherTabs);
+    const getLiveOtherTabs = () => getVisibleOtherTabs(currentWindowTabs);
+    syncSelectionUI(getLiveOtherTabs());
 
     const toggleGroupSelection = (groupId, nextChecked) => {
-      const groupTabIds = otherTabs.filter(t => t.groupId === groupId).map(t => t.id).filter(id => Number.isFinite(id));
+      const liveOtherTabs = getLiveOtherTabs();
+      const groupTabIds = liveOtherTabs.filter(t => t.groupId === groupId).map(t => t.id).filter(id => Number.isFinite(id));
       const shouldSelect = typeof nextChecked === 'boolean'
         ? nextChecked
         : !(groupTabIds.length > 0 && groupTabIds.every(id => selectedTabIds.has(id)));
@@ -1520,7 +1888,7 @@
       } else {
         groupTabIds.forEach(id => selectedTabIds.delete(id));
       }
-      syncSelectionUI(otherTabs);
+      syncSelectionUI(liveOtherTabs);
     };
 
     // 绑定事件：
@@ -1548,7 +1916,7 @@
         } else {
           collapsedGroups.add(groupId);
         }
-        renderTabsUI(tabs, groups);
+        renderTabsUI(currentWindowTabs, currentWindowGroups, lastTabSourceLabels);
       });
 
       // 绑定组关闭操作
@@ -1557,7 +1925,7 @@
         closeGroupBtn.addEventListener('click', (e) => {
           e.stopPropagation();
           // 获取属于该组的所有 Tab ID
-          const tabIds = otherTabs.filter(t => t.groupId === groupId).map(t => t.id);
+          const tabIds = getLiveOtherTabs().filter(t => t.groupId === groupId).map(t => t.id);
           if (tabIds.length > 0) {
             if (chrome && chrome.tabs && chrome.tabs.remove) {
               chrome.tabs.remove(tabIds);
@@ -1570,7 +1938,7 @@
       headerRow.addEventListener('pointerdown', (e) => {
         if (e.button !== 0 || e.isPrimary === false) return;
         const hitHandle = e.target && e.target.closest ? e.target.closest('.action-group-drag') : null;
-        const groupTabs = otherTabs.filter(t => t.groupId === groupId);
+        const groupTabs = getLiveOtherTabs().filter(t => t.groupId === groupId);
         const isGroupChecked = isSelectMode && groupTabs.length > 0 && groupTabs.every(t => selectedTabIds.has(t.id));
         if (hitHandle) {
           e.preventDefault();
@@ -1596,7 +1964,7 @@
           } else {
             selectedTabIds.delete(tabId);
           }
-          syncSelectionUI(otherTabs);
+          syncSelectionUI(getLiveOtherTabs());
         });
       }
 
@@ -1614,7 +1982,7 @@
           } else {
             selectedTabIds.add(tabId);
           }
-          syncSelectionUI(otherTabs);
+          syncSelectionUI(getLiveOtherTabs());
           return;
         }
         triggerJump();
@@ -1667,83 +2035,116 @@
             if (allTabs) {
               const activeTabIds = new Set(allTabs.map(t => String(t.id)));
               let changed = false;
-              for (const tid in tabSourceLabels) {
+              for (const tid in lastTabSourceLabels) {
                 if (!activeTabIds.has(tid)) {
-                  delete tabSourceLabels[tid];
+                  delete lastTabSourceLabels[tid];
                   changed = true;
                 }
               }
               if (changed) {
-                await chrome.storage.local.set({ bookmarkTabSourceLabels: tabSourceLabels });
+                await chrome.storage.local.set({ bookmarkTabSourceLabels: lastTabSourceLabels });
               }
             }
           }
         } catch (_) {}
       })();
     }
-    updateFaviconsFromCache(tabListEl);
   }
 
   // 6. 获取当前状态并更新列表
+  function scheduleRefreshTabsList(delayMs = 40) {
+    if (refreshCoalesceTimer) {
+      clearTimeout(refreshCoalesceTimer);
+    }
+    refreshCoalesceTimer = setTimeout(() => {
+      refreshCoalesceTimer = null;
+      refreshTabsList();
+    }, delayMs);
+  }
+
   async function refreshTabsList() {
     if (!chrome || !chrome.tabs) return;
     if ((dragSession && dragSession.active) || isApplyingDropMove) {
       pendingRefreshAfterDrag = true;
       return;
     }
-
-    try {
-      if (currentWindowId === null) {
-        const currentWin = await new Promise(resolve => {
-          chrome.windows.getCurrent({ populate: false }, resolve);
-        });
-        if (currentWin) {
-          currentWindowId = currentWin.id;
-        }
-      }
-
-      if (currentWindowId === null) return;
-
-      // 1. 获取所有标签页
-      const tabs = await new Promise(resolve => {
-        chrome.tabs.query({ windowId: currentWindowId }, resolve);
-      });
-      currentWindowTabs = tabs;
-
-      // 2. 获取标签分组
-      let groups = [];
-      if (chrome.tabGroups && chrome.tabGroups.query) {
-        groups = await new Promise(resolve => {
-          chrome.tabGroups.query({ windowId: currentWindowId }, resolve);
-        });
-      }
-
-      // 3. 获取所有工作区窗口数量
-      if (chrome.windows && chrome.windows.getAll) {
-        const allWins = await new Promise(resolve => {
-          chrome.windows.getAll({ populate: false }, resolve);
-        });
-        const metaWindowCountEl = document.getElementById('metaWindowCount');
-        if (metaWindowCountEl && allWins) {
-          metaWindowCountEl.textContent = allWins.length;
-        }
-      }
-
-      // 3. 获取所有标签来源信息
-      let tabSourceLabels = {};
-      try {
-        if (chrome.storage && chrome.storage.local) {
-          const data = await chrome.storage.local.get(['bookmarkTabSourceLabels']);
-          tabSourceLabels = data.bookmarkTabSourceLabels || {};
-        }
-      } catch (_) {}
-
-      // 4. 渲染 UI
-      renderTabsUI(tabs, groups, tabSourceLabels);
-
-    } catch (e) {
-      console.warn('[window_marker] refreshTabsList failed:', e);
+    if (refreshInFlightPromise) {
+      pendingRefreshQueued = true;
+      return refreshInFlightPromise;
     }
+
+    refreshInFlightPromise = (async () => {
+      try {
+        if (currentWindowId === null) {
+          const currentWin = await new Promise(resolve => {
+            chrome.windows.getCurrent({ populate: false }, resolve);
+          });
+          if (currentWin) {
+            currentWindowId = currentWin.id;
+          }
+        }
+
+        if (currentWindowId === null) return;
+
+        // 1. 获取所有标签页
+        const tabs = await new Promise(resolve => {
+          chrome.tabs.query({ windowId: currentWindowId }, resolve);
+        });
+        currentWindowTabs = Array.isArray(tabs) ? tabs : [];
+
+        // 2. 获取标签分组
+        let groups = [];
+        if (chrome.tabGroups && chrome.tabGroups.query) {
+          groups = await new Promise(resolve => {
+            chrome.tabGroups.query({ windowId: currentWindowId }, resolve);
+          });
+        }
+
+        // 3. 获取所有工作区窗口数量
+        if (chrome.windows && chrome.windows.getAll) {
+          const allWins = await new Promise(resolve => {
+            chrome.windows.getAll({ populate: false }, resolve);
+          });
+          const metaWindowCountEl = document.getElementById('metaWindowCount');
+          if (metaWindowCountEl && allWins) {
+            metaWindowCountEl.textContent = allWins.length;
+          }
+        }
+
+        // 4. 获取所有标签来源信息
+        let tabSourceLabels = {};
+        try {
+          if (chrome.storage && chrome.storage.local) {
+            const data = await chrome.storage.local.get(['bookmarkTabSourceLabels']);
+            tabSourceLabels = data.bookmarkTabSourceLabels || {};
+          }
+        } catch (_) {}
+
+        // 5. 渲染前先预热官方 FaviconCache 内存缓存，保证首帧直接命中 data:image 缓存而不闪烁
+        const otherTabs = getVisibleOtherTabs(currentWindowTabs);
+        const urlsToWarm = otherTabs.map(t => getTabEffectiveUrl(t)).filter(Boolean);
+        await prewarmFavicons(urlsToWarm);
+
+        if ((dragSession && dragSession.active) || isApplyingDropMove) {
+          pendingRefreshAfterDrag = true;
+          return;
+        }
+
+        // 6. 渲染 UI
+        renderTabsUI(currentWindowTabs, groups, tabSourceLabels);
+
+      } catch (e) {
+        console.warn('[window_marker] refreshTabsList failed:', e);
+      } finally {
+        refreshInFlightPromise = null;
+        if (pendingRefreshQueued) {
+          pendingRefreshQueued = false;
+          scheduleRefreshTabsList(16);
+        }
+      }
+    })();
+
+    return refreshInFlightPromise;
   }
 
   // 7. 获取并渲染关联的书签 (仅永久栏目且提供了 nid 时)
@@ -1773,17 +2174,19 @@
           return;
         }
 
+        await prewarmFavicons(list.map(item => item && item.url).filter(Boolean));
+
         bookmarkCountEl.textContent = list.length;
         bookmarksPanel.style.display = 'flex';
 
         bookmarkListEl.innerHTML = list.map(item => {
-          const domain = new URL(item.url).hostname;
-          const faviconUrl = getFaviconUrl(item.url);
+          const domain = extractDisplayDomain(item.url);
+          const resolvedSrc = resolveTabIconSrc({ url: item.url }, item.url);
           return `
             <tr class="tab-row" data-url="${escapeHTML(item.url)}">
               <td style="text-align: center; padding-left: 4px !important; padding-right: 4px !important;">
                 <div class="cell-icon" style="margin: 0 auto;">
-                  <img data-url="${escapeHTML(item.url || '')}" src="${faviconUrl || '../icons/icon16.png'}" data-hide-on-error />
+                  <img class="marker-favicon-img" data-url="${escapeHTML(item.url || '')}" src="${escapeHTML(resolvedSrc)}" />
                 </div>
               </td>
               <td>
@@ -1804,8 +2207,6 @@
         }).join('');
         bindInlineReplacementHandlers(bookmarkListEl);
 
-        updateFaviconsFromCache(bookmarkListEl);
-
         // 绑定书签的整行点击打开 / 激活事件
         bookmarkListEl.querySelectorAll('tr').forEach(row => {
           const url = row.dataset.url;
@@ -1815,7 +2216,7 @@
             const tabs = await new Promise(resolve => {
               chrome.tabs.query({ windowId: currentWindowId }, resolve);
             });
-            const existingTab = tabs.find(t => t.url === url);
+            const existingTab = tabs.find(t => getTabEffectiveUrl(t) === url);
             if (existingTab && existingTab.id != null) {
               chrome.tabs.update(existingTab.id, { active: true });
             } else {
@@ -1854,17 +2255,126 @@
   // 8. 设置事件监听与主题/语言同步
   function setupTabListeners() {
     if (chrome && chrome.tabs) {
-      chrome.tabs.onCreated.addListener(refreshTabsList);
-      chrome.tabs.onUpdated.addListener(refreshTabsList);
-      chrome.tabs.onRemoved.addListener(refreshTabsList);
-      chrome.tabs.onActivated.addListener(refreshTabsList);
-      chrome.tabs.onMoved.addListener(refreshTabsList);
+      chrome.tabs.onCreated.addListener((tab) => {
+        if (tab && typeof tab.windowId === 'number' && currentWindowId !== null && tab.windowId !== currentWindowId) {
+          return;
+        }
+        if (tab && isSelfMarkerTab(tab)) return;
+        scheduleRefreshTabsList(40);
+      });
+      chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
+        if (tab && typeof tab.windowId === 'number' && currentWindowId !== null && tab.windowId !== currentWindowId) {
+          return;
+        }
+        if (tab && isSelfMarkerTab(tab)) return;
+        if (changeInfo && typeof changeInfo === 'object') {
+          if (changeInfo.favIconUrl && tab) {
+            const effUrl = getTabEffectiveUrl(tab);
+            const idx = currentWindowTabs.findIndex(t => t && t.id === tab.id);
+            if (idx !== -1) {
+              currentWindowTabs[idx] = { ...currentWindowTabs[idx], ...tab };
+            }
+            const tabListEl = document.getElementById('tabList');
+            const rowImg = tabListEl && tabListEl.querySelector(`.tab-row[data-tab-id="${tabId}"] .cell-icon img`);
+            if (rowImg && effUrl) {
+              applyFaviconSrcIfNeeded(rowImg, resolveTabIconSrc(tab, effUrl), effUrl);
+            } else if (effUrl) {
+              backfillLiveTabFavicon(tab, effUrl);
+            }
+          }
+          const hasStructuralOrTextChange = (
+            'title' in changeInfo ||
+            'url' in changeInfo ||
+            'groupId' in changeInfo ||
+            'pinned' in changeInfo ||
+            'active' in changeInfo ||
+            changeInfo.status === 'complete'
+          );
+          if (!hasStructuralOrTextChange) return;
+        }
+        scheduleRefreshTabsList(40);
+      });
+      chrome.tabs.onRemoved.addListener((_tabId, removeInfo) => {
+        if (removeInfo && typeof removeInfo.windowId === 'number' && currentWindowId !== null && removeInfo.windowId !== currentWindowId) {
+          return;
+        }
+        scheduleRefreshTabsList(30);
+      });
+      chrome.tabs.onActivated.addListener((activeInfo) => {
+        handleTabActivatedInPlace(activeInfo);
+      });
+      chrome.tabs.onMoved.addListener((_tabId, moveInfo) => {
+        if (moveInfo && typeof moveInfo.windowId === 'number' && currentWindowId !== null && moveInfo.windowId !== currentWindowId) {
+          return;
+        }
+        scheduleRefreshTabsList(30);
+      });
+      if (chrome.tabs.onAttached && chrome.tabs.onAttached.addListener) {
+        chrome.tabs.onAttached.addListener((_tabId, attachInfo) => {
+          if (attachInfo && typeof attachInfo.newWindowId === 'number' && currentWindowId !== null && attachInfo.newWindowId !== currentWindowId) {
+            return;
+          }
+          scheduleRefreshTabsList(30);
+        });
+      }
+      if (chrome.tabs.onDetached && chrome.tabs.onDetached.addListener) {
+        chrome.tabs.onDetached.addListener((_tabId, detachInfo) => {
+          if (detachInfo && typeof detachInfo.oldWindowId === 'number' && currentWindowId !== null && detachInfo.oldWindowId !== currentWindowId) {
+            return;
+          }
+          scheduleRefreshTabsList(30);
+        });
+      }
+    }
+
+    if (chrome && chrome.windows) {
+      const updateWindowCountOnly = () => {
+        if (!chrome.windows.getAll) return;
+        chrome.windows.getAll({ populate: false }, (allWins) => {
+          const metaWindowCountEl = document.getElementById('metaWindowCount');
+          if (metaWindowCountEl && Array.isArray(allWins)) {
+            metaWindowCountEl.textContent = allWins.length;
+          }
+        });
+      };
+      if (chrome.windows.onCreated && chrome.windows.onCreated.addListener) {
+        chrome.windows.onCreated.addListener(updateWindowCountOnly);
+      }
+      if (chrome.windows.onRemoved && chrome.windows.onRemoved.addListener) {
+        chrome.windows.onRemoved.addListener(updateWindowCountOnly);
+      }
     }
 
     if (chrome && chrome.tabGroups) {
-      chrome.tabGroups.onCreated.addListener(refreshTabsList);
-      chrome.tabGroups.onUpdated.addListener(refreshTabsList);
-      chrome.tabGroups.onRemoved.addListener(refreshTabsList);
+      const handleGroupEvent = (group) => {
+        if (group && typeof group.windowId === 'number' && currentWindowId !== null && group.windowId !== currentWindowId) {
+          return;
+        }
+        scheduleRefreshTabsList(30);
+      };
+      chrome.tabGroups.onCreated.addListener(handleGroupEvent);
+      chrome.tabGroups.onUpdated.addListener(handleGroupEvent);
+      chrome.tabGroups.onRemoved.addListener(handleGroupEvent);
+    }
+
+    // 与官方 FaviconCache 实时同步：接收后台抓到的标签页高分辨率图标 / 清缓存消息
+    if (chrome && chrome.runtime && chrome.runtime.onMessage && chrome.runtime.onMessage.addListener) {
+      chrome.runtime.onMessage.addListener((message) => {
+        if (!message || !message.action) return;
+        if (message.action === 'updateFaviconFromTab' && message.url && message.favIconUrl) {
+          if (typeof handleIncomingTabFaviconUpdate === 'function') {
+            handleIncomingTabFaviconUpdate(message.url, message.favIconUrl);
+          }
+        } else if (message.action === 'clearFaviconCache' && message.url) {
+          if (typeof FaviconCache !== 'undefined' && typeof FaviconCache.clear === 'function') {
+            FaviconCache.clear(message.url).then(() => {
+              if (typeof updateFaviconImages === 'function') {
+                updateFaviconImages(message.url, getOfficialFallbackIcon());
+              }
+            }).catch(() => {});
+          }
+        }
+      });
     }
 
     // 监听主应用的主题/语言配置实时同步更新
@@ -1887,11 +2397,15 @@
           }
           if (changes.preferredLang) {
             lang = changes.preferredLang.newValue;
+            syncFaviconLanguageState(lang);
             t_str = i18n[lang] || i18n.zh_CN;
             updateStaticLabels();
             updateTabTitle(lang);
-            initUI(); 
-            refreshTabsList(); 
+            initUI();
+            refreshTabsList();
+          }
+          if (changes.bookmarkTabSourceLabels) {
+            scheduleRefreshTabsList(20);
           }
         }
       });
@@ -1908,13 +2422,22 @@
 
   document.addEventListener('error', (e) => {
     const target = e.target;
-    if (target && target.tagName === 'IMG' && target.hasAttribute('data-hide-on-error')) {
-      target.style.display = 'none';
+    if (target && target.tagName === 'IMG' && (target.classList.contains('marker-favicon-img') || target.hasAttribute('data-url'))) {
+      const failedSrc = target.getAttribute('src') || '';
+      const fallback = getOfficialFallbackIcon();
+      if (failedSrc && failedSrc !== fallback) {
+        failedIconSrcs.add(failedSrc);
+        target.src = fallback;
+      }
+      target.style.display = '';
     }
   }, true);
 
   async function domReadyInit() {
     await initLanguageAndTheme();
+    if (typeof FaviconCache !== 'undefined' && typeof FaviconCache.init === 'function') {
+      await FaviconCache.init().catch(() => {});
+    }
     initUI();
     initSelectionControls();
     refreshTabsList();
