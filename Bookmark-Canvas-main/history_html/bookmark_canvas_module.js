@@ -6356,6 +6356,7 @@ function __buildTempSectionPatchMetaState(timestamp) {
 
 function saveTempSectionsPatch(sectionInputs, options = {}) {
     if (__canvasTempStateRealtimeSyncApplying) return null;
+    window.HistoryStatsService?.invalidateTitleReferences?.();
 
     const sections = (Array.isArray(sectionInputs) ? sectionInputs : [sectionInputs])
         .filter((section) => section && typeof section === 'object' && section.id);
@@ -6504,6 +6505,7 @@ function __flushCanvasManifestSaveDebounced() {
 
 function saveCanvasManifestOnly(options = {}) {
     if (__canvasTempStateRealtimeSyncApplying) return null;
+    window.HistoryStatsService?.invalidateTitleReferences?.();
 
     const opts = options && typeof options === 'object' ? options : {};
     if (opts.immediate === true || opts.debounce === false) {
@@ -6553,6 +6555,7 @@ function __normalizeCanvasSectionDeltaRuntimeInput(deltaInput) {
 
 function saveCanvasSectionDelta(deltaInput, options = {}) {
     if (__canvasTempStateRealtimeSyncApplying) return null;
+    window.HistoryStatsService?.invalidateTitleReferences?.();
 
     const delta = __normalizeCanvasSectionDeltaRuntimeInput(deltaInput);
     if (!delta.upsertSections.length && !delta.deleteSectionIds.length) return null;
@@ -29358,6 +29361,7 @@ function __applyCanvasTempStateRealtimeSyncNow(state, source = 'external', optio
     } catch (error) {
         console.warn('[Canvas] 外部画布状态增量同步失败，尝试安全恢复:', error);
     } finally {
+        window.HistoryStatsService?.invalidateTitleReferences?.();
         __canvasTempStateRealtimeSyncApplying = false;
         if (shouldEnableFullscreenGuard) {
             const releaseGuard = () => {
@@ -29750,6 +29754,7 @@ function __applyCanvasSectionDeltaPatch(manifestInput, records, rawSignal, sourc
         console.warn('[Canvas] BCS canvas/section delta 同步失败，尝试全量恢复:', error);
         __queueCanvasTempStateBundleReloadFromBcs(source);
     } finally {
+        window.HistoryStatsService?.invalidateTitleReferences?.();
         __canvasTempStateRealtimeSyncApplying = false;
         if (shouldEnableFullscreenGuard) {
             const releaseGuard = () => {
@@ -29916,6 +29921,7 @@ function __applyCanvasTempSectionPatchRecords(records, rawSignal, source = 'exte
         console.warn('[Canvas] BCS 临时栏目 section patch 同步失败，尝试全量恢复:', error);
         __queueCanvasTempStateBundleReloadFromBcs(source);
     } finally {
+        window.HistoryStatsService?.invalidateTitleReferences?.();
         __canvasTempStateRealtimeSyncApplying = false;
         if (shouldEnableFullscreenGuard) {
             const releaseGuard = () => {
@@ -30858,6 +30864,7 @@ function saveTempNodes(options = {}) {
     // 3) 本函数负责：持久化 + 触发跨页面同步信号
     // 4) 若功能是“仅当前会话临时态”（如 sandbox 导入），不要调用本函数
     if (__canvasTempStateRealtimeSyncApplying) return;
+    window.HistoryStatsService?.invalidateTitleReferences?.();
     try {
         if (typeof window !== 'undefined'
             && typeof window.__isCanvasLifecycleBcsWriteSuspended === 'function'

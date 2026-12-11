@@ -56,6 +56,7 @@ test('worker event accounting, unified bookmark references, cleanup, recovery an
  clock+=5000; await f.emit(f.api.alarms.onAlarm,{name:'bcs-time-tracking-flush'});
  let row=(await f.message('read')).records[0];
  let tuple=Object.values(row.recentDays)[0]; assert.equal(tuple[0],15000);assert.equal(tuple[1],10000);assert.equal(tuple[2],1);
+ assert.deepEqual((await f.message('overview')).activeSessions[0].totals, tuple, 'session totals survive the checkpoint that empties pending');
  const oldSession=structuredClone(f.session.bcs_active_tracking_sessions);
  // Restore the pending pre-commit journal: database position prevents double writes.
  oldSession.pending={'bookmarks.test/0':{[Object.keys(row.recentDays)[0]]:[999999,999999,10,clock]}};
@@ -63,6 +64,7 @@ test('worker event accounting, unified bookmark references, cleanup, recovery an
  for(const group of [f.api.runtime,f.api.tabs,f.api.windows,f.api.idle,f.api.alarms,f.api.bookmarks,f.api.storage]) for(const value of Object.values(group)) if(value?.handlers) value.handlers=[];
  await load(); await f.message('read');
  assert.deepEqual((await f.message('read')).records[0].recentDays,row.recentDays);
+ assert.deepEqual((await f.message('overview')).activeSessions[0].totals, tuple, 'worker restart restores session totals from the committed position');
  f.api.idle.state='idle';await f.emit(f.api.idle.onStateChanged,'idle');
  clock+=8*3600000;
  f.api.idle.state='active';await f.emit(f.api.idle.onStateChanged,'active');
@@ -189,12 +191,13 @@ test('worker event accounting, unified bookmark references, cleanup, recovery an
  let moved=(await f.message('overview')).activeSessions[0];
  assert.equal(moved.tabs[0].windowId,2);
  assert.equal(moved.state,'ACTIVE');
+ await f.emit(f.api.bookmarks.onChanged,'10',{title:'Renamed'});
+ await f.emit(f.api.alarms.onAlarm,{name:'bcs-time-tracking-rebuild'});
  const beforeCosmetic={...f.counters};
  const beforeCosmeticToken=(await f.message('overview')).overviewToken;
- await f.emit(f.api.bookmarks.onChanged,'10',{title:'Renamed'});
  await f.emit(f.api.bookmarks.onMoved,'10',{parentId:'99',oldParentId:'1'});
  await f.emit(f.api.bookmarks.onChildrenReordered,'1',{childIds:['10']});
- assert.deepEqual(f.counters,beforeCosmetic,'renaming, moving and sorting never scan, suspend or write tracking');
+ assert.deepEqual(f.counters,beforeCosmetic,'moving and sorting never scan, suspend or write tracking');
  assert.equal((await f.message('overview')).overviewToken,beforeCosmeticToken);
  clock+=5000;
  const baseline=await f.message('overview');

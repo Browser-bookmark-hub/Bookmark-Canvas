@@ -162,6 +162,7 @@ test('Info & Tracking modal renders origin banner, live sessions, multi-mode ran
               stateSince: now - 60000,
               admitted: true,
               provisional: {},
+              totals: [60000, 30000, 1, now],
               tabs: [{ id: 77, windowId: 1, active: true }, { id: 78, windowId: 1, active: false }]
             }]
           };
@@ -321,6 +322,9 @@ test('Info & Tracking modal renders origin banner, live sessions, multi-mode ran
     assert.ok(liveRow);
     assert.match(liveRow.textContent, /Alpha Repo/);
     assert.match(liveRow.textContent, /×2/);
+    assert.equal(liveRow.querySelector('.col-wakes').textContent, '1次');
+    assert.equal(liveRow.querySelector('.col-ratio').textContent, '50%');
+    assert.match(modal.querySelector('.info-manage-live-table thead').textContent, /本轮综合时长/);
     const liveIcon = liveRow.querySelector('img.info-manage-favicon');
     assert.ok(liveIcon, 'uncached tracking icons keep an image binding for asynchronous updates');
     const resolvedIcon = 'data:image/png;base64,dGVzdA==';
@@ -332,14 +336,14 @@ test('Info & Tracking modal renders origin banner, live sessions, multi-mode ran
 
     legacyOverview = true;
     legacyJournal = { sessions: { 'github.com/a': { state: 'VISIBLE', stateSince: now - 10000, anchor: now - 10000,
-      startedAt: now - 10000, admitted: true, provisional: {} } }, pending: {},
+      startedAt: now - 10000, admitted: true, provisional: {}, totals: [2000, 1000, 0, now - 10000] } }, pending: {},
       tabs: { 77: { id: 77, windowId: 1, active: true, canonicalUrl: 'github.com/a' } } };
     await tick();
     assert.match(modal.querySelector('.info-manage-live-row').textContent, /Alpha Repo/, 'old background renders journal sessions');
     assert.match(modal.querySelector('.info-manage-live-row').textContent, /可见/);
     legacyJournal = null;
     await tick();
-    assert.match(modal.querySelector('[data-role="live-tbody"]').textContent, /后台版本无法提供追踪明细/, 'unavailable legacy journal is not reported as no tracking');
+    assert.match(modal.querySelector('[data-role="live-tbody"]').textContent, /后台追踪数据仍在恢复/, 'unavailable legacy journal is reported as a recovery state');
     legacyOverview = false;
     await tick();
 
@@ -347,7 +351,7 @@ test('Info & Tracking modal renders origin banner, live sessions, multi-mode ran
     const beforeSummary = summarizeCalls;
     await tick();
     assert.equal(modal.querySelector('.info-ranking-item'), initialItem, 'unchanged visible ranking retains DOM/focus');
-    assert.equal(summarizeCalls - beforeSummary, 1, 'only the live URL is summarized; saved history uses its cached summary');
+    assert.equal(summarizeCalls - beforeSummary, 0, 'live sessions read their own totals; saved history uses its cached summary');
     let unblock;
     waitForOverview = new Promise(resolve => { unblock = resolve; });
     const firstTick = tick();

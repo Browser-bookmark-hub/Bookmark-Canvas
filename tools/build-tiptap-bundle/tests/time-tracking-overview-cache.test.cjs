@@ -100,3 +100,46 @@ test('ranking visit counts use the selected range for every metric and grouping'
         }
     }
 });
+
+
+test('live metrics use session totals while rankings retain their selected-range accounting', async () => {
+    const core = await import(pathToFileURL(path.join(root, 'tracking/time_tracking_core.js')));
+    const ctx = { window: null, document: { addEventListener() {} }, addEventListener() {}, structuredClone, testCore: core };
+    ctx.window = ctx;
+    const source = fs.readFileSync(path.join(root, 'canvas_info_manage.js'), 'utf8').replace(
+        'root.CanvasInfoManage = { open };',
+        `root.CanvasInfoManage = { computeLiveAndRankingData, configure(value, range = 'all') {
+            overview = value; accountingMod = testCore; rankingState.range = range;
+            cachedCatalog = { byCanonical: new Map(), folders: [] };
+        } };`);
+    vm.runInNewContext(source, ctx);
+    const now = +new Date(2026, 11, 8, 12), day = core.localDay(now), url = 'example.com/a';
+    const snapshot = { now, records: [{ canonicalUrl: url, archive: [36000000, 36000000, 100, now - 86400000], recentDays: {} }],
+        pending: { [url]: { [day]: [600000, 300000, 2, now] } }, settings: {},
+        activeSessions: [{ canonicalUrl: url, state: 'ACTIVE', startedAt: now - 900000,
+            totals: [600000, 300000, 2, now], admitted: true, provisional: {},
+            tabs: [{ id: 1, active: true }, { id: 2, active: false }] }] };
+    ctx.CanvasInfoManage.configure(snapshot);
+    let result = await ctx.CanvasInfoManage.computeLiveAndRankingData();
+    assert.equal(result.liveRows[0].displayTimeMs, 600000);
+    assert.equal(result.liveRows[0].wakeCount, 2);
+    assert.equal(result.liveRows[0].activeRatio, 50);
+    assert.equal(result.liveRows[0].tabCount, 2);
+    assert.equal(result.rankingRows[0].compositeMs, 36600000);
+    assert.equal(result.rankingRows[0].wakeCount, 102);
+    ctx.CanvasInfoManage.configure(snapshot, '1');
+    result = await ctx.CanvasInfoManage.computeLiveAndRankingData();
+    assert.equal(result.liveRows[0].displayTimeMs, 600000);
+    assert.equal(result.rankingRows[0].compositeMs, 600000);
+    snapshot.records = [];
+    snapshot.pending = {};
+    result = await ctx.CanvasInfoManage.computeLiveAndRankingData();
+    assert.equal(result.liveRows[0].displayTimeMs, 600000, 'clearing the ledger does not restart an ongoing session');
+    assert.equal(result.rankingRows.length, 0);
+    snapshot.activeSessions[0].totals = [2000, 2000, 0, now];
+    snapshot.activeSessions[0].admitted = false;
+    snapshot.activeSessions[0].provisional = { [day]: [2000, 2000, 0, now] };
+    result = await ctx.CanvasInfoManage.computeLiveAndRankingData();
+    assert.equal(result.liveRows[0].displayTimeMs, 2000, 'short sessions display their preview once');
+    assert.equal(result.rankingRows.length, 0, 'unadmitted preview does not enter rankings');
+});

@@ -4,6 +4,7 @@ import { readInitState, readRecords, commitRuntime, writeRefCache, markRefCacheD
 
 const api = globalThis.chrome || globalThis.browser;
 const canonical = url => globalThis.BookmarkCanonicalUrl.parseCanonicalUrl(url)?.canonicalUrl || '';
+const { addTitleCandidate, addTitleKey, matchBookmarkUrl } = globalThis.BookmarkCanonicalUrl;
 const SESSION = 'bcs_active_tracking_sessions';
 const REF_VALIDATED = 'bcs_tracking_refs_validated';
 const SETTINGS = 'bcs_time_tracking_settings';
@@ -11,14 +12,17 @@ const ALARM = 'bcs-time-tracking-flush', REBUILD = 'bcs-time-tracking-rebuild';
 const COMMIT_LOG_LIMIT = 64, DELTA_URL_LIMIT = 200, HOLD_LEASE_MS = 3 * 60000;
 const defaults = { enabled: true, metricMode: 'composite' };
 const normalizeSettings = value => ({ enabled: value?.enabled !== false, metricMode: 'composite' });
-let runtime, metadata, ready, chain = Promise.resolve();
+let runtime, metadata, ready;
 let initializationComplete = false;
 let settings = defaults, allUrls = new Set(), allowed = new Set();
 let permanentAll = new Set();
+let permanentTitles = new Map(), sectionTitles = new Map(), titleIndex = new Map();
 let tree = [], sectionUrls = new Map(), sectionKeys = [], requiredSectionKeys = new Set(), referencesReady = false, importing = false;
 let revision = 0, referenceEvents = 0, rebuildTimer, referencePauseQueued = false, journalPresent = false, alarmActive = false;
 let forceLiveReferencesOnInit = false;
 let commitLog = [];
+const queue = [];
+let queueRunning = false;
 const channel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('bcs_visit_stats_v4') : null;
 const overviewEpoch = `${Date.now()}-${Math.random()}`;
 const notice = (extra = {}) => channel?.postMessage({
@@ -88,11 +92,15 @@ function boundSleepGap(now) {
     }
 }
 const parse = raw => typeof raw === 'string' ? JSON.parse(raw) : raw;
-function collectTemp(raw) {
+function collectTemp(raw, titles) {
     const urls = new Set();
     function walk(node) {
         if (!node || typeof node !== 'object') return;
-        if (node.type === 'bookmark' && node.url) urls.add(canonical(node.url));
+        if (node.type === 'bookmark' && node.url) {
+            const url = canonical(node.url);
+            urls.add(url);
+            addTitleCandidate(titles, node.url, node.title, url);
+        }
         for (const child of node.items || node.children || []) walk(child);
     }
     walk(parse(raw));
@@ -100,12 +108,23 @@ function collectTemp(raw) {
 }
 function compileReferences(rebuildPermanent = true) {
     const all = new Set(rebuildPermanent ? [] : permanentAll);
+    if (rebuildPermanent) permanentTitles = new Map();
     function walk(node) {
-        if (node.url) { const url = canonical(node.url); if (url) all.add(url); }
+        if (node.url) {
+            const url = canonical(node.url);
+            if (url) {
+                all.add(url);
+                addTitleCandidate(permanentTitles, node.url, node.title, url);
+            }
+        }
         for (const child of node.children || []) walk(child);
     }
     if (rebuildPermanent) { tree.forEach(walk); permanentAll = new Set(all); }
     for (const entries of sectionUrls.values()) for (const url of entries) if (url) all.add(url);
+    titleIndex = new Map(permanentTitles);
+    for (const titles of sectionTitles.values()) {
+        for (const [key, url] of titles) addTitleKey(titleIndex, key, url);
+    }
     allUrls = all;
     allowed = settings.enabled ? all : new Set();
     revision++;
@@ -122,12 +141,18 @@ function referencesComplete() { return [...requiredSectionKeys].every(key => sec
 function hydrateRefCache(refCache, rawSettings) {
     if (!refCache || refCache.cacheVersion !== REF_CACHE_VERSION || refCache.dirty !== false) return false;
     if (!Array.isArray(refCache.permanentUrls) || !Array.isArray(refCache.sectionKeys) ||
-        !Array.isArray(refCache.requiredSectionKeys) || !refCache.sectionUrls || typeof refCache.sectionUrls !== 'object') return false;
+        !Array.isArray(refCache.requiredSectionKeys) || !refCache.sectionUrls || typeof refCache.sectionUrls !== 'object' ||
+        !Array.isArray(refCache.permanentTitles) || !refCache.sectionTitles) return false;
+    const validTitles = rows => Array.isArray(rows) && rows.every(row =>
+        Array.isArray(row) && typeof row[0] === 'string' && typeof row[1] === 'string');
+    if (!validTitles(refCache.permanentTitles) || !Object.values(refCache.sectionTitles).every(validTitles)) return false;
     for (const key of refCache.requiredSectionKeys) {
-        if (!Array.isArray(refCache.sectionUrls[key])) return false;
+        if (!Array.isArray(refCache.sectionUrls[key]) || !Array.isArray(refCache.sectionTitles[key])) return false;
     }
     settings = normalizeSettings(rawSettings);
     permanentAll = new Set(refCache.permanentUrls);
+    permanentTitles = new Map(refCache.permanentTitles);
+    sectionTitles = new Map(Object.entries(refCache.sectionTitles).map(([key, entries]) => [key, new Map(entries)]));
     sectionKeys = [...refCache.sectionKeys];
     requiredSectionKeys = new Set(refCache.requiredSectionKeys);
     sectionUrls = new Map();
@@ -144,6 +169,8 @@ async function persistRefCacheIfCurrent(expectedEvents) {
         cacheVersion: REF_CACHE_VERSION,
         dirty: false,
         permanentUrls: [...permanentAll],
+        permanentTitles: [...permanentTitles],
+        sectionTitles: Object.fromEntries([...sectionTitles].map(([key, titles]) => [key, [...titles]])),
         sectionKeys: [...sectionKeys],
         requiredSectionKeys: [...requiredSectionKeys],
         sectionUrls: Object.fromEntries([...sectionUrls.entries()].map(([key, set]) => [key, [...set]])),
@@ -162,11 +189,21 @@ async function updateTempReferences(next, changes) {
     const loaded = added.length ? await api.storage.local.get(added) : {};
     sectionKeys = [...next.keys()];
     requiredSectionKeys = new Set([...next].filter(([, required]) => required).map(([key]) => key));
-    for (const key of sectionUrls.keys()) if (!next.has(key)) sectionUrls.delete(key);
+    for (const key of sectionUrls.keys()) if (!next.has(key)) {
+        sectionUrls.delete(key);
+        sectionTitles.delete(key);
+    }
     for (const key of sectionKeys) {
         if (!Object.hasOwn(changes, key) && !Object.hasOwn(loaded, key)) continue;
         const value = Object.hasOwn(changes, key) ? changes[key].newValue : loaded[key];
-        if (value) sectionUrls.set(key, collectTemp(value)); else sectionUrls.delete(key);
+        if (value) {
+            const titles = new Map();
+            sectionUrls.set(key, collectTemp(value, titles));
+            sectionTitles.set(key, titles);
+        } else {
+            sectionUrls.delete(key);
+            sectionTitles.delete(key);
+        }
     }
     compileReferences(false);
     referencesReady = !hasHolds() && !runtime.referencesSuspended && referencesComplete();
@@ -185,22 +222,30 @@ async function loadReferences() {
     requiredSectionKeys = new Set([...refs].filter(([, required]) => required).map(([key]) => key));
     const sections = await api.storage.local.get(sectionKeys);
     sectionUrls = new Map();
+    sectionTitles = new Map();
     // Canvas also contains markdown nodes, which intentionally have no section shard.
-    for (const key of sectionKeys) if (sections[key]) sectionUrls.set(key, collectTemp(sections[key]));
+    for (const key of sectionKeys) if (sections[key]) {
+        const titles = new Map();
+        sectionUrls.set(key, collectTemp(sections[key], titles));
+        sectionTitles.set(key, titles);
+    }
     compileReferences();
     referencesReady = !hasHolds() && referencesComplete();
 }
 function updateTab(tab, now, old = runtime.tabs[tab.id]) {
     const url = canonical(tab.url || tab.pendingUrl || '');
-    let key = allowed.has(url) ? url : '';
+    let key = settings.enabled
+        ? matchBookmarkUrl(tab.url || tab.pendingUrl || '', tab.title, allowed, titleIndex, { canonicalUrl: url })
+        : '';
+    const matchedByTitle = !!key && key !== url;
     let attributedAt = now;
-    if (old?.canonicalUrl && allowed.has(old.canonicalUrl)) {
-        if ((url && url === old.observedUrl) || (!key && now - old.attributedAt <= 15000)) {
+    if (!key && !old?.matchedByTitle && old?.canonicalUrl && allowed.has(old.canonicalUrl)) {
+        if ((url && url === old.observedUrl) || now - old.attributedAt <= 15000) {
             key = old.canonicalUrl;
             attributedAt = old.attributedAt;
-        } else if (old.canonicalUrl === key) attributedAt = old.attributedAt;
-    }
-    return { id: tab.id, windowId: tab.windowId, active: !!tab.active, canonicalUrl: key, observedUrl: url, attributedAt };
+        }
+    } else if (old?.canonicalUrl === key) attributedAt = old.attributedAt;
+    return { id: tab.id, windowId: tab.windowId, active: !!tab.active, canonicalUrl: key, observedUrl: url, attributedAt, matchedByTitle };
 }
 async function initialize() {
     if (ready) return ready;
@@ -319,10 +364,34 @@ function resolveDeltaUrls(clientRev, currentRev) {
     }
     return expected === currentRev + 1 ? [...urls] : null;
 }
-function enqueue(task) {
-    const result = chain.then(async () => { await initialize(); return task(); });
-    chain = result.catch(error => { console.warn('[Time tracking]', error); ready = null; initializationComplete = false; });
-    return result;
+function pumpQueue() {
+    if (queueRunning) return;
+    queueRunning = true;
+    (async () => {
+        while (queue.length) {
+            const item = queue.shift();
+            try {
+                await initialize();
+                item.resolve(await item.task());
+            } catch (error) {
+                console.warn('[Time tracking]', error);
+                ready = null;
+                initializationComplete = false;
+                if (item.propagate) item.reject(error); else item.resolve(undefined);
+            }
+        }
+        queueRunning = false;
+        if (queue.length) pumpQueue();
+    })();
+}
+function enqueue(task, priority = false, propagate = false) {
+    return new Promise((resolve, reject) => {
+        const item = { task, resolve, reject, propagate };
+        // Preserve the ordering of a short event burst. Only a clearly backed-up
+        // queue allows a read to move ahead of stale tab notifications.
+        if (priority && queue.length >= 3) queue.unshift(item); else queue.push(item);
+        pumpQueue();
+    });
 }
 function sameStateMap(a, b) {
     if (a.size !== b.size) return false;
@@ -437,7 +506,9 @@ api.tabs.onCreated.addListener(tab => enqueue(async () => {
     await journal();
 }));
 api.tabs.onUpdated.addListener((id, change, tab) => {
-    if (!change.url) return;
+    if (!change.url && change.title === undefined) return;
+    const known = runtime?.tabs[id];
+    if (!change.url && known?.canonicalUrl && known.canonicalUrl === known.observedUrl) return;
     enqueue(async () => {
         const at = Date.now();
         const old = runtime.tabs[id];
@@ -465,7 +536,7 @@ api.tabs.onRemoved.addListener(id => enqueue(async () => {
     delete runtime.tabs[id];
     transition(runtime, currentStates(), at);
     await journal(true, at);
-}));
+}, false, true));
 api.tabs.onReplaced?.addListener((addedId, removedId) => enqueue(async () => {
     const at = Date.now();
     const old = runtime.tabs[removedId];
@@ -535,9 +606,9 @@ api.alarms.onAlarm.addListener(alarm => {
         }
     });
 });
-// Renames, reordering and moves cannot change URL membership (there are no folder exclusions).
+// Title edits refresh fallback candidates; moves and reordering do not change membership.
 for (const name of ['onCreated', 'onRemoved']) api.bookmarks[name]?.addListener(structureChanged);
-api.bookmarks.onChanged?.addListener((id, change) => { if (change.url !== undefined) structureChanged(); });
+api.bookmarks.onChanged?.addListener((id, change) => { if (change.url !== undefined || change.title !== undefined) structureChanged(); });
 api.bookmarks.onImportBegan?.addListener(() => { importing = true; structureChanged(); });
 api.bookmarks.onImportEnded?.addListener(() => { importing = false; structureChanged(); });
 api.storage.onChanged.addListener((changes, area) => {
@@ -590,6 +661,7 @@ api.storage.onChanged.addListener((changes, area) => {
 });
 api.runtime.onMessage.addListener((message, sender, respond) => {
     if (sender.id !== api.runtime.id || message?.action !== 'bcs-time-tracking') return;
+    const readOnly = message.command === 'overview' || message.command === 'read';
     enqueue(async () => {
         const now = Date.now();
         if (message.command === 'settings-update') {
@@ -723,10 +795,11 @@ api.runtime.onMessage.addListener((message, sender, respond) => {
         const activeSessions = message.command === 'overview' ? Object.entries(projected.sessions).map(([url, session]) => ({
             canonicalUrl: url,
             state: runtime.referencesSuspended ? 'FROZEN' : session.state,
-            startedAt: session.startedAt || session.stateSince || now,
+            startedAt: session.totalsStartedAt || session.startedAt || session.stateSince || now,
             stateSince: session.stateSince || now,
             admitted: !!session.admitted,
             provisional: session.provisional,
+            totals: session.totals,
             tabs: Object.values(runtime.tabs).filter(t => t.canonicalUrl === url).map(t => ({ id: t.id, windowId: t.windowId, active: !!t.active }))
         })) : undefined;
         return { success: true, mode, records: rows, deltaRecords, deltaUrls, pending: projected.pending, revision: currentRev,
@@ -737,7 +810,7 @@ api.runtime.onMessage.addListener((message, sender, respond) => {
             overviewToken,
             missingCount: message.command === 'overview' && rows ? rows.filter(r => !allUrls.has(r.canonicalUrl)).length : undefined,
             referencesReady, now };
-    }).then(respond, error => respond({ success: false, error: error.message }));
+    }, readOnly, true).then(respond, error => respond({ success: false, error: error.message }));
     return true;
 });
 // Register first, initialize on startup/install or the first browser event.

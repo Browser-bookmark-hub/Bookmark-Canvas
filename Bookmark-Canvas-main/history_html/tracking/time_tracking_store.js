@@ -2,7 +2,7 @@ import { openSearchDb } from '../search/open_search_db.js';
 import { mergeRecord, clearRecord } from './time_tracking_core.js';
 const META = 'time_tracking_state';
 const REF_CACHE = 'time_tracking_ref_cache';
-export const REF_CACHE_VERSION = 1;
+export const REF_CACHE_VERSION = 2;
 export const RECEIPT_LIMIT = 64;
 export async function readState() { return (await openSearchDb()).get('meta', META); }
 export async function readInitState() {

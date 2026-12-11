@@ -8,6 +8,7 @@
     const CLEANUP_RANGE_KEY = 'bcs_info_manage_cleanup_range_v1';
     const LEDGER_SUMMARY_KEY = 'bcs_ledger_summaries_v1';
     const ECO_REPO_URL = 'https://github.com/Browser-bookmark-hub/Bookmark-Record-Recommend';
+    const LIVE_OVERVIEW_RETRY_DELAYS = [0, 150, 400, 800];
 
     let dialog = null;
     let overview = null;
@@ -25,6 +26,7 @@
         try {
             const journal = (await sessionStore.get('bcs_active_tracking_sessions')).bcs_active_tracking_sessions;
             if (!journal?.sessions || !journal?.tabs || !journal?.pending) return null;
+            if (Object.values(journal.sessions).some(session => !Array.isArray(session.totals))) return null;
             const snapshot = structuredClone(journal);
             (await getCore()).settle(snapshot, Number.isFinite(next.now) ? next.now : Date.now());
             const tabsByUrl = new Map();
@@ -35,9 +37,9 @@
             }
             const sessions = Object.entries(snapshot.sessions).filter(([url]) => tabsByUrl.has(url)).map(([url, session]) => ({
                 canonicalUrl: url, state: snapshot.referencesSuspended ? 'FROZEN' : session.state,
-                startedAt: session.startedAt || session.stateSince || next.now,
+                startedAt: session.totalsStartedAt || session.startedAt || session.stateSince || next.now,
                 stateSince: session.stateSince || next.now, admitted: !!session.admitted,
-                provisional: session.provisional, tabs: tabsByUrl.get(url) || []
+                provisional: session.provisional, totals: session.totals, tabs: tabsByUrl.get(url) || []
             }));
             return sessions.length ? sessions : null;
         } catch (_) { return null; }
@@ -45,11 +47,25 @@
 
     async function readOverview() {
         if (!overviewLoading) overviewLoading = (async () => {
-            const next = await client().command({ command: 'overview', overviewToken: overview?.overviewToken });
-            if (!Array.isArray(next.activeSessions)) {
+            let next = null;
+            let legacyUnavailable = false;
+            for (let attempt = 0; attempt < LIVE_OVERVIEW_RETRY_DELAYS.length; attempt++) {
+                if (LIVE_OVERVIEW_RETRY_DELAYS[attempt]) {
+                    await new Promise(resolve => root.setTimeout(resolve, LIVE_OVERVIEW_RETRY_DELAYS[attempt]));
+                }
+                next = await client().command({ command: 'overview', overviewToken: overview?.overviewToken });
+                if (Array.isArray(next.activeSessions) && next.activeSessions.every(session => Array.isArray(session.totals))) break;
                 const sessions = await legacyLiveSessions(next);
-                next.activeSessions = sessions || [];
-                next.legacyLiveUnavailable = sessions === null;
+                if (sessions !== null) {
+                    next.activeSessions = sessions;
+                    legacyUnavailable = false;
+                    break;
+                }
+                legacyUnavailable = true;
+            }
+            if (!Array.isArray(next?.activeSessions) || next.activeSessions.some(session => !Array.isArray(session.totals))) {
+                next.activeSessions = [];
+                next.legacyLiveUnavailable = legacyUnavailable;
             }
             overview = { ...next, records: next.records ?? overview?.records ?? [],
                 missingCount: next.missingCount ?? overview?.missingCount ?? null };
@@ -644,21 +660,8 @@
         for (const session of overview?.activeSessions || []) {
             const url = session.canonicalUrl;
             const meta = catalog.byCanonical.get(url);
-            let record = mergedRecord(url);
-            if (!session.admitted && session.provisional && Object.keys(session.provisional).length) {
-                record = core.mergeRecord(structuredClone(record), url, session.provisional, nowTs);
-            }
-            const summary = core.summarize(record, null, nowTs);
-            let provComposite = 0;
-            let provActive = 0;
-            for (const tuple of Object.values(session.provisional || {})) {
-                provComposite += Number(tuple[0]) || 0;
-                provActive += Number(tuple[1]) || 0;
-            }
-            const totalComposite = summary.compositeMs;
-            const totalPureActive = summary.pureActiveMs;
-            const displayDuration = totalComposite;
-            const ratioBase = totalComposite > 0 ? Math.min(100, Math.round((totalPureActive / totalComposite) * 100)) : (session.state === 'ACTIVE' ? 100 : 0);
+            const [compositeMs = 0, pureActiveMs = 0, wakeCount = 0] = session.totals || [];
+            const activeRatio = compositeMs > 0 ? Math.min(100, Math.round((pureActiveMs / compositeMs) * 100)) : (session.state === 'ACTIVE' ? 100 : 0);
             const tabs = Array.isArray(session.tabs) ? session.tabs : [];
             const primaryTab = tabs.find((tb) => tb.active) || tabs[0] || null;
             liveRows.push({
@@ -670,11 +673,11 @@
                 tabCount: tabs.length || 1,
                 primaryTab,
                 tabs,
-                compositeMs: totalComposite,
-                pureActiveMs: totalPureActive,
-                displayTimeMs: displayDuration || provComposite || provActive,
-                wakeCount: summary.wakeCount || 0,
-                activeRatio: ratioBase,
+                compositeMs,
+                pureActiveMs,
+                displayTimeMs: compositeMs,
+                wakeCount,
+                activeRatio,
                 startedAt: session.startedAt || nowTs
             });
         }
@@ -1102,7 +1105,7 @@
             ? t('正在追踪', 'Currently Tracking')
             : (rankingState.metric === 'visits' ? t('访问排行', 'Visit Ranking') : t('时间排行', 'Time Ranking'));
         const scopeDesc = kind === 'live'
-            ? `${t('正在追踪', 'Active sessions')} (${rows.length})`
+            ? `${t('本轮追踪', 'Current sessions')} (${rows.length})`
             : `${getRangeLabel()} · ${getEntityLabel()} · ${t(`前${rows.length}项`, `Top ${rows.length}`)}`;
         const sortDesc = kind === 'live' ? t('实时状态', 'Live status') : getMetricLabel();
         const title = kind === 'live'
@@ -1236,7 +1239,7 @@
                     t('rank 是导出顺序；capturedAt 是 UTC 快照时间；pureActiveMs 是纯活跃时长，单位毫秒。', 'rank is the export order; capturedAt is the UTC snapshot time; pureActiveMs is pure active time in milliseconds.'),
                     ...root.CanvasExportInfo.metricGuide(t(true, false), metricFields),
                     kind === 'live'
-                        ? t('state 是当前追踪状态：ACTIVE 活跃、IDLE_FOCUS 前台静止、VISIBLE 可见参考、BACKGROUND 后台、FROZEN 睡眠；activeRatio 为纯活跃时长与综合时长之比的百分数（综合时长为零时，当前活跃为 100%，否则为 0%）。正在追踪结果不包含访问次数。', 'state is the current tracking state: ACTIVE, IDLE_FOCUS, VISIBLE, BACKGROUND or FROZEN; activeRatio is pure active time divided by composite time as a percentage (when composite time is zero, it is 100% if currently active, otherwise 0%). Live results do not include visit counts.')
+                        ? t('时长、唤醒与活跃率均为本轮追踪数据。state 是当前追踪状态：ACTIVE 活跃、IDLE_FOCUS 前台静止、VISIBLE 可见参考、BACKGROUND 后台、FROZEN 睡眠；activeRatio 为纯活跃时长与综合时长之比的百分数（综合时长为零时，当前活跃为 100%，否则为 0%）。正在追踪结果不包含访问次数。', 'Time, wakes and active ratio cover the current tracking session. state is the current tracking state: ACTIVE, IDLE_FOCUS, VISIBLE, BACKGROUND or FROZEN; activeRatio is pure active time divided by composite time as a percentage (when composite time is zero, it is 100% if currently active, otherwise 0%). Live results do not include visit counts.')
                         : t('bookmarkCount（如有）是该文件夹或域名组统计的去重网址数。', 'bookmarkCount, when present, is the number of unique URLs counted for the folder or domain.'),
                     t('统计是导出时的本地快照，不会自动更新；导入不会保留额外字段或恢复原统计账本。', 'Statistics are local snapshots that do not update automatically; importing does not retain extra fields or restore the original statistics ledger.')
                 ].join('\n');
@@ -1515,9 +1518,9 @@
         for (const [cls, labelText] of [
             ['col-state', t('状态', 'State')],
             ['col-title', t('书签', 'Bookmark')],
-            ['col-time', t('综合时长', 'Composite time')],
-            ['col-wakes', t('唤醒', 'Wakes')],
-            ['col-ratio', t('活跃率', 'Active %')]
+            ['col-time', t('本轮综合时长', 'Session time')],
+            ['col-wakes', t('本轮唤醒', 'Session wakes')],
+            ['col-ratio', t('本轮活跃率', 'Session active %')]
         ]) {
             const th = node('th', labelText, headRow, cls);
             th.scope = 'col';
@@ -1699,7 +1702,7 @@
     function populateLiveTableBody(tbody, liveRows) {
         if (!liveRows.length) {
             const emptyText = overview?.legacyLiveUnavailable
-                ? t('当前后台版本无法提供追踪明细，请重新加载扩展后查看。', 'The current background version cannot provide tracking details. Reload the extension to view them.')
+                ? t('后台追踪数据仍在恢复，请稍后重新打开此面板。', 'Tracking data is still recovering. Reopen this panel in a moment.')
                 : overview?.settings?.enabled === false
                 ? t('时间追踪已暂停', 'Time tracking is paused')
                 : t('暂无正在追踪的书签标签页', 'No bookmarked tabs currently being tracked');

@@ -21,6 +21,7 @@ test('same URL uses highest weight; first activation is not a wake; flash segmen
   assert.equal(total.pureActiveMs, 10000);
   assert.equal(total.compositeMs, 11000);
   assert.equal(total.wakeCount, 1);
+  assert.deepEqual(r.sessions.a.totals, [11000, 10000, 1, now + 20000]);
   c.transition(r, new Map(), now + 20000);
   c.transition(r, new Map([['a', 'ACTIVE']]), now + 21000);
   c.transition(r, new Map(), now + 22000);
@@ -65,6 +66,7 @@ test('atomic commit position, cleanup retries, restart and search rebuild preser
   const committed = await store.commitRuntime(r, now + 10000);
   await store.commitRuntime(r, now + 11000); // crash after DB commit, before session reset
   assert.equal(c.summarize((await store.readRecords(['a']))[0], null, now).pureActiveMs, 10000);
+  assert.deepEqual(committed.runtime.sessions.a.totals, [10000, 10000, 0, now + 10000]);
   const resumed = structuredClone(committed.runtime);
   c.settle(resumed, now + 20000); resumed.seq++;
   const cleared = await store.commitRuntime(resumed, now + 20000, { id: 'clear-1', startDayNum: c.localDay(now), endDayNum: c.localDay(now) + 1 });
@@ -131,4 +133,51 @@ test('idle freezes unfocused visible tabs even when another window remains activ
   r.tabs = { 1: { canonicalUrl: 'a', windowId: 2, active: true }, 2: { canonicalUrl: 'b', windowId: 1, active: true } };
   const states = c.desiredStates(r, new Set(['a', 'b']));
   assert.equal(states.get('a'), 'FROZEN');assert.equal(states.get('b'), 'IDLE_FOCUS');
+});
+
+
+test('session totals survive admission, pending flushes, midnight and reads, and reset on reopening', async () => {
+  const c = await moduleAt('time_tracking_core.js');
+  const start = +new Date(2026, 11, 7, 23, 59, 55);
+  const runtime = c.createRuntime(start);
+  c.transition(runtime, new Map([['a', 'ACTIVE']]), start);
+  c.settle(runtime, start + 2000);
+  assert.deepEqual(runtime.pending, {});
+  assert.deepEqual(runtime.sessions.a.totals, [2000, 2000, 0, start + 2000]);
+  c.settle(runtime, start + 10000);
+  assert.equal(Object.keys(runtime.pending.a).length, 2);
+  assert.deepEqual(runtime.sessions.a.provisional, {});
+  assert.deepEqual(runtime.sessions.a.totals, [10000, 10000, 0, start + 10000]);
+  runtime.pending = {};
+  c.transition(runtime, new Map([['a', 'BACKGROUND']]), start + 10000);
+  c.transition(runtime, new Map([['a', 'ACTIVE']]), start + 20000);
+  const projected = structuredClone(runtime);
+  c.settle(projected, start + 25000);
+  c.settle(projected, start + 25000);
+  assert.deepEqual(projected.sessions.a.totals, [16000, 15000, 1, start + 25000]);
+  assert.deepEqual(runtime.sessions.a.totals, [11000, 10000, 1, start + 20000]);
+  c.transition(runtime, new Map(), start + 25000);
+  c.transition(runtime, new Map([['a', 'ACTIVE']]), start + 30000);
+  assert.deepEqual(runtime.sessions.a.totals, [0, 0, 0, 0]);
+  c.settle(runtime, start + 32000);
+  assert.deepEqual(runtime.sessions.a.totals, [2000, 2000, 0, start + 32000]);
+});
+
+test('old journals migrate only recoverable session data without borrowing historical pending totals', async () => {
+  const c = await moduleAt('time_tracking_core.js');
+  const runtime = c.createRuntime(now);
+  const day = c.localDay(now);
+  runtime.sessions.a = { state: 'ACTIVE', stateSince: now - 10000, startedAt: now - 10000,
+    anchor: now, admitted: true, everActive: true, provisional: {} };
+  runtime.sessions.b = { state: 'ACTIVE', stateSince: now - 2000, startedAt: now - 2000,
+    anchor: now, admitted: false, everActive: true, provisional: { [day]: [2000, 2000, 0, now] } };
+  runtime.pending.a = { [day]: [100000, 100000, 5, now] };
+  c.settle(runtime, now + 1000);
+  assert.deepEqual(runtime.sessions.a.totals, [1000, 1000, 0, now + 1000]);
+  assert.equal(runtime.sessions.a.totalsStartedAt, now);
+  assert.deepEqual(runtime.sessions.b.totals, [3000, 3000, 0, now + 1000]);
+  assert.equal(runtime.sessions.b.totalsStartedAt, now - 2000);
+  c.settle(runtime, now + 2000);
+  assert.equal(runtime.sessions.b.totals[0], 4000);
+  assert.equal(runtime.pending.a[day][0], 102000);
 });

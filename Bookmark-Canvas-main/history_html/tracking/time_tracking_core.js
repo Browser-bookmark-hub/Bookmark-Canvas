@@ -18,14 +18,16 @@ export function addTuple(to, from) {
 export function mergeDays(to, from) {
     for (const [day, tuple] of Object.entries(from)) addTuple(to[day] ||= emptyTuple(), tuple);
 }
-export function splitInterval(days, start, end, state) {
+export function splitInterval(days, start, end, state, totals = null) {
     if (!WEIGHTS[state]) return;
     while (start < end) {
         const d = new Date(start);
         const midnight = +new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1);
         const stop = Math.min(end, midnight);
         const ms = stop - start;
-        addTuple(days[localDay(start)] ||= emptyTuple(), [ms * WEIGHTS[state], state === 'ACTIVE' ? ms : 0, 0, state === 'ACTIVE' ? stop : 0]);
+        const tuple = [ms * WEIGHTS[state], state === 'ACTIVE' ? ms : 0, 0, state === 'ACTIVE' ? stop : 0];
+        addTuple(days[localDay(start)] ||= emptyTuple(), tuple);
+        if (totals) addTuple(totals, tuple);
         start = stop;
     }
 }
@@ -68,9 +70,15 @@ export function createRuntime(now) {
 // Settle each URL once, regardless of how many duplicate tabs exist.
 export function settle(runtime, now) {
     for (const [url, session] of Object.entries(runtime.sessions)) {
+        // Older journals retain provisional segments, but cannot reconstruct
+        // already committed session time from the shared lifetime ledger.
+        if (!session.totals) {
+            session.totals = Object.values(session.provisional).reduce(addTuple, emptyTuple());
+            session.totalsStartedAt = session.admitted ? session.anchor : session.startedAt;
+        }
         const limit = STATE_LIMITS[session.state];
         const end = limit ? Math.min(now, session.stateSince + limit) : now;
-        splitInterval(session.provisional, session.anchor, end, session.state);
+        splitInterval(session.provisional, session.anchor, end, session.state, session.totals);
         session.anchor = Math.max(session.anchor, now);
         if (!session.admitted) {
             const active = Object.values(session.provisional).reduce((sum, tuple) => sum + tuple[1], 0);
@@ -89,10 +97,14 @@ export function transition(runtime, desired, now) {
     for (const [url, state] of desired) {
         let session = runtime.sessions[url];
         if (!session) {
-            session = runtime.sessions[url] = { state, stateSince: now, anchor: now, startedAt: now, admitted: false, everActive: state === 'ACTIVE', provisional: {} };
+            session = runtime.sessions[url] = { state, stateSince: now, anchor: now, startedAt: now, admitted: false, everActive: state === 'ACTIVE', provisional: {}, totals: emptyTuple() };
         } else if (session.state !== state) {
             if (state === 'ACTIVE') {
-                if (session.everActive) addTuple(session.provisional[localDay(now)] ||= emptyTuple(), [0, 0, 1, now]);
+                if (session.everActive) {
+                    const wake = [0, 0, 1, now];
+                    addTuple(session.provisional[localDay(now)] ||= emptyTuple(), wake);
+                    addTuple(session.totals, wake);
+                }
                 session.everActive = true;
             }
             session.state = state;

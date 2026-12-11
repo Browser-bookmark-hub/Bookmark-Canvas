@@ -61,5 +61,35 @@
         }
     }
 
-root.BookmarkCanonicalUrl = { parseCanonicalUrl };
+    // Title matching is scoped to an HTTP(S) host, including its port.
+    function titleKey(rawUrl, title) {
+        if (typeof title !== 'string' || !title.trim()) return '';
+        try {
+            const url = new URL(rawUrl);
+            if (url.protocol !== 'http:' && url.protocol !== 'https:') return '';
+            return JSON.stringify([url.host.toLowerCase(), title.trim()]);
+        } catch (_) {
+            return '';
+        }
+    }
+
+    function addTitleKey(index, key, canonicalUrl) {
+        if (!key) return;
+        // Duplicate copies of one URL remain unique; different URLs are ambiguous.
+        if (!index.has(key)) index.set(key, canonicalUrl);
+        else if (index.get(key) !== canonicalUrl) index.set(key, '');
+    }
+
+    function addTitleCandidate(index, rawUrl, title, canonicalUrl) {
+        addTitleKey(index, titleKey(rawUrl, title), canonicalUrl);
+    }
+
+    function matchBookmarkUrl(rawUrl, title, targets, titleIndex, parsed = parseCanonicalUrl(rawUrl)) {
+        const canonicalUrl = parsed?.canonicalUrl || '';
+        if (targets.has(canonicalUrl)) return canonicalUrl;
+        if (!titleIndex?.size) return '';
+        return titleIndex?.get(titleKey(rawUrl, title)) || '';
+    }
+
+root.BookmarkCanonicalUrl = { parseCanonicalUrl, titleKey, addTitleKey, addTitleCandidate, matchBookmarkUrl };
 })(globalThis);
