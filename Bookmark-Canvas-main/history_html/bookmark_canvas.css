@@ -225,6 +225,7 @@
 .permanent-section-action-btn.pinned {
     background: var(--permanent-action-hover-bg, rgba(255, 255, 255, 0.35));
     border-color: var(--permanent-action-outline, rgba(255, 255, 255, 0.5));
+    color: var(--permanent-action-hover-icon, var(--permanent-action-icon, white));
 }
 
 .permanent-section-action-btn.pinned i {
@@ -1041,6 +1042,7 @@
 .temp-node-action-btn:active {
     transform: translateY(0);
     background: var(--temp-action-muted-bg, rgba(255, 255, 255, 0.24));
+    color: var(--temp-action-muted-icon, var(--temp-action-icon, #ffffff));
     box-shadow: 0 4px 12px var(--temp-action-shadow, rgba(15, 23, 42, 0.2));
 }
 
@@ -1050,9 +1052,9 @@
 }
 
 .temp-node-action-btn.pinned-half {
-    background: rgba(255, 255, 255, 0.28);
-    border-color: rgba(255, 255, 255, 0.55);
-    color: #ffffff;
+    background: var(--temp-action-muted-bg, rgba(255, 255, 255, 0.28));
+    border-color: var(--temp-action-border, rgba(255, 255, 255, 0.55));
+    color: var(--temp-action-muted-icon, var(--temp-action-icon, #ffffff));
 }
 
 .temp-node-action-btn.pinned-half i {
@@ -1062,7 +1064,7 @@
 .temp-node-action-btn.pinned {
     background: var(--temp-action-hover-bg, rgba(255, 255, 255, 0.38));
     border-color: var(--temp-action-outline, rgba(255, 255, 255, 0.8));
-    color: #ffffff;
+    color: var(--temp-action-hover-icon, var(--temp-action-icon, #ffffff));
 }
 
 .temp-node-action-btn.pinned i {

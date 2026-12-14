@@ -4010,18 +4010,18 @@ function applyPermanentSectionColorVars(color) {
     __setCssVar('--permanent-action-bg', palette.base);
     __setCssVar('--permanent-action-hover-bg', palette.hover);
     __setCssVar('--permanent-action-border', palette.border);
-    const actionIconColor = isDarkText ? '#0f172a' : '#ffffff';
-    __setCssVar('--permanent-action-icon', actionIconColor);
-    __setCssVar('--permanent-action-hover-icon', actionIconColor);
+    __setCssVar('--permanent-action-icon', palette.icon);
+    __setCssVar('--permanent-action-hover-icon', palette.hoverIcon);
     __setCssVar('--permanent-action-shadow', palette.shadow);
     __setCssVar('--permanent-action-outline', palette.outline);
     __setCssVar('--permanent-action-muted-bg', palette.subtle);
+    __setCssVar('--permanent-action-muted-icon', palette.mutedIcon);
 
     __setCssVar('--permanent-action-danger-bg', dangerPalette.base);
     __setCssVar('--permanent-action-danger-hover-bg', dangerPalette.hover);
     __setCssVar('--permanent-action-danger-border', dangerPalette.border);
-    __setCssVar('--permanent-action-danger-icon', actionIconColor);
-    __setCssVar('--permanent-action-danger-hover-icon', actionIconColor);
+    __setCssVar('--permanent-action-danger-icon', dangerPalette.icon);
+    __setCssVar('--permanent-action-danger-hover-icon', dangerPalette.hoverIcon);
     __setCssVar('--permanent-action-danger-shadow', dangerPalette.shadow);
 }
 
@@ -24511,6 +24511,25 @@ function pickReadableTextColor(hex) {
     return luminance > 0.38 ? '#0f172a' : '#ffffff';
 }
 
+function calculateHexContrastRatio(colorA, colorB) {
+    const rgbA = hexToRgb(colorA);
+    const rgbB = hexToRgb(colorB);
+    if (!rgbA || !rgbB) return 1;
+    const luminanceA = calculateRelativeLuminance(rgbA);
+    const luminanceB = calculateRelativeLuminance(rgbB);
+    const lighter = Math.max(luminanceA, luminanceB);
+    const darker = Math.min(luminanceA, luminanceB);
+    return (lighter + 0.05) / (darker + 0.05);
+}
+
+function pickHighestContrastTextColor(hex) {
+    const darkText = '#0f172a';
+    const lightText = '#ffffff';
+    const darkContrast = calculateHexContrastRatio(hex, darkText);
+    const lightContrast = calculateHexContrastRatio(hex, lightText);
+    return darkContrast >= lightContrast ? darkText : lightText;
+}
+
 function buildAdaptivePalette(baseColor, preferLightening) {
     const adjust = preferLightening ? lightenHexColor : darkenHexColor;
     const base = adjust(baseColor, preferLightening ? 0.38 : 0.22);
@@ -24529,8 +24548,9 @@ function buildAdaptivePalette(baseColor, preferLightening) {
         border,
         outline,
         subtle: muted,
-        icon: pickReadableTextColor(base),
-        hoverIcon: pickReadableTextColor(hover),
+        icon: pickHighestContrastTextColor(base),
+        hoverIcon: pickHighestContrastTextColor(hover),
+        mutedIcon: pickHighestContrastTextColor(muted),
         shadow
     };
 }
@@ -24582,18 +24602,18 @@ function applyTempSectionColor(section, nodeElement, header, colorButton, colorI
         target.style.setProperty('--temp-action-bg', palettes.primary.base);
         target.style.setProperty('--temp-action-hover-bg', palettes.primary.hover);
         target.style.setProperty('--temp-action-border', palettes.primary.border);
-        const actionIconColor = isDarkText ? '#0f172a' : '#ffffff';
-        target.style.setProperty('--temp-action-icon', actionIconColor);
-        target.style.setProperty('--temp-action-hover-icon', actionIconColor);
+        target.style.setProperty('--temp-action-icon', palettes.primary.icon);
+        target.style.setProperty('--temp-action-hover-icon', palettes.primary.hoverIcon);
         target.style.setProperty('--temp-action-shadow', palettes.primary.shadow);
         target.style.setProperty('--temp-action-outline', palettes.primary.outline);
         target.style.setProperty('--temp-action-muted-bg', palettes.primary.subtle);
+        target.style.setProperty('--temp-action-muted-icon', palettes.primary.mutedIcon);
 
         target.style.setProperty('--temp-action-danger-bg', palettes.danger.base);
         target.style.setProperty('--temp-action-danger-hover-bg', palettes.danger.hover);
         target.style.setProperty('--temp-action-danger-border', palettes.danger.border);
-        target.style.setProperty('--temp-action-danger-icon', actionIconColor);
-        target.style.setProperty('--temp-action-danger-hover-icon', actionIconColor);
+        target.style.setProperty('--temp-action-danger-icon', palettes.danger.icon);
+        target.style.setProperty('--temp-action-danger-hover-icon', palettes.danger.hoverIcon);
         target.style.setProperty('--temp-action-danger-shadow', palettes.danger.shadow);
     }
 
