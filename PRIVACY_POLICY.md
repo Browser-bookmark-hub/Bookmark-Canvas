@@ -1,6 +1,6 @@
 # Privacy Policy for Bookmark Canvas
 
-**Last Updated:** 2026-12-08
+**Last Updated:** 2026-12-14
 
 This Privacy Policy explains how Bookmark Canvas (the “Extension”) handles information. The Extension is designed around a local-first principle: **your bookmark and canvas data remain under your control.**
 
@@ -9,7 +9,7 @@ This Privacy Policy explains how Bookmark Canvas (the “Extension”) handles i
 The Extension handles the following information only to provide its bookmark-canvas features:
 
 - **Bookmarks and bookmark metadata:** bookmark titles, URLs, folder structure, Tags, and Notes. This information is needed to display, organize, search, import, export, and update bookmarks in the canvas.
-- **Browsing history for bookmark analytics (local only):** when bookmark visit statistics, heat/recent search (@热度 / @hot, @最近 / @recent), or folder/bookmark info are used, and during idle warmup shortly after the canvas page or side panel opens, the Extension reads your local browsing history solely for URLs matching your existing bookmarks. Browsing history for non-bookmarked web pages is strictly filtered out and discarded immediately without entering the visit ledger; a small local buffer of browser history-removal signals may be temporarily kept in local storage solely to reconcile deletions and is automatically pruned as snapshots sync.
+- **Browsing history for bookmark analytics (local only):** when bookmark visit statistics, heat/recent search (@热度 / @hot, @最近 / @recent), or folder/bookmark info are used, and during idle warmup shortly after the canvas page or side panel opens, the Extension reads your local browsing history solely for URLs matching your saved bookmarks (including non-generic related pages on the same site whose title exactly matches a unique bookmark; when the corresponding browser history is deleted or the bookmarks change, the local association records are cleared accordingly). Local association records (the original URL and page title of such title-matched pages) are kept as part of the local visit ledger until cleared as described. Browsing history for unrelated non-bookmarked web pages is strictly filtered out and discarded immediately without entering the visit ledger; a small local buffer of browser history-removal signals may be temporarily kept in local storage solely to reconcile deletions and is automatically pruned as snapshots sync.
 - **Bookmark activity statistics (local only):** while tracking is enabled, tab activation, window focus, URL changes and browser idle state are used to count wakes and estimate active/composite time for saved bookmark URLs. Permanent and temporary bookmark references are supported. Non-bookmarked page URLs are not added to the tracking ledger. Duplicate URLs share one record. No page content, keystrokes or mouse positions are collected by this tracker.
 - **Canvas data and settings:** Permanent Sections, Temporary Sections, Blank Sections, Card Groups, connections, descriptions, layout, local indexes, and related preferences.
 - **GitHub configuration and credentials:** if you choose GitHub Push/Pull, the configured repository details and Personal Access Token are handled so the Extension can authenticate directly with GitHub.

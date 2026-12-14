@@ -67,9 +67,62 @@
         try {
             const url = new URL(rawUrl);
             if (url.protocol !== 'http:' && url.protocol !== 'https:') return '';
-            return JSON.stringify([url.host.toLowerCase(), title.trim()]);
+            const trimmed = title.trim();
+            if (isGenericPlaceholderTitle(trimmed, url)) return '';
+            return JSON.stringify([url.host.toLowerCase(), trimmed]);
         } catch (_) {
             return '';
+        }
+    }
+
+    const GENERIC_TITLE_KEYS = new Set([
+        'search', 'search results', '搜索', '搜索结果', 'home', '首页', '主页',
+        'login', 'sign in', '登录', 'untitled', 'new tab', 'loading', 'index'
+    ]);
+
+    function isGenericPlaceholderTitle(trimmed, url) {
+        const lower = trimmed.toLowerCase();
+        const hostname = (url.hostname || '').toLowerCase();
+        const bareHost = hostname.startsWith('www.') ? hostname.slice(4) : hostname;
+        if (hostname && lower === hostname) return true;
+        if (bareHost && lower === bareHost) return true;
+        return GENERIC_TITLE_KEYS.has(lower);
+    }
+
+    const SEARCH_QUERY_PARAMS = ['q', 'query', 'keyword', 'keywords', 'wd', 'word', 'search', 'search_query'];
+
+    function readSearchQueryValues(url) {
+        const values = new Map();
+        if (!url) return values;
+        for (const key of SEARCH_QUERY_PARAMS) {
+            const list = url.searchParams.getAll(key)
+                .filter(userValue => typeof userValue === 'string' && userValue.trim() !== '')
+                .sort();
+            if (list.length) values.set(key, list);
+        }
+        return values;
+    }
+
+    function hasConflictingSearchQuery(rawUrl, candidateCanonical) {
+        try {
+            const visitUrl = new URL(rawUrl);
+            const candidateSource = /^[a-z][a-z0-9+.-]*:\/\//i.test(candidateCanonical)
+                ? candidateCanonical
+                : `https://${candidateCanonical}`;
+            const bookmarkUrl = new URL(candidateSource);
+            const visitValues = readSearchQueryValues(visitUrl);
+            const bookmarkValues = readSearchQueryValues(bookmarkUrl);
+            const keys = new Set([...visitValues.keys(), ...bookmarkValues.keys()]);
+            for (const key of keys) {
+                const left = visitValues.get(key);
+                const right = bookmarkValues.get(key);
+                if (!left && !right) continue;
+                if (!left || !right) return true;
+                if (left.length !== right.length || left.some((value, index) => value !== right[index])) return true;
+            }
+            return false;
+        } catch (_) {
+            return false;
         }
     }
 
@@ -88,7 +141,10 @@
         const canonicalUrl = parsed?.canonicalUrl || '';
         if (targets.has(canonicalUrl)) return canonicalUrl;
         if (!titleIndex?.size) return '';
-        return titleIndex?.get(titleKey(rawUrl, title)) || '';
+        const candidate = titleIndex?.get(titleKey(rawUrl, title)) || '';
+        if (!candidate) return '';
+        if (hasConflictingSearchQuery(rawUrl, candidate)) return '';
+        return candidate;
     }
 
 root.BookmarkCanonicalUrl = { parseCanonicalUrl, titleKey, addTitleKey, addTitleCandidate, matchBookmarkUrl };

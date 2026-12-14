@@ -1,5 +1,5 @@
 import { openSearchDb } from '../search/open_search_db.js';
-import { mergeRecord, clearRecord } from './time_tracking_core.js';
+import { mergeRecord, clearRecord, localDay, emptyTuple } from './time_tracking_core.js';
 const META = 'time_tracking_state';
 const REF_CACHE = 'time_tracking_ref_cache';
 export const REF_CACHE_VERSION = 2;
@@ -55,10 +55,29 @@ export async function commitRuntime(runtime, now, operation = null) {
             }
             cursor = await cursor.continue();
         }
+        if (operation.unbookmarked === true) {
+            for (const url of Object.keys(committed.sessions)) {
+                if (!operation.bookmarks.has(url)) delete committed.sessions[url];
+            }
+        }
         // A sub-threshold provisional segment must not resurrect a cleared day.
         for (const session of Object.values(committed.sessions)) {
             for (const day of Object.keys(session.provisional)) {
                 if (operation.clearAll || (+day >= operation.startDayNum && +day < operation.endDayNum)) delete session.provisional[day];
+            }
+            if (!operation.unbookmarked) {
+                const today = localDay(now);
+                const sessionStartDay = localDay(session.totalsStartedAt || session.startedAt || now);
+                const coversToday = today >= operation.startDayNum && today < operation.endDayNum;
+                const coversSessionStart = sessionStartDay >= operation.startDayNum && sessionStartDay < operation.endDayNum;
+                if (operation.clearAll || coversToday || coversSessionStart) {
+                    session.totals = emptyTuple();
+                    session.startedAt = now;
+                    session.totalsStartedAt = now;
+                    session.anchor = now;
+                    session.everActive = session.state === 'ACTIVE';
+                    // Keep stateSince so capped background/passive sessions do not restart their limit.
+                }
             }
         }
     }

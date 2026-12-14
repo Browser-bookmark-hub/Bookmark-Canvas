@@ -40,6 +40,7 @@
     const IDLE_UNLOAD_MS = 10 * 60 * 1000;
     const SAVE_DEBOUNCE_MS = 500;
     const NEW_BOOKMARK_SEED_THRESHOLD = 50;
+    const TARGETED_TITLE_SEARCH_LIMIT = 8;
     const SMALL_TARGET_DIRECT_URLS_MAX = 3500;
     const HISTORY_SIZE_PROBE_LIMIT = 3000;
     const DIRECT_GETVISITS_URL_CAP = 10000;
@@ -73,6 +74,7 @@
         knownTargets: null,      // Set<canonicalUrl>
         urlMap: null,            // Map<canonicalUrl, { visitCount, lastVisitTime, domain, title }>
         lastSyncTime: 0,
+        titleSignature: '',
         lastPurgedAt: 0,
         lastPersistedSyncTime: 0,
         lastKnownSavedAt: 0,
@@ -388,10 +390,26 @@
                 .filter((u) => typeof u === 'string' && u.length > 0)
         ));
         if (uniqueUrls.length === 0) {
-            return { dayBuckets: new Map(), totalCount: 0, maxTime: 0 };
+            return { dayBuckets: new Map(), totalCount: 0, maxTime: 0, urlHasValidVisit: new Set() };
         }
         const visitLists = await readVisitLists(uniqueUrls);
-        return dedupeAndBucketVisits(visitLists, anchorTime, minVisitTime);
+        const urlHasValidVisit = new Set();
+        const safeMinTime = Math.max(0, Number(minVisitTime) || 0);
+        for (let i = 0; i < uniqueUrls.length; i++) {
+            const visits = visitLists[i];
+            if (!Array.isArray(visits)) continue;
+            for (let j = 0; j < visits.length; j++) {
+                const visit = visits[j];
+                if (!visit || visit.transition === 'reload' || visit.transition === 'auto_subframe') continue;
+                const vt = Number(visit.visitTime);
+                if (!(vt > 0) || !Number.isFinite(vt)) continue;
+                const clampedTime = Math.min(vt, anchorTime);
+                if (clampedTime < safeMinTime) continue;
+                urlHasValidVisit.add(uniqueUrls[i]);
+                break;
+            }
+        }
+        return { ...dedupeAndBucketVisits(visitLists, anchorTime, minVisitTime), urlHasValidVisit };
     }
 
     function scheduleIdleUnload() {
@@ -673,6 +691,7 @@
             knownTargets: new Set(),
             urlMap: new Map(),
             lastSyncTime: 0,
+            titleSignature: '',
             lastPurgedAt: 0,
             lastPersistedSyncTime: 0,
             lastKnownSavedAt: 0,
@@ -1022,6 +1041,22 @@
         }
     }
 
+    function pruneTitleAliasesByLiveVisits(state, canonicalUrl, queriedUrls, urlHasValidVisit) {
+        const aliases = state?.titleAliases?.get(canonicalUrl);
+        if (!(aliases instanceof Map) || aliases.size === 0) return false;
+        let changed = false;
+        for (const aliasUrl of Array.from(aliases.keys())) {
+            if (!queriedUrls.has(aliasUrl)) continue;
+            if (urlHasValidVisit.has(aliasUrl)) continue;
+            aliases.delete(aliasUrl);
+            changed = true;
+        }
+        if (!changed) return false;
+        if (aliases.size === 0) state.titleAliases.delete(canonicalUrl);
+        state.titleAliasesChanged = true;
+        return true;
+    }
+
     async function queryAndApplyBucketedBatch(state, canonicalList, {
         anchorTime,
         minVisitTime = 0,
@@ -1066,6 +1101,9 @@
                     });
                     if (wrote) changed = true;
                 }
+                if (pruneTitleAliasesByLiveVisits(state, canonicalUrl, new Set(candidateUrls), bucketed.urlHasValidVisit)) {
+                    changed = true;
+                }
                 syncVisitedVariantsAfterBucket(state, canonicalUrl, bucketed.totalCount, liveData, extraRaw);
             }));
 
@@ -1091,7 +1129,18 @@
         const touched = [];
         if (!extraRawUrlsByCanonical && liveData?.titleIndex?.size) {
             const targets = new Set(entries.map(item => typeof item === 'string' ? item : item.canonicalUrl));
-            const scan = await scanHistoryMatches(targets, Math.max(minVisitTime, anchorTime - DEFAULT_HISTORY_DAYS * DAY_MS), anchorTime, liveData, state);
+            const scan = await scanHistoryMatchesForTargets(
+                targets,
+                Math.max(minVisitTime, anchorTime - DEFAULT_HISTORY_DAYS * DAY_MS),
+                anchorTime,
+                liveData,
+                state
+            );
+            if (titleHints) {
+                for (const [k, t] of scan.titleHints.entries()) {
+                    if (!titleHints.has(k)) titleHints.set(k, t);
+                }
+            }
             extraRawUrlsByCanonical = scan.extraRawUrlsByCanonical;
         }
 
@@ -1165,7 +1214,9 @@
                 );
                 const previousOwner = aliasOwners.get(it.url);
                 if (previousOwner && previousOwner !== canonicalUrl && (liveData?.titleReferencesReady !== false || canonicalUrl)) {
-                    state.titleAliases.get(previousOwner).delete(it.url);
+                    const previousAliases = state.titleAliases.get(previousOwner);
+                    previousAliases?.delete(it.url);
+                    if (previousAliases && previousAliases.size === 0) state.titleAliases.delete(previousOwner);
                     (state.aliasesToRebuild ||= new Set()).add(previousOwner);
                     state.titleAliasesChanged = true;
                 }
@@ -1213,6 +1264,63 @@
             maxResults: 0
         });
         return filterHistoryItemsToMatches(rawItems, targetSet, liveData, state);
+    }
+
+    function collectTargetTitles(liveData, targetSet) {
+        const titles = new Set();
+        if (!liveData?.titleIndex?.size || !(targetSet instanceof Set)) return titles;
+        for (const [key, target] of liveData.titleIndex) {
+            if (!target || !targetSet.has(target)) continue;
+            try {
+                const decoded = JSON.parse(key);
+                if (Array.isArray(decoded) && typeof decoded[1] === 'string' && decoded[1]) titles.add(decoded[1]);
+            } catch (_) {}
+        }
+        return titles;
+    }
+
+    function sanitizeHistoryQueryText(title) {
+        if (typeof title !== 'string') return '';
+        return title
+            .replace(/"/g, ' ')
+            .replace(/(^|\s)-+/g, '$1 ')
+            .replace(/\s+/g, ' ')
+            .trim();
+    }
+
+    async function scanHistoryMatchesForTargets(targetSet, startTime, anchorTime, liveData = null, state = null) {
+        if (!(targetSet instanceof Set) || targetSet.size === 0) {
+            return { matchedCanonicals: new Set(), extraRawUrlsByCanonical: new Map(), titleHints: new Map() };
+        }
+        const clampedStart = Math.min(Math.max(0, Number(startTime) || 0), anchorTime);
+        const titles = collectTargetTitles(liveData, targetSet);
+        if (titles.size === 0) {
+            return { matchedCanonicals: new Set(), extraRawUrlsByCanonical: new Map(), titleHints: new Map() };
+        }
+        if (titles.size > TARGETED_TITLE_SEARCH_LIMIT) {
+            return scanHistoryMatches(targetSet, clampedStart, anchorTime, liveData, state);
+        }
+        const queries = [];
+        const seenQueries = new Set();
+        for (const title of titles) {
+            const text = sanitizeHistoryQueryText(title);
+            if (!text) return scanHistoryMatches(targetSet, clampedStart, anchorTime, liveData, state);
+            if (seenQueries.has(text)) continue;
+            seenQueries.add(text);
+            queries.push(text);
+        }
+        const rawByUrl = new Map();
+        const results = await Promise.all(queries.map(text =>
+            historySearch({ text, startTime: clampedStart, maxResults: 0 })
+        ));
+        for (const rawItems of results) {
+            if (!Array.isArray(rawItems)) continue;
+            for (let i = 0; i < rawItems.length; i++) {
+                const item = rawItems[i];
+                if (item && item.url && !rawByUrl.has(item.url)) rawByUrl.set(item.url, item);
+            }
+        }
+        return filterHistoryItemsToMatches(Array.from(rawByUrl.values()), targetSet, liveData, state);
     }
 
     /**
@@ -1413,6 +1521,22 @@
         return afterDayCount !== beforeDigest.size;
     }
 
+    function computeTitleSignature(liveData) {
+        if (!liveData?.isCompleteWhitelist || !liveData.titleReferencesReady) return '';
+        const pairs = [];
+        for (const [key, target] of liveData.titleIndex || []) {
+            if (target) pairs.push(`${key}\u0000${target}`);
+        }
+        pairs.sort();
+        let hash = 0x811c9dc5;
+        const text = pairs.join('\n');
+        for (let i = 0; i < text.length; i++) {
+            hash ^= text.charCodeAt(i);
+            hash = Math.imul(hash, 0x01000193) >>> 0;
+        }
+        return hash.toString(16).padStart(8, '0');
+    }
+
     function buildSnapshotPayload(state, savedAtOverride = 0) {
         const archiveItems = [];
         if (state.archiveMap instanceof Map) {
@@ -1480,7 +1604,8 @@
             archiveItems,
             dayBuckets,
             variants,
-            titleAliases: Array.from(state.titleAliases || [], ([url, aliases]) => [url, Array.from(aliases)]),
+            titleAliases: Array.from(state.titleAliases || [], ([url, aliases]) => [url, Array.from(aliases)])
+                .filter(([url, aliases]) => url && aliases.length > 0),
             missingTargets,
             knownTargets,
             meta: {
@@ -1488,6 +1613,7 @@
                 lastSyncTime: syncTs,
                 lastPurgedAt,
                 savedAt,
+                titleSignature: typeof state.titleSignature === 'string' ? state.titleSignature : '',
                 syncedWithCompleteWhitelist: Boolean(state.syncedWithCompleteWhitelist),
                 titleMatchingReady: state.titleMatchingReady === true,
                 archiveCount: archiveItems.length,
@@ -1521,7 +1647,7 @@
             for (const alias of row[1]) {
                 if (Array.isArray(alias) && typeof alias[0] === 'string' && typeof alias[1] === 'string') aliases.set(alias[0], alias[1]);
             }
-            result.set(row[0], aliases);
+            if (aliases.size > 0) result.set(row[0], aliases);
         }
         return result;
     }
@@ -1602,6 +1728,7 @@
             knownTargets,
             urlMap: null,
             lastSyncTime,
+            titleSignature: typeof data.meta.titleSignature === 'string' ? data.meta.titleSignature : '',
             lastPurgedAt,
             lastPersistedSyncTime: lastSyncTime,
             lastKnownSavedAt: savedAt,
@@ -1620,78 +1747,6 @@
         return null;
     }
 
-    function mergeSeedAdditionsIntoPeerSnapshot(peerState, localState) {
-        const anchorTime = Date.now();
-        const archiveCutoffDay = getArchiveCutoffDay(anchorTime);
-        const rebuildStartDay = getRebuildStartDay(anchorTime);
-        const merged = {
-            archiveMap: peerState.archiveMap,
-            recentDayBuckets: peerState.recentDayBuckets,
-            variantsMap: peerState.variantsMap,
-            titleAliases: peerState.titleAliases,
-            titleMatchingReady: peerState.titleMatchingReady && localState.titleMatchingReady,
-            missingSinceMap: peerState.missingSinceMap,
-            knownTargets: peerState.knownTargets,
-            urlMap: peerState.urlMap,
-            lastSyncTime: Math.max(peerState.lastSyncTime || 0, localState.lastSyncTime || 0),
-            lastPurgedAt: Math.max(peerState.lastPurgedAt || 0, localState.lastPurgedAt || 0),
-            lastPersistedSyncTime: peerState.lastPersistedSyncTime || 0,
-            lastKnownSavedAt: peerState.lastKnownSavedAt || 0,
-            syncedWithCompleteWhitelist: Boolean(peerState.syncedWithCompleteWhitelist),
-            hasUnsavedDataChanges: Boolean(localState.hasUnsavedDataChanges)
-        };
-
-        if (merged.lastPurgedAt > (peerState.lastPurgedAt || 0)) {
-            return localState;
-        }
-
-        if (localState.knownTargets instanceof Set) {
-            for (const target of localState.knownTargets) {
-                merged.knownTargets.add(target);
-                merged.missingSinceMap.delete(target);
-            }
-        }
-        if (localState.variantsMap instanceof Map) {
-            for (const [canonicalUrl, rawSet] of localState.variantsMap.entries()) {
-                addVariantsForCanonical(merged.variantsMap, canonicalUrl, rawSet);
-            }
-        }
-        for (const [url, aliases] of localState.titleAliases || []) {
-            const mergedAliases = merged.titleAliases.get(url) || new Map();
-            for (const [rawUrl, title] of aliases) mergedAliases.set(rawUrl, title);
-            merged.titleAliases.set(url, mergedAliases);
-        }
-        if (localState.archiveMap instanceof Map) {
-            for (const [canonicalUrl, entry] of localState.archiveMap.entries()) {
-                if (!merged.archiveMap.has(canonicalUrl) && entry && entry.visitCount > 0) {
-                    merged.archiveMap.set(canonicalUrl, { ...entry });
-                }
-            }
-        }
-        if (localState.recentDayBuckets instanceof Map) {
-            for (const [dayNum, dayMap] of localState.recentDayBuckets.entries()) {
-                if (dayNum < archiveCutoffDay && dayNum < rebuildStartDay) continue;
-                for (const [canonicalUrl, tuple] of dayMap.entries()) {
-                    const count = Math.max(0, Math.floor(Number(tuple?.[0]) || 0));
-                    const maxTime = Math.max(0, Number(tuple?.[1]) || 0);
-                    if (count <= 0) continue;
-                    const peerDayMap = merged.recentDayBuckets.get(dayNum);
-                    const peerTuple = peerDayMap?.get(canonicalUrl);
-                    if (!peerTuple || maxTime > (Number(peerTuple[1]) || 0)) {
-                        if (!peerDayMap) {
-                            const nextDayMap = new Map();
-                            nextDayMap.set(canonicalUrl, [count, maxTime]);
-                            merged.recentDayBuckets.set(dayNum, nextDayMap);
-                        } else {
-                            peerDayMap.set(canonicalUrl, [count, maxTime]);
-                        }
-                    }
-                }
-            }
-        }
-        return merged;
-    }
-
     function commitReconciledState(state, nextSync) {
         if ((state.lastPurgedAt || 0) < manualResetFloor) { internalCache.staleByPeer = true; return; }
         internalCache.archiveMap = state.archiveMap;
@@ -1703,6 +1758,7 @@
         internalCache.knownTargets = state.knownTargets;
         internalCache.urlMap = state.urlMap;
         internalCache.lastSyncTime = nextSync;
+        internalCache.titleSignature = state.titleSignature || '';
         internalCache.lastPurgedAt = Math.max(0, Number(state.lastPurgedAt) || 0);
         internalCache.staleByPeer = false;
         internalCache.hasUnsavedDataChanges = Boolean(state.hasUnsavedDataChanges);
@@ -1779,12 +1835,17 @@
                                 targetState = realigned;
                             }
                         } else {
-                            targetState = mergeSeedAdditionsIntoPeerSnapshot(peerState, targetState);
-                            const liveData = await resolveLiveBookmarkData().catch(() => null);
-                            rebuildAllUrlProjections(targetState, liveData);
-                            if (targetState === internalCache || stateToSave === internalCache) {
-                                commitReconciledState(targetState, targetState.lastSyncTime);
+                            const freshLive = await resolveLiveBookmarkData().catch(() => null);
+                            if (freshLive?.hasAuthoritativeTree) {
+                                const realigned = await runReconciliationPipeline(peerState, freshLive);
+                                commitReconciledState(realigned.state, realigned.nextSync);
+                                targetState = internalCache;
                                 dispatchStatsUpdatedEvent();
+                            } else {
+                                internalCache.staleByPeer = true;
+                                internalCache.lastKnownSavedAt = latestSavedAt;
+                                dispatchStatsUpdatedEvent();
+                                return false;
                             }
                         }
                     }
@@ -1858,11 +1919,22 @@
         if ((Number(stored[STORAGE_KEY_OVERFLOW_AT]) || 0) > syncTs) return true;
         const deletedUrls = stored[STORAGE_KEY_DELETED_URLS];
         if (Array.isArray(deletedUrls)) {
+            let aliasUrls = null;
             for (let i = 0; i < deletedUrls.length; i++) {
                 const item = deletedUrls[i];
                 if (!Array.isArray(item) || (Number(item[1]) || 0) <= syncTs) continue;
+                const rawUrl = item[0];
                 const canonicalUrl = normalizeHistoryUrl(item[0]);
                 if (canonicalUrl && hasLedgerEntry(state, canonicalUrl)) return true;
+                if (typeof rawUrl === 'string' && rawUrl && state?.titleAliases instanceof Map) {
+                    if (!aliasUrls) {
+                        aliasUrls = new Set();
+                        for (const aliases of state.titleAliases.values()) {
+                            for (const aliasUrl of aliases.keys()) aliasUrls.add(aliasUrl);
+                        }
+                    }
+                    if (aliasUrls.has(rawUrl)) return true;
+                }
             }
         }
         return false;
@@ -1909,6 +1981,7 @@
             knownTargets,
             urlMap,
             lastSyncTime: source.lastSyncTime || 0,
+            titleSignature: source.titleSignature || '',
             lastPurgedAt: source.lastPurgedAt || 0,
             lastPersistedSyncTime: source.lastPersistedSyncTime || 0,
             lastKnownSavedAt: source.lastKnownSavedAt || 0,
@@ -1922,6 +1995,8 @@
         const rebuildStartDay = getRebuildStartDay(anchorTime);
         const archiveCutoffDay = getArchiveCutoffDay(anchorTime);
         const expectedSavedAt = Number(state.lastKnownSavedAt) || 0;
+        const currentTitleSignature = computeTitleSignature(liveData);
+        const titleSignatureChanged = currentTitleSignature !== '' && state.titleSignature !== currentTitleSignature;
 
         let dataChanged = false;
         let metaChanged = false;
@@ -1980,6 +2055,9 @@
 
             state.syncedWithCompleteWhitelist = Boolean(liveData.isCompleteWhitelist);
             state.titleMatchingReady = liveData.titleReferencesReady && liveData.referenceRevision === titleReferenceRevision;
+            if (currentTitleSignature !== '' && liveData.referenceRevision === titleReferenceRevision) {
+                state.titleSignature = currentTitleSignature;
+            }
             rebuildAllUrlProjections(state, liveData, titleHints);
             const nextSync = Math.max(anchorTime, purgedAt, overflowAt, maxSeenDeletedTs);
             state.hasUnsavedDataChanges = true;
@@ -2004,6 +2082,7 @@
                     state.titleAliasesChanged = true;
                 }
             }
+            if (aliases.size === 0) state.titleAliases.delete(owner);
         }
         const isLongGapDelta = prevSyncTime > 0 && (anchorTime - prevSyncTime) >= (DELTA_DIRECT_REBUILD_DAYS * DAY_MS);
         let ranFull90dScan = false;
@@ -2051,6 +2130,24 @@
                     liveData
                 );
                 for (const [k, t] of plan.titleHints.entries()) titleHints.set(k, t);
+
+                if (liveData.titleReferencesReady && (plan.emptyHistory || plan.mode === 'filtered-matches')) {
+                    for (const owner of rebuildPlan.queriableSet) {
+                        const aliases = state.titleAliases?.get(owner);
+                        if (!aliases || aliases.size === 0) continue;
+                        const retained = plan.extraRawUrlsByCanonical instanceof Map
+                            ? plan.extraRawUrlsByCanonical.get(owner)
+                            : null;
+                        for (const aliasUrl of Array.from(aliases.keys())) {
+                            if (!plan.emptyHistory && retained?.has(aliasUrl)) continue;
+                            aliases.delete(aliasUrl);
+                            state.titleAliasesChanged = true;
+                            metaChanged = true;
+                            dataChanged = true;
+                        }
+                        if (aliases.size === 0) state.titleAliases.delete(owner);
+                    }
+                }
 
                 if (plan.emptyHistory) {
                     if (state.variantsMap instanceof Map) {
@@ -2113,7 +2210,8 @@
 
                 const parsed = parseCanonicalUrl(rawUrl);
                 if (!parsed || !parsed.canonicalUrl) continue;
-                const canonicalUrl = aliasOwners.get(rawUrl) || parsed.canonicalUrl;
+                const aliasOwner = aliasOwners.get(rawUrl);
+                const canonicalUrl = aliasOwner || parsed.canonicalUrl;
 
                 const isRelevantTarget = liveData.targetSet.has(canonicalUrl)
                     || state.missingSinceMap.has(canonicalUrl)
@@ -2122,11 +2220,13 @@
 
                 const hasRecent = hasCanonicalInBucketRange(state.recentDayBuckets, canonicalUrl, rebuildStartDay, Infinity);
                 const maxLastVt = getLedgerMaxLastVisitTime(state, canonicalUrl);
-                if (!hasRecent && maxLastVt > 0 && maxLastVt < protectCutoff) {
-                    continue;
-                }
-                if (!hasRecent && maxLastVt === 0) {
-                    continue;
+                if (!aliasOwner) {
+                    if (!hasRecent && maxLastVt > 0 && maxLastVt < protectCutoff) {
+                        continue;
+                    }
+                    if (!hasRecent && maxLastVt === 0) {
+                        continue;
+                    }
                 }
 
                 let extraSet = affectedCandidates.get(canonicalUrl);
@@ -2259,7 +2359,7 @@
 
         // 第四步：时间窗增量同步（情况 B 已全扫时跳过）
         if (!ranFull90dScan && liveData.targetSet.size > 0) {
-            const queryStartTime = Math.max(0, state.titleMatchingReady
+            const queryStartTime = Math.max(0, (state.titleMatchingReady && !titleSignatureChanged)
                 ? prevSyncTime - DELTA_OVERLAP_MS
                 : anchorTime - DEFAULT_HISTORY_DAYS * DAY_MS, minVisitTime);
             const effectiveMinSyncDay = Math.max(getDayNum(queryStartTime), rebuildStartDay);
@@ -2339,6 +2439,10 @@
         const titleMatchingReady = liveData.titleReferencesReady && liveData.referenceRevision === titleReferenceRevision;
         if (state.titleMatchingReady !== titleMatchingReady) {
             state.titleMatchingReady = titleMatchingReady;
+            metaChanged = true;
+        }
+        if (titleMatchingReady && currentTitleSignature !== '' && state.titleSignature !== currentTitleSignature) {
+            state.titleSignature = currentTitleSignature;
             metaChanged = true;
         }
         const nextCompleteWhitelist = Boolean(liveData.isCompleteWhitelist);
@@ -2444,6 +2548,7 @@
 
         rebuildAllUrlProjections(state, liveData, titleHints);
         state.titleMatchingReady = liveData.titleReferencesReady && liveData.referenceRevision === titleReferenceRevision;
+        state.titleSignature = state.titleMatchingReady ? computeTitleSignature(liveData) : '';
         const nextSync = Math.max(anchorTime, minSignalTs);
         commitReconciledState(state, nextSync);
 
@@ -2648,15 +2753,41 @@
             }
         }
 
-        if (entries.length === 0 && !resurrected) return false;
+        if (entries.length === 0 && !resurrected
+            && !internalCache.titleAliases?.size
+            && !internalCache.aliasesToRebuild?.size) {
+            return false;
+        }
 
         const liveData = await resolveLiveBookmarkData();
         indexBookmarkList(bookmarks, liveData.targetSet, liveData.entriesByCanonical, liveData.rawUrlsByCanonical, liveData.titleIndex);
         const anchorTime = Date.now();
+        const rebuildStartDay = getRebuildStartDay(anchorTime);
+        const archiveCutoffDay = getArchiveCutoffDay(anchorTime);
         const minVisitTime = Math.max(0, Number(internalCache.lastPurgedAt) || 0);
         let changed = resurrected;
         const touchedCanonicals = new Set();
         const titleHints = new Map();
+
+        if (liveData.titleReferencesReady) {
+            for (const [owner, aliases] of internalCache.titleAliases || []) {
+                if (!liveData.targetSet.has(owner) && !liveData.isCompleteWhitelist) continue;
+                for (const [aliasUrl, aliasTitle] of Array.from(aliases)) {
+                    const nextOwner = root.BookmarkCanonicalUrl.matchBookmarkUrl(
+                        aliasUrl, aliasTitle, liveData.targetSet, liveData.titleIndex
+                    );
+                    if (nextOwner !== owner) {
+                        aliases.delete(aliasUrl);
+                        (internalCache.aliasesToRebuild ||= new Set()).add(owner);
+                        internalCache.titleAliasesChanged = true;
+                        if (nextOwner && normalizeHistoryUrl(aliasUrl) === nextOwner) {
+                            addVariantsForCanonical(internalCache.variantsMap, nextOwner, aliasUrl);
+                        }
+                    }
+                }
+                if (aliases.size === 0) internalCache.titleAliases.delete(owner);
+            }
+        }
 
         for (let i = 0; i < entries.length; i++) {
             if (entries[i].title) {
@@ -2701,11 +2832,33 @@
             for (let i = 0; i < res.touched.length; i++) touchedCanonicals.add(res.touched[i]);
         }
 
+        if (internalCache.aliasesToRebuild?.size > 0) {
+            const rebuildOwners = Array.from(internalCache.aliasesToRebuild);
+            await queryAndApplyBucketedBatch(internalCache, rebuildOwners, {
+                anchorTime,
+                minVisitTime,
+                minDayNum: rebuildStartDay,
+                archiveCutoffDay,
+                clearMinDayNum: rebuildStartDay,
+                liveData,
+                titleHints
+            });
+            for (const owner of rebuildOwners) touchedCanonicals.add(owner);
+            internalCache.aliasesToRebuild.clear();
+            changed = true;
+        }
+        if (internalCache.titleAliasesChanged) {
+            internalCache.titleAliasesChanged = false;
+            internalCache.hasUnsavedDataChanges = true;
+            changed = true;
+        }
+
         if (changed) {
             for (let i = 0; i < entries.length; i++) {
                 touchedCanonicals.add(entries[i].canonicalUrl);
             }
-            recomputeProjectionForUrls(internalCache, touchedCanonicals, null, titleHints);
+            recomputeProjectionForUrls(internalCache, touchedCanonicals, liveData, titleHints);
+            visitWindowCache.clear();
             internalCache.hasUnsavedDataChanges = true;
             saveSnapshotToStorage(internalCache, { immediate: false });
             dispatchStatsUpdatedEvent();
@@ -2829,6 +2982,7 @@
         internalCache.urlMap = null;
         internalCache.loadingPromise = null;
         internalCache.lastSyncTime = 0;
+        internalCache.titleSignature = '';
         internalCache.lastPurgedAt = 0;
         internalCache.lastPersistedSyncTime = 0;
         internalCache.lastKnownSavedAt = 0;
@@ -2864,6 +3018,7 @@
         internalCache.urlMap = null;
         internalCache.loadingPromise = null;
         internalCache.lastSyncTime = 0;
+        internalCache.titleSignature = '';
         internalCache.lastPurgedAt = 0;
         internalCache.lastPersistedSyncTime = 0;
         internalCache.lastKnownSavedAt = 0;
@@ -3174,29 +3329,21 @@
         const knownVariantVisits = knownVariantUrls.length > 0
             ? await readVisitLists(knownVariantUrls)
             : [];
-        const urlBucketed = dedupeAndBucketVisits(
-            [primaryVisits, ...knownVariantVisits], anchorTime, effectivePurgedAt
-        );
-        if (baseCount > 0 || urlBucketed.totalCount > 0) {
-            return mergeBucketedVisitsWithBase(
-                urlBucketed, baseCount, baseLastVisitTime, rebuildStartDay
-            );
-        }
-
-        // URL 路径没有证据时，才读取实时书签标题索引并扫描历史。
+        // 无论原 URL 是否有访问，都按当前实时书签标题索引做定向补充检索，
+        // 与全局索引、文件夹统计保持同一访问次数口径。
         const liveData = await resolveLiveBookmarkData();
         const targetSet = new Set([canonicalUrl]);
         const aliasState = { titleAliases: canUseWarmMemory
             ? new Map([[canonicalUrl, new Map(internalCache.titleAliases?.get(canonicalUrl) || [])]])
             : readTitleAliases(rawSnapshot?.titleAliases, targetSet) };
-        const titles = new Set();
-        for (const [key, target] of liveData.titleIndex) {
-            if (target === canonicalUrl) titles.add(JSON.parse(key)[1]);
-        }
-        if (titles.size && liveData.targetSet.has(canonicalUrl)) {
-            const text = titles.size === 1 ? titles.values().next().value : '';
-            await scanHistoryMatches(targetSet, Math.max(effectivePurgedAt, anchorTime - DEFAULT_HISTORY_DAYS * DAY_MS),
-                anchorTime, liveData, aliasState, text);
+        if (liveData.targetSet.has(canonicalUrl)) {
+            await scanHistoryMatchesForTargets(
+                targetSet,
+                Math.max(effectivePurgedAt, anchorTime - DEFAULT_HISTORY_DAYS * DAY_MS),
+                anchorTime,
+                liveData,
+                aliasState
+            );
         }
         knownVariants.push(...collectCandidateUrlsForCanonical(aliasState, canonicalUrl, liveData));
         const extraUrls = [];
@@ -3307,10 +3454,13 @@
         const canonicalList = Array.from(targetCanonicals);
         const liveData = await resolveLiveBookmarkData();
         const aliasState = { titleAliases: readTitleAliases(rawSnapshot?.titleAliases, targetCanonicals) };
-        if (liveData.titleIndex.size) {
-            await scanHistoryMatches(targetCanonicals, Math.max(effectivePurgedAt, anchorTime - DEFAULT_HISTORY_DAYS * DAY_MS),
-                anchorTime, liveData, aliasState);
-        }
+        await scanHistoryMatchesForTargets(
+            targetCanonicals,
+            Math.max(effectivePurgedAt, anchorTime - DEFAULT_HISTORY_DAYS * DAY_MS),
+            anchorTime,
+            liveData,
+            aliasState
+        );
 
         for (let start = 0; start < canonicalList.length; start += GET_VISITS_BATCH_SIZE) {
             const slice = canonicalList.slice(start, start + GET_VISITS_BATCH_SIZE);

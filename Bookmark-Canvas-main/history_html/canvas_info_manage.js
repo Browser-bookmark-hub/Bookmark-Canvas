@@ -178,7 +178,7 @@
         return { bytes, ...(visit ? { auxiliaryBytes, count: urls.size } : {}), computedAt: Date.now() };
     }
     function* visitRows(snapshot) {
-        for (const key of ['archiveItems', 'variants', 'missingTargets', 'knownTargets']) {
+        for (const key of ['archiveItems', 'variants', 'titleAliases', 'missingTargets', 'knownTargets']) {
             for (const row of snapshot?.[key] || []) yield [key, row];
         }
         for (const bucket of snapshot?.dayBuckets || []) {

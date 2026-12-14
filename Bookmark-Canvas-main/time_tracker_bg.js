@@ -384,12 +384,22 @@ function pumpQueue() {
         if (queue.length) pumpQueue();
     })();
 }
-function enqueue(task, priority = false, propagate = false) {
+function enqueue(task, priority = false, propagate = false, barrier = false) {
     return new Promise((resolve, reject) => {
-        const item = { task, resolve, reject, propagate };
+        const item = { task, resolve, reject, propagate, barrier };
         // Preserve the ordering of a short event burst. Only a clearly backed-up
-        // queue allows a read to move ahead of stale tab notifications.
-        if (priority && queue.length >= 3) queue.unshift(item); else queue.push(item);
+        // queue allows a read to move ahead of stale tab notifications, but never
+        // ahead of a pending write command.
+        if (priority && queue.length >= 3) {
+            let lastBarrierIndex = -1;
+            for (let i = queue.length - 1; i >= 0; i--) {
+                if (queue[i].barrier) { lastBarrierIndex = i; break; }
+            }
+            if (lastBarrierIndex === -1) queue.unshift(item);
+            else queue.splice(lastBarrierIndex + 1, 0, item);
+        } else {
+            queue.push(item);
+        }
         pumpQueue();
     });
 }
@@ -810,7 +820,7 @@ api.runtime.onMessage.addListener((message, sender, respond) => {
             overviewToken,
             missingCount: message.command === 'overview' && rows ? rows.filter(r => !allUrls.has(r.canonicalUrl)).length : undefined,
             referencesReady, now };
-    }, readOnly, true).then(respond, error => respond({ success: false, error: error.message }));
+    }, readOnly, true, !readOnly).then(respond, error => respond({ success: false, error: error.message }));
     return true;
 });
 // Register first, initialize on startup/install or the first browser event.

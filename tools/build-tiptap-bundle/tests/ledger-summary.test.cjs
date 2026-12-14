@@ -9,6 +9,7 @@ test('ledger overview caches independent revisions, counts distinct saved URLs, 
     const values = new Map(), fields = new Map();
     let reads = 0, failure = false, meta = { savedAt: 4, manualResetAt: 0 };
     const snapshot = { archiveItems: [['a', 3, 0, '', '']], dayBuckets: [[1, [['a', 1, 0], ['b', 2, 0]]]],
+        titleAliases: [['a', [['https://alias.test/page', 'Alias title']]]],
         variants: [['a', ['https://a']]], missingTargets: [], knownTargets: ['a', 'b'], meta: { ...meta } };
     values.set('bcs_ledger_summaries_v1', JSON.stringify({ visit: { version: '4:0', bytes: 999, count: 2, computedAt: 1 } }));
     const ctx = { window: null, performance, setTimeout, document: { addEventListener() {} }, addEventListener() {},
@@ -33,7 +34,7 @@ test('ledger overview caches independent revisions, counts distinct saved URLs, 
     assert.equal(first.time.bytes, Buffer.byteLength(JSON.stringify(record)));
     assert.equal(first.visit.count, 2);
     assert.equal(first.visit.bytes, [snapshot.archiveItems[0], ...snapshot.dayBuckets[0][1]].reduce((n, row) => n + Buffer.byteLength(JSON.stringify(row)), 0));
-    assert.equal(first.visit.auxiliaryBytes, [...snapshot.variants, ...snapshot.knownTargets].reduce((n, row) => n + Buffer.byteLength(JSON.stringify(row)), 0));
+    assert.equal(first.visit.auxiliaryBytes, [...snapshot.variants, ...snapshot.titleAliases, ...snapshot.knownTargets].reduce((n, row) => n + Buffer.byteLength(JSON.stringify(row)), 0));
     await ui.updateLedgerSummaries();
     assert.equal(reads, 1, 'unchanged visit ledger does not reload');
     ui.setSnapshot({ generation: 0, revision: 2, records: [] });
@@ -42,7 +43,7 @@ test('ledger overview caches independent revisions, counts distinct saved URLs, 
     assert.equal(reads, 1, 'time changes do not reload visit ledger');
     assert.equal(second.time.bytes, 0);
     meta = { savedAt: 5, manualResetAt: 5 };
-    Object.assign(snapshot, { archiveItems: [], dayBuckets: [], variants: [], knownTargets: ['a', 'b'], meta: { ...meta } });
+    Object.assign(snapshot, { archiveItems: [], dayBuckets: [], variants: [], titleAliases: [], knownTargets: ['a', 'b'], meta: { ...meta } });
     await ui.updateLedgerSummaries();
     assert.equal(reads, 2);
     assert.equal(fields.get('visit-count').textContent, '0');
