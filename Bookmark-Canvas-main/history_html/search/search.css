@@ -4509,6 +4509,12 @@ html.side-panel-mode .canvas-bookmark-type-toggle.is-domain-active .canvas-bookm
     width: auto;
     margin: 0;
     min-width: 0;
+    font-size: 11px;
+    line-height: 1.5;
+}
+.canvas-grid-bubble-body .canvas-grid-info-path .search-result-path-text {
+    font-size: inherit;
+    line-height: inherit;
 }
 .canvas-grid-info-path-part {
     border: 0;

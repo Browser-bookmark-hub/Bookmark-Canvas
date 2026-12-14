@@ -164,7 +164,10 @@ function __showGithubReloadProgressDialog() {
 
 function __finishGithubReloadProgress(text) {
     __clearGithubReloadProgressState();
-    if (!__githubReloadProgressDialog) return;
+    if (!__githubReloadProgressDialog) {
+        if (typeof window.__restoreOverwriteImportFeedback === 'function') window.__restoreOverwriteImportFeedback();
+        return;
+    }
     __githubReloadProgressDialog.dataset.status = 'complete';
     __setGithubReloadProgressStatus({
         title: __githubReloadProgressText('刷新完成', 'Refresh complete'),
@@ -176,6 +179,7 @@ function __finishGithubReloadProgress(text) {
         const dialog = __githubReloadProgressDialog;
         __githubReloadProgressDialog = null;
         try { if (dialog) dialog.remove(); } catch (_) { }
+        if (typeof window.__restoreOverwriteImportFeedback === 'function') window.__restoreOverwriteImportFeedback();
     }, 650);
 }
 
@@ -1292,6 +1296,18 @@ function __getOpenDayKey(ts = Date.now()) {
     return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}`;
 }
 
+// The safety backup and the scheduled backup share one slot.
+async function __recordBackupOpenDay(savedAt) {
+    const day = __getOpenDayKey(savedAt);
+    await __writeAutoBackupSettings({
+        ...await __readAutoBackupSettings(),
+        lastAutoBackupAt: savedAt,
+        lastAutoBackupOpenDayKey: day,
+        lastObservedOpenDayKey: day,
+        openedDaysSinceLastBackup: 0
+    });
+}
+
 async function __maybeRunScheduledAutoBackupOnLaunch(options = {}) {
     const silent = !!(options && options.silent);
     const bridge = (typeof window !== 'undefined') ? window.CanvasProtocolBridge : null;
@@ -1336,14 +1352,16 @@ async function __maybeRunScheduledAutoBackupOnLaunch(options = {}) {
     const sandbox = await bridge.buildExportSandbox({ reason: 'scheduled-auto-backup' });
     if (!sandbox) return { skipped: true, reason: 'sandbox_unavailable' };
     bridge.processExportSandboxForExport(sandbox);
-    await bridge.writeBackupSlotFromSandbox(sandbox);
-    await __writeAutoBackupSettings({
-        ...nextSettings,
-        lastAutoBackupAt: now,
-        lastAutoBackupOpenDayKey: todayOpenDayKey,
-        lastObservedOpenDayKey: todayOpenDayKey,
-        openedDaysSinceLastBackup: 0
-    });
+    // Another page can finish an overwrite while this page builds its snapshot.
+    const slot = await bridge.readBackupSlot();
+    if (slot?.sandbox?.sandboxOptions?.reason === 'overwrite-import-pre'
+        && (__getOpenDayKey(slot.savedAt) === __getOpenDayKey() || Date.now() - slot.savedAt < 300000)) {
+        await __recordBackupOpenDay(Date.now());
+        return { skipped: true, reason: 'safety_backup' };
+    }
+    const saved = await bridge.writeBackupSlotFromSandbox(sandbox);
+    if (!saved) return { skipped: true, reason: 'write_failed' };
+    await __recordBackupOpenDay(saved.savedAt || now);
 
     if (!silent) {
         const isEn = (typeof currentLang !== 'undefined' && currentLang === 'en');
@@ -1535,6 +1553,7 @@ async function showBackupDialog() {
     }
 
     const existing = await bridge.readBackupSlot();
+    const changedMessage = isEn ? 'The backup has changed. Reopen Backup to review it.' : '备份已变更，请重新打开「备份」核对保存时间。';
     const hasBackupPayload = !!(existing && existing.sandbox);
     const savedAt = existing && existing.savedAt ? new Date(existing.savedAt) : null;
     const autoBackupSettings = await __readAutoBackupSettings();
@@ -1671,6 +1690,11 @@ async function showBackupDialog() {
         document.getElementById('backupDownloadBtn').addEventListener('click', async () => {
             try {
                 const slot = await bridge.readBackupSlot();
+                if (slot?.savedAt !== existing?.savedAt) {
+                    alert(changedMessage);
+                    cleanup();
+                    return;
+                }
                 if (!slot || !slot.sandbox) {
                     alert(isEn ? 'No backup found.' : '未找到备份。');
                     return;
@@ -1689,9 +1713,9 @@ async function showBackupDialog() {
         document.getElementById('backupManualBtn').addEventListener('click', async () => {
             try {
                 const sandbox = await bridge.buildExportSandbox({ reason: 'manual-backup' });
-                if (sandbox) {
-                    bridge.processExportSandboxForExport(sandbox);
-                    await bridge.writeBackupSlotFromSandbox(sandbox);
+                if (sandbox) bridge.processExportSandboxForExport(sandbox);
+                if (!sandbox || !await bridge.writeBackupSlotFromSandbox(sandbox)) {
+                    throw new Error(isEn ? 'Could not save the backup.' : '无法保存备份。');
                 }
                 const msg = isEn ? 'Manual backup saved.' : '手动备份已保存。';
                 try { (typeof showCanvasToast === 'function') ? showCanvasToast(msg, 'success', 3000) : alert(msg); } catch (_) { alert(msg); }
@@ -1726,6 +1750,11 @@ async function showBackupDialog() {
 
             try {
                 const slot = await bridge.readBackupSlot();
+                if (slot?.savedAt !== existing?.savedAt) {
+                    alert(changedMessage);
+                    cleanup();
+                    return;
+                }
                 if (!slot || !slot.sandbox) {
                     alert(isEn ? 'No backup found.' : '未找到备份。');
                     cleanup();
@@ -1737,7 +1766,11 @@ async function showBackupDialog() {
                 // slot that is currently being restored.
                 let preRestoreSandbox = null;
                 try {
-                    preRestoreSandbox = await bridge.buildExportSandbox({ reason: 'backup-restore-pre' });
+                    const current = await bridge.buildExportSandbox({ reason: 'backup-restore-pre' });
+                    if (current) {
+                        bridge.processExportSandboxForExport(current);
+                        preRestoreSandbox = current;
+                    }
                 } catch (_) {}
                 const parsedStorage = {};
                 if (sandbox.permMain) parsedStorage['bcs:perm:main'] = sandbox.permMain;
@@ -1751,17 +1784,23 @@ async function showBackupDialog() {
                     title: isEn ? 'Restoring backup...' : '正在恢复备份...',
                     text: isEn ? 'Writing backup into local data...' : '正在将备份写入本地数据...'
                 });
-                await __performOverwriteImport({
+                const result = await __performOverwriteImport({
                     parsedTempState: sandbox.tempState,
                     parsedStorage,
                     parsedPrimaryState: null,
                     importFileName: 'backup-slot',
+                    internalRestore: true,
                     threshold: 0, // force overwrite branch
                     skipBackupWrite: true, // doc §2.6 step 3: don't overwrite the slot we're restoring from
                     rollbackSandbox: preRestoreSandbox,
                     deferRuntimeApply: true,
                     willReloadAfterImport: true
                 });
+                if (!result?.success) {
+                    __hideCanvasReloadProgressPanel();
+                    cleanup();
+                    return;
+                }
                 __showCanvasReloadProgressBeforeNavigation({
                     operation: 'backup-restore',
                     title: isEn ? 'Refreshing canvas...' : '正在刷新画布...',

@@ -1,6 +1,6 @@
 # Chrome Web Store Listing — Bookmark Canvas
 
-> 更新：2026-12-08。源码对应 manifest 1.5.0；文件已纳入 Git，以下内容为尚未提交到 Chrome Web Store 的草稿，不代表已发布。发布版本号、商店后台配置和截图另行确认。
+> 更新：2026-12-14。源码对应 manifest 1.5.0；文件已纳入 Git，以下内容为尚未提交到 Chrome Web Store 的草稿，不代表已发布。发布版本号、商店后台配置和截图另行确认。
 
 ## Store Listing
 
@@ -11,6 +11,8 @@
 **Detailed Description:**
 
 Organize bookmarks, notes and folders on a visual canvas. Search your bookmarks in grid or table view, and export selected results.
+
+Import snapshots and shared bookmark files as new local copies. Repeated imports remain separate, and imported bookmarks and folders show the date they were added here. Export selected cards as a single ZIP for snapshot import. Only a complete package can replace the entire canvas. Before overwriting, Bookmark Canvas tries to save the current canvas in Backup. If saving fails, you can cancel or continue.
 
 See local bookmark visit counts, wakes and active time in the information view, bookmark or folder details, and search results. Filter each metric by its own date range. Export an information-view tree as a JSON snapshot or CSV table. Open Settings → Records & Tracking to view live tracked tabs and rankings, export snapshots or create temporary cards, and clear visit or time records independently.
 
@@ -80,6 +82,10 @@ Homepage: https://github.com/Browser-bookmark-hub/Bookmark-Canvas
 
 | Source version | Date | Change | Status |
 | --- | --- | --- | --- |
+| 1.5.0 working tree | 2026-12-14 | Simplify partial exports, use short local IDs for new imports and report whether the pre-import backup was saved. | Draft, browser QA pending |
+| 1.5.0 working tree | 2026-12-11 | Preserve complete-package restore compatibility and describe overwrite effects without misidentifying newly exported packages as old. Keep protection for partial packages exported by this version. | Draft; 678 automated tests passed, browser QA pending |
+| 1.5.0 working tree | 2026-12-10 | Show the specific import error when a single dropped copy file is missing its primary bookmark file | Draft; no store submission |
+| 1.5.0 working tree | 2026-12-10 | Keep repeated imports independent, use the new local creation date, resolve permanent-copy snapshot dependencies, and prevent partial packages from replacing the full canvas. Simplified after review; original-date preservation removed. No new permissions. | Draft; automated tests passed, browser QA pending |
 | 1.5.0 working tree | 2026-12-08 | Use gray for generated statistics notes in tracking and information-view exports; preserve other existing note colors in information-view snapshots | Draft; no store submission |
 | 1.5.0 working tree | 2026-12-08 | Export information-view trees as JSON or CSV snapshots from the Fields controls; place CSV reading guidance before the column headers; simplify tracking exports | Draft; no store submission |
 | 1.5.0 working tree | 2026-12-08 | Include all available search detail fields by default in rich JSON and Markdown list exports | Draft; no store submission |

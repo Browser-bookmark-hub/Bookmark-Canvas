@@ -556,6 +556,7 @@
             }
             const temporary = card.classList.contains('temp-canvas-node');
             let items, title, description = '';
+            const chromeIds = new Map();
             if (temporary) {
                 const sectionId = card.dataset.sectionId || card.id;
                 const section = typeof getTempSection === 'function' ? getTempSection(sectionId) : null;
@@ -572,6 +573,10 @@
                 items = __parseMarkdownAuto(JSON.stringify(payload));
                 title = card.querySelector('.permanent-section-title')?.textContent?.trim() || labels.tree;
                 description = payload.descriptionMd || '';
+                const content = await root.CanvasProtocolBridge?.readPermanentMainContentFromBcs?.();
+                for (const entry of content?.identityMap || []) {
+                    if (entry.syncId && entry.id) chromeIds.set(String(entry.syncId), String(entry.id));
+                }
             }
             if (!Array.isArray(items)) throw new Error(isEn ? 'Bookmark tree unavailable.' : '书签树不可用。');
             const indexes = getIndexes();
@@ -598,7 +603,8 @@
                 const id = String(++nextId);
                 const name = String(item.title || item.name || item.url || '');
                 const folder = !item.url && item.type !== 'bookmark';
-                const raw = indexes.nodes.get(String(item.id || '')) || item;
+                const itemId = String(item.id || '');
+                const raw = indexes.nodes.get(temporary ? itemId : chromeIds.get(itemId) || itemId) || item;
                 const stats = service.getBookmarkStatsFromIndex(raw, windowIndex || visitIndex);
                 const created = typeof getBookmarkItemCreationTime === 'function'
                     ? getBookmarkItemCreationTime({ id: raw.id, source: temporary ? 'temporary' : 'permanent', rawItem: raw }) : null;

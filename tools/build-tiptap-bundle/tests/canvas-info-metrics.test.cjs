@@ -173,6 +173,10 @@ test('permanent-copy information export reads its complete protocol and descript
       extract(canvasSource, '__normalizePositiveInt'),
       storageSource
     ].join('\n'), context);
+    f.window.CanvasProtocolBridge.readPermanentMainContentFromBcs = async () => ({ identityMap: [
+      { id: 'folder', syncId: 'sync-folder' }, { id: 'one', syncId: 'sync-bookmark' }
+    ] });
+    f.window.getCachedCurrentTreeIndex = () => new Map([['folder', f.folder], ['one', f.folder.children[0]]]);
     let target;
     const downloads = [];
     f.window.__buildPermanentObjectJsonPayload = async value => {
@@ -199,6 +203,7 @@ test('permanent-copy information export reads its complete protocol and descript
     assert.match(exported.descriptionMd, /Copy description/);
     assert.match(exported.exportInfo, /来源：Bookmark Canvas/);
     assert.equal(exported.items[0].children[0].url, 'https://one.example/');
+    assert.equal(exported.items[0].searchMeta.visitCount, 9, 'sync ID resolves to the live folder before reading statistics');
     assert.equal(exported.items[0].dateAdded, 1735689600000);
     assert.equal(exported.items[0].children[0].dateAdded, 1735776000000);
     assert.equal(exported.items[0].searchMeta.dateAdded, '2025-01-01T00:00:00.000Z');

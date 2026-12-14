@@ -67,8 +67,7 @@ const BCS_LEGACY_TEMP_MIGRATION_DONE_KEY = 'bcs:legacy-temp-migrated-v1';
 // - syncId_*   binds a Chrome bookmark to a cross-device stable identifier in identityMap.
 // - tempId_*   identifies a temp-section item (book / folder) regardless of section.
 // - tempSecId_* identifies a temp section itself; the "A-1-1" label is computed separately.
-// Tokens use a 5-byte CSPRNG draw rendered to base36, truncated to 7 characters. Per-process
-// dedup sets guard against the (astronomically rare) collision during a single page session.
+// Issued sets prevent reuse within this page, including across separate imports.
 
 const __BCS_ID_TOKEN_LENGTH = 7;
 const __bcsIssuedSyncIds = new Set();
@@ -103,29 +102,27 @@ function __makeBcsIdToken(length = __BCS_ID_TOKEN_LENGTH) {
     return token.slice(0, length);
 }
 
-function __mintBcsId(prefix, issuedSet) {
-    for (let attempt = 0; attempt < 8; attempt++) {
-        const id = `${prefix}_${__formatTodayYYYYMMDD()}_hash_${__makeBcsIdToken()}`;
-        if (!issuedSet.has(id)) {
-            issuedSet.add(id);
-            return id;
-        }
+function __mintBcsId(prefix, issuedSet, reserved) {
+    for (let attempt = 0; attempt < 32; attempt++) {
+        const id = prefix + __makeBcsIdToken();
+        if (issuedSet.has(id) || reserved?.has(id)) continue;
+        issuedSet.add(id);
+        reserved?.add(id);
+        return id;
     }
-    const fallback = `${prefix}_${__formatTodayYYYYMMDD()}_hash_${__makeBcsIdToken(10)}`;
-    issuedSet.add(fallback);
-    return fallback;
+    throw new Error(`Cannot allocate a unique ID for ${prefix}`);
 }
 
 function __generateSyncId() {
-    return __mintBcsId('syncId', __bcsIssuedSyncIds);
+    return __mintBcsId(`syncId_${__formatTodayYYYYMMDD()}_hash_`, __bcsIssuedSyncIds);
 }
 
-function __generateTempId() {
-    return __mintBcsId('tempId', __bcsIssuedTempIds);
+function __generateTempId(reserved) {
+    return __mintBcsId(`tempId_${__formatTodayYYYYMMDD()}_hash_`, __bcsIssuedTempIds, reserved);
 }
 
 function __generateTempSectionId() {
-    return __mintBcsId('tempSecId', __bcsIssuedTempSectionIds);
+    return __mintBcsId(`tempSecId_${__formatTodayYYYYMMDD()}_hash_`, __bcsIssuedTempSectionIds);
 }
 
 function __isHashedSyncId(value) {
@@ -3433,7 +3430,8 @@ function __buildTempSectionJsonProtocol(section) {
         'descDisplayRows',
         'descEditMode',
         'descEditRows',
-        'suppressPlaceholder'
+        'suppressPlaceholder',
+        'lineageScope'
     ].forEach((key) => {
         if (!Object.prototype.hasOwnProperty.call(sectionMeta, key)) return;
         if (typeof sectionMeta[key] === 'undefined') return;
@@ -4080,18 +4078,6 @@ function __applyPermanentFoldStateToStorage(copyId, foldState) {
     });
 }
 
-function __applyImportedSectionFoldStates(sections) {
-    let hasState = false;
-    (Array.isArray(sections) ? sections : []).forEach((section) => {
-        if (!section || !section.id || !section.foldState) return;
-        __applyTempSectionFoldStateToStorage(section.id, section.foldState);
-        hasState = true;
-    });
-    if (hasState) {
-        try { loadTempExpandState(); } catch (_) { }
-    }
-}
-
 function __buildImportedTempSectionFromJsonMarkdown(node, parsedMarkdown, contentToParse, isEn) {
     const parsedJsonProtocol = parsedMarkdown && parsedMarkdown.jsonProtocol && parsedMarkdown.jsonProtocol.sectionType === 'temporary'
         ? __normalizeTempSectionProtocolObject(parsedMarkdown.jsonProtocol)
@@ -4163,7 +4149,11 @@ function __buildImportedTempSectionFromJsonMarkdown(node, parsedMarkdown, conten
         color: convertObsidianColor(node.color) || '#fb464c'
     });
 
-    if (restored) return restored;
+    if (restored) {
+        const fold = parsedMarkdown?.jsonProtocol?.foldState || parsedMarkdown?.jsonProtocol?.viewState?.foldState || parsedMarkdown?.foldState;
+        if (fold) restored.foldState = structuredClone(fold);
+        return restored;
+    }
 
     return {
         id: node.id,
@@ -4537,6 +4527,7 @@ function __rebuildPermanentTreeSnapshotFromSyncFolderFiles(folderFiles) {
                 try {
                     const fileText = new TextDecoder('utf-8').decode(entry.bytes);
                     const parsedMarkdown = __parseCanvasMarkdownPayload(fileText);
+                    if (parsedMarkdown.jsonProtocol?.sectionType === 'temporary') return;
                     if (requireLikelyPermanent && !isLikelyPermanentPayload(parsedMarkdown, entry.path)) {
                         return;
                     }
@@ -5168,11 +5159,8 @@ function __resolvePermanentSectionSlotForImport(parsedMarkdown, filePath, fallba
 function __isPermanentMarkdownPath(path) {
     const normalized = String(path || '').replace(/\\/g, '/').replace(/^\/+/, '');
     if (!normalized) return false;
-    if (/(^|\/)(永久栏目|Permanent)(\/|$)/i.test(normalized)) return true;
-    if (/Permanent\s*Sections/i.test(normalized)) return true;
-    if (/Permanent\s*Bookmarks/i.test(normalized)) return true;
-    if (/(^|\/)永久书签(\/|$)/.test(normalized)) return true;
-    return false;
+    // Only match directories. A temporary file can be named "[Snapshot] Permanent Sections …".
+    return /(^|\/)(永久栏目|永久书签|Permanent(?:\s*Sections|\s*Bookmarks)?)\//i.test(normalized);
 }
 
 function __isExportedPermanentCanvasNode(node) {
@@ -5414,47 +5402,44 @@ function __buildCanvasPackageFileLookupHelpers(sourceFiles, packageLeaf = '') {
     const files = sourceFiles instanceof Map ? sourceFiles : new Map();
     const normalizePath = (value) => String(value || '').replace(/\\/g, '/').replace(/^\/+/, '').replace(/\/+/g, '/');
     const normalizedLeaf = packageLeaf ? String(packageLeaf).trim() : '';
-    const leafSegment = normalizedLeaf ? `${normalizedLeaf}/` : '';
+    const leaf = normalizedLeaf ? `${normalizedLeaf}/` : '';
 
-    const findFileBytes = (relPath) => {
+    let entries;
+    const findFileBytes = (relPath, exactOnly = false, kind = 'canvas file') => {
         const normalizedRel = normalizePath(relPath);
         if (!normalizedRel) return null;
         if (files.has(normalizedRel)) return files.get(normalizedRel);
-
-        if (leafSegment) {
-            const idxRel = normalizedRel.indexOf(leafSegment);
-            if (idxRel >= 0) {
-                const suffixRel = normalizedRel.slice(idxRel);
-                for (const [key, val] of files.entries()) {
-                    const normalizedKey = normalizePath(key);
-                    const idxKey = normalizedKey.indexOf(leafSegment);
-                    if (idxKey >= 0 && normalizedKey.slice(idxKey) === suffixRel) {
-                        return val;
-                    }
+        if (!entries) entries = Array.from(files, ([key, value]) => [normalizePath(key), value]);
+        const uniqueMatch = predicate => {
+            let match = null;
+            for (const entry of entries) {
+                const [key, value] = entry;
+                if (!predicate(key)) continue;
+                // Folder drops index the same bytes both with and without the root directory.
+                if (!match) { match = entry; continue; }
+                const [otherKey, otherValue] = match;
+                if (otherValue !== value || !(key === otherKey || key.endsWith('/' + otherKey) || otherKey.endsWith('/' + key))) {
+                    throw new Error(`Ambiguous ${kind}: ${normalizedRel}`);
                 }
             }
-        }
-
-        for (const [key, val] of files.entries()) {
-            const normalizedKey = normalizePath(key);
-            if (!normalizedKey) continue;
-            if (normalizedKey === normalizedRel) return val;
-            if (normalizedKey.endsWith(`/${normalizedRel}`) || normalizedRel.endsWith(`/${normalizedKey}`)) return val;
-            if (normalizedKey.includes(normalizedRel)) return val;
-        }
-
-        // Suffix fallback: strip first segment (e.g. package root folder name) of both paths
-        const stripFirstSegment = (p) => {
-            const parts = p.split('/');
-            return parts.length > 1 ? parts.slice(1).join('/') : p;
+            return match ? match[1] : null;
         };
-        const strippedRel = stripFirstSegment(normalizedRel);
-        for (const [key, val] of files.entries()) {
-            const normalizedKey = normalizePath(key);
-            if (stripFirstSegment(normalizedKey) === strippedRel) return val;
+        const exact = uniqueMatch(key => key === normalizedRel);
+        if (exact) return exact;
+        if (exactOnly) return null;
+        const leafIndex = leaf ? normalizedRel.indexOf(leaf) : -1;
+        if (leafIndex >= 0) {
+            const match = uniqueMatch(key => key.includes(leaf) && key.slice(key.indexOf(leaf)) === normalizedRel.slice(leafIndex));
+            if (match) return match;
         }
-
-        return null;
+        const suffix = uniqueMatch(key => key.endsWith(`/${normalizedRel}`))
+            || uniqueMatch(key => normalizedRel.endsWith(`/${key}`));
+        if (suffix) return suffix;
+        // Legacy packages may rename only their top-level directory. Never pick
+        // an arbitrary file when multiple candidates satisfy that fallback.
+        const stripRoot = value => value.split('/').slice(1).join('/');
+        const tail = stripRoot(normalizedRel);
+        return tail.includes('/') ? uniqueMatch(key => stripRoot(key) === tail) : null;
     };
 
     const readFileTextByPath = (targetPath, currentFilePath = '') => {
@@ -5486,13 +5471,16 @@ function __rebuildTempStateFromObsidianCanvasPackage(canvasData, sourceFiles, pr
         mdNodeCounter: 0,
         edgeCounter: 0
     };
-    const safePrimaryState = primaryState && typeof primaryState === 'object' ? primaryState : {};
     const { findFileBytes, readFileTextByPath } = __buildCanvasPackageFileLookupHelpers(sourceFiles, options.packageLeaf);
     const nodes = Array.isArray(canvasData && canvasData.nodes) ? canvasData.nodes : [];
     const edges = Array.isArray(canvasData && canvasData.edges) ? canvasData.edges : [];
-    let importedPermanentCount = 0;
-
+    const nodeIds = new Set();
     nodes.forEach((node) => {
+        if (node.id && nodeIds.has(node.id)) throw new Error(`Duplicate canvas node ID: ${node.id}`);
+        nodeIds.add(node.id);
+        if (node.type === 'file' && !String(node.file || '').trim()) {
+            throw new Error(`Invalid canvas file: ${node.id}`);
+        }
         if (node.type === 'group') {
             const labelRaw = (typeof node.label === 'string') ? node.label : '';
             const convertedColor = convertObsidianColor(node.color);
@@ -5516,61 +5504,34 @@ function __rebuildTempStateFromObsidianCanvasPackage(canvasData, sourceFiles, pr
 
         if (node.type === 'file' && node.file && /\.(md|json)$/i.test(String(node.file || ''))) {
             const fileBytes = findFileBytes(node.file);
-            if (!fileBytes) return;
+            if (!fileBytes) throw new Error(`Missing canvas file: ${node.file}`);
 
             const fileText = new TextDecoder('utf-8').decode(fileBytes);
             const parsedMarkdown = __parseCanvasMarkdownPayload(fileText);
+            // A missing section must never look like a deliberate deletion on overwrite.
+            if (/\.json$/i.test(node.file) && !parsedMarkdown.jsonProtocol) {
+                throw new Error(`Invalid canvas file: ${node.file}`);
+            }
             const descriptionHtml = parsedMarkdown.descriptionHtml || '';
             const contentToParse = parsedMarkdown.contentToParse || '';
-            const isPermanent = __isPermanentMarkdownPath(node.file);
-            const isTempSection = node.file.includes('Temporary/') || node.file.includes('Temporary Sections/') || node.file.includes('临时栏目/');
-            const isLivePermanentNode = isPermanent && __isExportedPermanentCanvasNode(node);
-            const resolvedContentToParse = isPermanent
-                ? __resolveCanvasMarkdownEmbeddedContent(contentToParse, node.file, readFileTextByPath)
-                : contentToParse;
-
-            if (isLivePermanentNode) {
-                importedPermanentCount += 1;
-                const resolvedSlot = __resolvePermanentSectionSlotForImport(parsedMarkdown, node.file, importedPermanentCount);
-                try {
-                    if (Number(resolvedSlot) === 1) {
-                        let normalizedPermanentTreeSnapshot = null;
-                        if (!safePrimaryState.permanentTreeSnapshot) {
-                            const snapshotTree = __buildBookmarkTreeSnapshotFromPermanentMarkdown(
-                                resolvedContentToParse,
-                                parsedMarkdown && parsedMarkdown.rootMeta ? parsedMarkdown.rootMeta : null
-                            );
-                            normalizedPermanentTreeSnapshot = __normalizePermanentTreeSnapshotForProtocol(snapshotTree, { preserveIds: true });
-                            if (normalizedPermanentTreeSnapshot) {
-                                safePrimaryState.permanentTreeSnapshot = normalizedPermanentTreeSnapshot;
-                            }
-                        }
-                        const permanentProtocol = parsedMarkdown
-                            && parsedMarkdown.jsonProtocol
-                            && parsedMarkdown.jsonProtocol.sectionType === 'permanent'
-                            ? parsedMarkdown.jsonProtocol
-                            : null;
-                        if (!safePrimaryState[BCS_PERM_MAIN_KEY]
-                            && permanentProtocol
-                            && Array.isArray(permanentProtocol.identityMap)
-                            && permanentProtocol.identityMap.length) {
-                            const fallbackPermMain = __cloneCanvasProtocolJson(permanentProtocol) || {};
-                            const fallbackSnapshot = normalizedPermanentTreeSnapshot || safePrimaryState.permanentTreeSnapshot;
-                            if (!fallbackPermMain.tree && fallbackSnapshot && fallbackSnapshot[0]) {
-                                fallbackPermMain.tree = fallbackSnapshot[0];
-                            }
-                            safePrimaryState[BCS_PERM_MAIN_KEY] = fallbackPermMain;
-                        }
-                    }
-                } catch (_) { }
-
-                return;
+            const sectionType = parsedMarkdown.jsonProtocol?.sectionType;
+            const isLivePermanentNode = __isExportedPermanentCanvasNode(node);
+            const isPermanent = sectionType ? sectionType === 'permanent'
+                : isLivePermanentNode || __isPermanentMarkdownPath(node.file);
+            const isTempSection = sectionType ? sectionType === 'temporary'
+                : /(^|\/)(Temporary|Temporary Sections|临时栏目)\//i.test(node.file);
+            if (sectionType && isLivePermanentNode && !isPermanent) {
+                throw new Error(`Invalid canvas file: ${node.file}`);
             }
+            // Permanent content was already resolved (including copy dependencies)
+            // by __buildImportedStorageFromCanvasPackage. Do not resolve anchors twice.
+            if (isLivePermanentNode) return;
 
             if (isPermanent) {
                 if (overwriteMode) {
                     return;
                 }
+                const resolvedContentToParse = __resolveCanvasMarkdownEmbeddedContent(contentToParse, node.file, readFileTextByPath);
                 tempState.sections.push(
                     __buildImportedTempSectionFromPermanentMarkdown(node, parsedMarkdown, descriptionHtml, resolvedContentToParse, isEn)
                 );
@@ -5617,6 +5578,7 @@ function __rebuildTempStateFromObsidianCanvasPackage(canvasData, sourceFiles, pr
             fromSide: edge.fromSide || '',
             toSide: edge.toSide || '',
             label: edge.label || '',
+            direction: edge.toEnd === 'none' ? 'none' : (edge.fromEnd === 'arrow' ? 'both' : 'forward'),
             color: isHex ? null : edge.color,
             colorHex: isHex ? convertedColor : null
         };
@@ -6157,6 +6119,39 @@ if (typeof window !== 'undefined') {
     window.locateCanvasImportResult = locateCanvasImportResult;
 }
 
+// Runtime objects are inserted before saving because the manifest is built from CanvasState.
+// Keep unrelated edits intact when either the delta or its full-save fallback fails.
+async function __persistCanvasImport(sections, mdNodes = [], edges = []) {
+    const options = { immediate: true, skipValidation: true };
+    try {
+        let saved;
+        if (sections.length && typeof saveCanvasSectionDelta === 'function') {
+            saved = await saveCanvasSectionDelta({ upsertSections: sections }, options);
+        } else if (!sections.length && typeof saveCanvasManifestOnly === 'function') {
+            saved = await saveCanvasManifestOnly(options);
+        } else {
+            saved = await saveTempNodes(options);
+        }
+        if (saved) return saved;
+    } catch (error) {
+        console.error('[Canvas] Import save failed', error);
+    }
+
+    const discard = (list, added) => {
+        if (!added.length) return;
+        const batch = new Set(added);
+        for (let i = list.length - 1; i >= 0; i--) {
+            if (batch.has(list[i])) list.splice(i, 1);
+        }
+    };
+    discard(CanvasState.tempSections, sections);
+    discard(CanvasState.mdNodes, mdNodes);
+    discard(CanvasState.edges, edges);
+    for (const node of [...sections, ...mdNodes]) document.getElementById(node.id)?.remove();
+    const { isEn } = __getLang();
+    throw new Error(isEn ? 'Could not save the import. Please try again.' : '未能保存导入内容，请重试。');
+}
+
 /**
  * 沙箱导入核心处理逻辑
  * 被 importCanvasPackageZip 和 importCanvasPackageFolder 共同使用
@@ -6192,7 +6187,7 @@ async function __processImportedPackage(tempState, storage, primaryState, import
     // 1. Conflict Resolution & ID Remapping
     // We must remap ALL IDs in the imported state to prevent collision with existing nodes.
     // Also converts the imported "permanent-section" into a "Snapshot Temp Section".
-    const { remappedNodes, remappedEdges, remappedScrolls } = __remapImportedData(tempState, storage, primaryState);
+    const { remappedNodes, remappedEdges } = __remapImportedData(tempState, storage, primaryState);
     // 2. Calculate Bounding Box of the imported batch
     const bounds = __calculateNodesBoundingBox(remappedNodes);
     const requestedCanvasPosition = (() => {
@@ -6291,7 +6286,11 @@ async function __processImportedPackage(tempState, storage, primaryState, import
     const containerNode = useExplicitContainerGroup
         ? explicitContainerGroup
         : {
-            id: `card-group-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+            id: __createImportIdentities({
+                tempSections: [...CanvasState.tempSections, ...remappedNodes.tempSections],
+                mdNodes: [...CanvasState.mdNodes, ...remappedNodes.mdNodes],
+                edges: [...CanvasState.edges, ...remappedEdges]
+            }).id('card-group-'),
             type: 'md',
             subtype: 'card-group',
             x: (targetBoundsMinX - PADDING),
@@ -6321,14 +6320,12 @@ async function __processImportedPackage(tempState, storage, primaryState, import
     CanvasState.mdNodes.push(...remappedNodes.mdNodes);
     CanvasState.edges.push(...remappedEdges);
 
-    // 7. Restore Scrolls (Mapped to new IDs)
-    Object.keys(remappedScrolls).forEach(scKey => {
-        try {
-            saveSharedState(scKey, remappedScrolls[scKey]);
-        } catch (_) { }
-    });
+    const persistResult = await __persistCanvasImport(
+        remappedNodes.tempSections,
+        useExplicitContainerGroup ? remappedNodes.mdNodes : [containerNode, ...remappedNodes.mdNodes],
+        remappedEdges
+    );
 
-    // 8. Render & Persistence
     // 只渲染本次导入新增的节点（避免每次导入都重建全量 DOM）。
     // GitHub pull 等导入完成后会刷新页面的路径，不在刷新前做这批 DOM 重画。
     if (!deferRuntimeRender) {
@@ -6342,32 +6339,6 @@ async function __processImportedPackage(tempState, storage, primaryState, import
         remappedNodes.mdNodes.forEach(n => {
             try { renderMdNode(n); } catch (_) { }
         });
-    }
-
-    // 导入属于正式内容，必须立即持久化，避免用户导入后立刻刷新导致丢失。
-    // 新增内容只 upsert 本次导入的 section；bcs:canvas 仍作为 JsonCanvas 清单整体写入。
-    let persistResult = null;
-    try {
-        if (Array.isArray(remappedNodes.tempSections) && remappedNodes.tempSections.length && typeof saveCanvasSectionDelta === 'function') {
-            persistResult = await saveCanvasSectionDelta({ upsertSections: remappedNodes.tempSections }, { immediate: true, skipValidation: true });
-        } else if (typeof saveCanvasManifestOnly === 'function') {
-            persistResult = await saveCanvasManifestOnly({ immediate: true, skipValidation: true });
-        } else {
-            persistResult = await saveTempNodes({ immediate: true, skipValidation: true });
-        }
-    } catch (persistErr) {
-        console.error('[Snapshot Import] Persistence failed, scheduling reload recovery:', persistErr);
-        // 写入存储失败：由于新卡片已在内存与 DOM 暂挂，最彻底安全的方式是重载页面恢复干净老数据，绝不残留幽灵卡片，亦无误删老卡片风险
-        try {
-            if (typeof window !== 'undefined' && typeof window.__reloadCanvasDocumentAfterImport === 'function') {
-                window.__reloadCanvasDocumentAfterImport('import-failed-recovery', 1500);
-            } else if (typeof __reloadCanvasDocumentAfterImport === 'function') {
-                __reloadCanvasDocumentAfterImport('import-failed-recovery', 1500);
-            } else if (typeof window !== 'undefined' && window.location) {
-                setTimeout(() => { try { window.location.reload(); } catch (_) { } }, 1500);
-            }
-        } catch (_) { }
-        throw persistErr;
     }
 
     if (deferRuntimeRender) {
@@ -6517,7 +6488,7 @@ function __adaptChromeTreeToCanvasItems(chromeTree, options = {}) {
         // 书签
         if (node.url) {
             const out = {
-                id: `snapshot - ${node.id || Date.now()} - ${Math.random().toString(36).substr(2, 5)}`,
+                id: options.preserveIds && nodeId ? nodeId : __generateTempId(),
                 type: 'bookmark',
                 title: node.title || node.name || node.url,
                 url: node.url
@@ -6536,7 +6507,7 @@ function __adaptChromeTreeToCanvasItems(chromeTree, options = {}) {
             : [];
 
         const out = {
-            id: `snapshot - ${node.id || Date.now()} - ${Math.random().toString(36).substr(2, 5)}`,
+            id: options.preserveIds && nodeId ? nodeId : __generateTempId(),
             type: 'folder',
             title: node.title || node.name || 'Folder',
             children: children
@@ -6557,86 +6528,92 @@ function __adaptChromeTreeToCanvasItems(chromeTree, options = {}) {
     return root.children.map(convertNode).filter(Boolean);
 }
 
-// Helper: Remap all IDs to avoid collisions
+// Reserve live and pending IDs together, before any imported card is mounted.
+function __createImportIdentities(state = {}) {
+    const used = new Set();
+    const collect = node => {
+        if (!node) return;
+        if (node.id) used.add(String(node.id));
+        if (node.lineageScope) used.add(String(node.lineageScope));
+        node.items?.forEach(collect);
+        node.children?.forEach(collect);
+    };
+    for (const key of ['tempSections', 'mdNodes', 'edges']) state[key]?.forEach(collect);
+    const id = prefix => __mintBcsId(prefix, used);
+    const section = meta => {
+        const base = buildTempSectionIdFromMeta(meta);
+        let candidate = base;
+        for (let suffix = 2; used.has(candidate); suffix++) candidate = `${base}-${suffix}`;
+        used.add(candidate);
+        return candidate;
+    };
+    // Legacy chains have no explicit scope. Group by root label, keeping
+    // repeated independent copies of the same label in separate scopes.
+    const scopes = new Map();
+    const lineage = meta => {
+        const source = String(meta.lineageScope || '').trim();
+        const label = String(meta.label || '').trim();
+        if (source) used.add(source);
+        const root = label.replace(/(?:-\d+)+$/, '').replace(/^([A-Z]+)\d+$/, '$1');
+        const key = source ? `scope:${source}` : `label:${root}`;
+        let chain = scopes.get(key);
+        if (!chain || chain.labels.has(label)) {
+            chain = { scope: id('temp-lineage-'), labels: new Set() };
+            scopes.set(key, chain);
+        }
+        chain.labels.add(label);
+        return chain.scope;
+    };
+    const items = (input, sectionId) => {
+        const seen = new Set();
+        const walk = (node, parentId) => {
+            if (node.id) {
+                const old = String(node.id);
+                if (seen.has(old)) throw new Error(`Duplicate item ID in imported section: ${old}`);
+                seen.add(old);
+                used.add(old);
+            }
+            // Creation time is derived from the new local ID.
+            for (const key of ['creationTime', 'dateAdded', 'createdAt', 'createTime', 'date_added', '__canvasPayloadSource', 'syncId', 'parentId']) delete node[key];
+            if (node.searchMeta) delete node.searchMeta.dateAdded;
+            node.id = __generateTempId(used);
+            node.sectionId = sectionId;
+            if (parentId) node.parentId = parentId;
+            node.children = (node.children || []).map(child => walk(child, node.id));
+            return node;
+        };
+        return structuredClone(input || []).map(node => walk(node, null));
+    };
+    return { id, section, items, lineage, used };
+}
+
 function __remapImportedData(tempState, fullStorage, primaryState = {}) {
     const { isEn } = __getLang();
-    const idMap = new Map(); // oldId -> newId
+    const idMap = new Map(); // old object ID -> new local object ID
+    const identities = __createImportIdentities(typeof CanvasState === 'object' ? CanvasState : {});
+    const sourceNodeIds = new Set();
+    [...(tempState.sections || []), ...(tempState.mdNodes || [])].forEach(node => {
+        if (!node.id) return;
+        const id = String(node.id);
+        if (sourceNodeIds.has(id)) throw new Error(`Duplicate canvas node ID: ${id}`);
+        sourceNodeIds.add(id);
+    });
 
-    const getNewId = (old) => {
-        if (!old) return old; // Return if null/undefined
-        if (!idMap.has(old)) idMap.set(old, `imported - ${Date.now()} - ${Math.floor(Math.random() * 100000)}`);
-        return idMap.get(old);
+    for (const node of [...(tempState.mdNodes || []), ...(tempState.edges || [])]) {
+        if (node.id) identities.used.add(String(node.id));
+    }
+    const getNewId = (old, prefix = 'section', label = '') => {
+        const next = prefix === 'section'
+            ? identities.section({ label: label || (isEn ? 'Import' : '导入') }) : identities.id(prefix);
+        if (old) idMap.set(old, next);
+        return next;
     };
 
     const newTempSections = [];
     const newMdNodes = [];
     const newEdges = [];
-    const newScrolls = {};
-    const cloneImportedTempItems = (itemsInput) => {
-        const cloned = __cloneCanvasProtocolJson(Array.isArray(itemsInput) ? itemsInput : []);
-        return Array.isArray(cloned) ? cloned : [];
-    };
-
-    const readImportedStorageValue = (keys) => {
-        if (!fullStorage || typeof fullStorage !== 'object') return null;
-        for (const key of keys) {
-            if (typeof key !== 'string' || !key) continue;
-            if (!Object.prototype.hasOwnProperty.call(fullStorage, key)) continue;
-            const value = fullStorage[key];
-            if (typeof value === 'undefined' || value === null) continue;
-            return value;
-        }
-        return null;
-    };
-
-    const readImportedPartitionedViewValue = (kind, baseKey) => {
-        if (!kind || !baseKey) return null;
-
-        const candidateKeys = [];
-        const pushKey = (key) => {
-            if (typeof key !== 'string' || !key) return;
-            if (!candidateKeys.includes(key)) candidateKeys.push(key);
-        };
-
-        const preferredPartition = __getCanvasViewPartitionKey();
-        pushKey(__buildCanvasPartitionedViewStateKey(kind, baseKey, preferredPartition));
-        pushKey(__buildCanvasPartitionedViewStateKey(kind, baseKey, 'page'));
-        pushKey(__buildCanvasPartitionedViewStateKey(kind, baseKey, 'sidepanel'));
-
-        const direct = readImportedStorageValue(candidateKeys);
-        if (direct !== null) return direct;
-
-        if (!fullStorage || typeof fullStorage !== 'object') return null;
-        const suffix = `:${baseKey}`;
-        const dynamicKeys = Object.keys(fullStorage).filter((key) => {
-            return typeof key === 'string'
-                && key.startsWith(`${CANVAS_VIEW_STATE_STORAGE_NS}:${kind}:`)
-                && key.endsWith(suffix);
-        });
-        return readImportedStorageValue(dynamicKeys);
-    };
-
-    const readImportedScrollState = (baseKey) => {
-        const raw = readImportedPartitionedViewValue('scroll', baseKey);
-        if (raw === null) return null;
-        if (typeof raw === 'object') return raw;
-        if (typeof raw === 'string') {
-            try {
-                const parsed = JSON.parse(raw);
-                return (parsed && typeof parsed === 'object') ? parsed : null;
-            } catch (_) {
-                return null;
-            }
-        }
-        return null;
-    };
-
-    const getImportedTempScrollTargetKey = (sectionId) => {
-        const baseKey = __getTempSectionScrollBaseKey(sectionId);
-        if (!baseKey) return null;
-        return __buildCanvasPartitionedViewStateKey('scroll', baseKey);
-    };
-
+    // New snapshots start with fresh folder/scroll state. Backup restoration
+    // uses its own path and retains the saved view state.
     const importedPermanentLayout = __collectImportedPermanentLayoutFromStorage(fullStorage);
     const importedPermMainPayload = fullStorage && fullStorage[BCS_PERM_MAIN_KEY] && typeof fullStorage[BCS_PERM_MAIN_KEY] === 'object'
         ? fullStorage[BCS_PERM_MAIN_KEY]
@@ -6667,6 +6644,12 @@ function __remapImportedData(tempState, fullStorage, primaryState = {}) {
         });
         return map;
     })();
+    if (!primaryState.permanentTreeSnapshot && importedPermMainPayload?.tree) {
+        primaryState.permanentTreeSnapshot = [importedPermMainPayload.tree];
+    }
+    if ((importedPermanentLayout?.main || importedPermanentLayout?.copies?.length) && !primaryState.permanentTreeSnapshot) {
+        throw new Error(isEn ? 'Missing primary permanent tree.' : '缺少永久栏目主文件的书签树。');
+    }
     const toNumber = (value, fallback) => {
         const parsed = parseFloat(String(value == null ? '' : value));
         return Number.isFinite(parsed) ? parsed : fallback;
@@ -6684,6 +6667,7 @@ function __remapImportedData(tempState, fullStorage, primaryState = {}) {
             const bookmarkTree = primaryState.permanentTreeSnapshot;
             snapshotItems = __adaptChromeTreeToCanvasItems(bookmarkTree, {
                 tagsBySyncId: importedPermTagsBySyncId,
+                preserveIds: true,
                 notesBySyncId: importedPermNotesBySyncId
             });
         }
@@ -6705,18 +6689,14 @@ function __remapImportedData(tempState, fullStorage, primaryState = {}) {
             width: toNumber(permPos.width, 600),
             height: toNumber(permPos.height, 600),
             color: '#44cf6e',
-            items: cloneImportedTempItems(snapshotItems),
+            items: identities.items(snapshotItems, snapshotId),
             descriptionMd: __normalizePermanentViewDescriptionMarkdown(originalTip),
             isSnapshot: true,
             tempKind: 'special',
+            lineageScope: identities.id('temp-lineage-'),
             label: isEn ? 'Import' : '导入'
         });
 
-        const importedPermanentScroll = readImportedScrollState(PERMANENT_SECTION_SCROLL_KEY);
-        const snapshotScrollKey = getImportedTempScrollTargetKey(snapshotId);
-        if (importedPermanentScroll && snapshotScrollKey) {
-            newScrolls[snapshotScrollKey] = importedPermanentScroll;
-        }
     }
 
     // 1.1 Handle Permanent Section Copies (Convert to Snapshot - 永久栏目副本降级策略)
@@ -6727,6 +6707,7 @@ function __remapImportedData(tempState, fullStorage, primaryState = {}) {
             try {
                 snapshotItems = __adaptChromeTreeToCanvasItems(primaryState.permanentTreeSnapshot, {
                     tagsBySyncId: importedPermTagsBySyncId,
+                    preserveIds: true,
                     notesBySyncId: importedPermNotesBySyncId
                 });
             } catch (_) { }
@@ -6758,47 +6739,40 @@ function __remapImportedData(tempState, fullStorage, primaryState = {}) {
                 width: toNumber(copyCardState.width, 600),
                 height: toNumber(copyCardState.height, 600),
                 color: '#44cf6e',
-                items: cloneImportedTempItems(snapshotItems),
+                items: identities.items(snapshotItems, snapshotId),
                 descriptionMd: __normalizePermanentViewDescriptionMarkdown(originalTip),
                 isSnapshot: true,
                 tempKind: 'special',
+                lineageScope: identities.id('temp-lineage-'),
                 label: isEn ? 'Import' : '导入'
             });
 
-            const oldScrollKey = `${PERMANENT_SECTION_SCROLL_KEY}:${oldCopyId}`;
-            const importedCopyScroll = readImportedScrollState(oldScrollKey);
-            const snapshotScrollKey = getImportedTempScrollTargetKey(snapshotId);
-            if (importedCopyScroll && snapshotScrollKey) {
-                newScrolls[snapshotScrollKey] = importedCopyScroll;
-            }
         });
     }
 
     // 2. Remap Temp Sections
     if (Array.isArray(tempState.sections)) {
         tempState.sections.forEach(sec => {
-            const newId = getNewId(sec.id);
-            const newSec = JSON.parse(JSON.stringify(sec));
+            const newId = getNewId(sec.id, 'section', sec.label);
+            const { items, ...meta } = sec;
+            const newSec = structuredClone(meta);
             newSec.id = newId;
-            // Iterate items to remap internal IDs if needed? 
-            // Usually internal item IDs are unique per section. But let's keep them as is.
+            newSec.lineageScope = identities.lineage(sec);
+            newSec.items = identities.items(items, newId);
+            delete newSec.foldState;
+            delete newSec.viewState;
 
             newTempSections.push(newSec);
 
-            // Remap scroll
-            const oldScrollBaseKey = __getTempSectionScrollBaseKey(sec.id);
-            const importedTempScroll = readImportedScrollState(oldScrollBaseKey);
-            const targetScrollKey = getImportedTempScrollTargetKey(newId);
-            if (importedTempScroll && targetScrollKey) {
-                newScrolls[targetScrollKey] = importedTempScroll;
-            }
         });
     }
 
     // 3. Remap Md Nodes
     if (Array.isArray(tempState.mdNodes)) {
         tempState.mdNodes.forEach(node => {
-            const newId = getNewId(node.id);
+            const prefix = node.subtype === 'card-group' || String(node.id).startsWith('card-group-')
+                ? 'card-group-' : (node.subtype === CANVAS_NATIVE_TEXT_SUBTYPE || node.canvasTextKind === 'native') ? 'native-node-' : 'md-node-';
+            const newId = getNewId(node.id, prefix);
             const newNode = { ...node, id: newId };
             newMdNodes.push(newNode);
         });
@@ -6815,7 +6789,7 @@ function __remapImportedData(tempState, fullStorage, primaryState = {}) {
             // Only keep edge if both ends exist in the imported set (or maybe connected to existing? No, pure import)
             // If linked to 'permanent-section', it maps to our new snapshot.
             if (newFrom && newTo) {
-                const newEdge = { ...edge, id: getNewId(edge.id), fromNode: newFrom, toNode: newTo };
+                const newEdge = { ...edge, id: identities.id('edge-'), fromNode: newFrom, toNode: newTo };
                 newEdges.push(newEdge);
             } else {
                 console.warn(`[Canvas] Skipping edge ${edge.id}: Ends not found in import batch.From: ${edge.fromNode} -> ${newFrom}, To: ${edge.toNode} -> ${newTo} `);
@@ -6825,7 +6799,7 @@ function __remapImportedData(tempState, fullStorage, primaryState = {}) {
         console.warn('[Canvas] Import: No edges found in tempState');
     }
 
-    return { remappedNodes: { tempSections: newTempSections, mdNodes: newMdNodes }, remappedEdges: newEdges, remappedScrolls: newScrolls };
+    return { remappedNodes: { tempSections: newTempSections, mdNodes: newMdNodes }, remappedEdges: newEdges, remappedScrolls: {} };
 }
 
 function __calculateNodesBoundingBox(nodesPayload) {
@@ -7122,7 +7096,7 @@ function __collectBcsFileRefsFromState(stateInput, options = {}) {
     const permanentPath = __joinObsidianExportPath(exportRoot, permanentMdRel);
     const copyFileMap = {};
     try {
-        const copies = __ensurePermanentSectionCopyDisplayIndexes();
+        const copies = options.copies ?? __ensurePermanentSectionCopyDisplayIndexes();
         if (Array.isArray(copies)) {
             copies.forEach((copy) => {
                 const copyId = copy && copy.id;
@@ -7168,7 +7142,7 @@ function __buildBcsObsidianPackageFilesFromSnapshot(snapshotInput, options = {})
         (snapshot.tempState && typeof snapshot.tempState === 'object') ? snapshot.tempState : {},
         options
     );
-    const fileRefs = __collectBcsFileRefsFromState(tempState, { exportRoot, exportFormat });
+    const fileRefs = __collectBcsFileRefsFromState(tempState, { exportRoot, exportFormat, copies: [] });
 
     const permanentPayload = __buildPermanentMainSyncPayload(snapshot.permMain, {
         idsAlreadySyncIds: !(options && options.idsAlreadySyncIds === false)
@@ -7303,6 +7277,7 @@ function __buildBcsObsidianPackageFilesFromSnapshot(snapshotInput, options = {})
         copyFileMap,
         copyPathById
     }, {
+        preferStoragePermanentLayout: true,
         storageMap: { 'bcs:canvas': snapshot.canvasState }
     });
     const canvasFileName = `${exportRoot}.canvas`;
@@ -7513,38 +7488,41 @@ function __buildBcsCanvasDataFromState(stateInput, fileRefs, options = {}) {
         try {
             Object.keys(normalizedRefs.copyFileMap || {}).forEach((id) => { if (id) copyIds.add(String(id)); });
         } catch (_) { }
-        try {
-            const stored = __readPermanentSectionCopies();
-            if (Array.isArray(stored)) {
-                stored.forEach((payload) => {
-                    if (!payload || !payload.id) return;
-                    const id = String(payload.id);
-                    if (!id) return;
+        // During overwrite the package owns the entire copy set, including an empty set.
+        if (!preferStoragePermanentLayout) {
+            try {
+                const stored = __readPermanentSectionCopies();
+                if (Array.isArray(stored)) {
+                    stored.forEach((payload) => {
+                        if (!payload || !payload.id) return;
+                        const id = String(payload.id);
+                        if (!id) return;
+                        copyIds.add(id);
+                        storedPositions.set(id, payload);
+                    });
+                }
+            } catch (_) { }
+            try {
+                const canvasContent = document.getElementById('canvasContent');
+                const scope = canvasContent || document;
+                scope.querySelectorAll('.permanent-bookmark-section.permanent-section-copy').forEach((el) => {
+                    if (!el) return;
+                    const copyId = el.dataset ? el.dataset.permanentSectionCopyId : null;
+                    if (!copyId) return;
+                    const id = String(copyId);
                     copyIds.add(id);
-                    storedPositions.set(id, payload);
+                    const left = readPermanentGeometryValue(el, 'left', 'maxPrevLeft');
+                    const top = readPermanentGeometryValue(el, 'top', 'maxPrevTop');
+                    if (left === null || top === null) return;
+                    domPositions.set(id, {
+                        left,
+                        top,
+                        width: readPermanentGeometryValue(el, 'width', 'maxPrevWidth') || permanentW,
+                        height: readPermanentGeometryValue(el, 'height', 'maxPrevHeight') || permanentH
+                    });
                 });
-            }
-        } catch (_) { }
-        try {
-            const canvasContent = document.getElementById('canvasContent');
-            const scope = canvasContent || document;
-            scope.querySelectorAll('.permanent-bookmark-section.permanent-section-copy').forEach((el) => {
-                if (!el) return;
-                const copyId = el.dataset ? el.dataset.permanentSectionCopyId : null;
-                if (!copyId) return;
-                const id = String(copyId);
-                copyIds.add(id);
-                const left = readPermanentGeometryValue(el, 'left', 'maxPrevLeft');
-                const top = readPermanentGeometryValue(el, 'top', 'maxPrevTop');
-                if (left === null || top === null) return;
-                domPositions.set(id, {
-                    left,
-                    top,
-                    width: readPermanentGeometryValue(el, 'width', 'maxPrevWidth') || permanentW,
-                    height: readPermanentGeometryValue(el, 'height', 'maxPrevHeight') || permanentH
-                });
-            });
-        } catch (_) { }
+            } catch (_) { }
+        }
 
         try {
             const isBackground = typeof localStorage === 'undefined' || typeof document === 'undefined';
@@ -7802,6 +7780,8 @@ function __buildTempSectionProtocolMeta(section) {
     if (section && section.isSnapshot) meta.isSnapshot = true;
 
     meta.label = normalizedLabel;
+    const lineageScope = String(section && section.lineageScope || '').trim();
+    if (lineageScope) meta.lineageScope = lineageScope;
     if (normalizedSource) meta.source = normalizedSource;
 
     const descFontSize = Number(section && section.descFontSize);
@@ -7864,6 +7844,7 @@ function __normalizeTempSectionProtocolObject(protocolInput) {
         id: source.sectionId || source.id || null,
         tempKind: rawMeta.tempKind,
         label: rawMeta.label,
+        lineageScope: rawMeta.lineageScope,
         title: rawMeta.title,
         source: rawMeta.source,
         descriptionMd: rawMeta.descriptionMd,
@@ -7979,6 +7960,7 @@ function __buildRuntimeTempSectionFromProtocol(protocolInput, options = {}) {
     const optionLabel = String(options && options.label || '').trim();
     const optionTempKind = String(options && options.tempKind || '').trim().toLowerCase();
     restored.label = sectionMeta.label || optionLabel || 'unknown';
+    restored.lineageScope = sectionMeta.lineageScope || '';
     if (sectionMeta.source) restored.source = sectionMeta.source;
     if (sectionMeta.tempKind) restored.tempKind = sectionMeta.tempKind;
     else if (optionTempKind === 'special' || optionTempKind === 'regular') restored.tempKind = optionTempKind;
@@ -8288,8 +8270,8 @@ async function __writeBackupSlotFromSandbox(sandbox) {
         sandbox: __cloneForSandbox(sandbox)
     };
     try {
-        await __bcsStorageSet({ [BCS_BACKUP_SLOT_KEY]: payload }, { immediate: true });
-        return payload;
+        const saved = await __bcsStorageSet({ [BCS_BACKUP_SLOT_KEY]: payload }, { immediate: true });
+        return saved ? payload : null;
     } catch (_) {
         return null;
     }
@@ -8845,7 +8827,11 @@ function __formatObsidianCanvasJson(canvasDataInput) {
     const canvasData = (canvasDataInput && typeof canvasDataInput === 'object') ? canvasDataInput : { nodes: [], edges: [] };
     const nodes = Array.isArray(canvasData.nodes) ? canvasData.nodes.map(__canonicalizeObsidianCanvasNodeForJson) : [];
     const edges = Array.isArray(canvasData.edges) ? canvasData.edges.map(__canonicalizeObsidianCanvasEdgeForJson) : [];
-    const lines = ['{', '	"nodes":['];
+    const lines = ['{'];
+    if (Object.prototype.hasOwnProperty.call(canvasData, 'packageScope') && canvasData.packageScope !== undefined) {
+        lines.push(`\t"packageScope":${JSON.stringify(canvasData.packageScope)},`);
+    }
+    lines.push('	"nodes":[');
 
     nodes.forEach((node, index) => {
         const suffix = index < (nodes.length - 1) ? ',' : '';
@@ -8866,6 +8852,7 @@ function __formatObsidianCanvasJson(canvasDataInput) {
 function __normalizeBcsCanvasPayload(payloadInput) {
     const source = (payloadInput && typeof payloadInput === 'object') ? payloadInput : {};
     return {
+        ...(Object.prototype.hasOwnProperty.call(source, 'packageScope') ? { packageScope: source.packageScope } : {}),
         nodes: Array.isArray(source.nodes) ? source.nodes : [],
         edges: Array.isArray(source.edges) ? source.edges : []
     };
@@ -8997,7 +8984,7 @@ async function __buildBcsDocumentsFromState(stateInput, options = {}) {
     const permContent = permContentBase && typeof permContentBase === 'object'
         ? {
             ...permContentBase,
-            descriptionMd: __resolvePermanentSectionDescriptionMarkdown(null, null, {
+            descriptionMd: options.importedViews?.descriptionMd ?? __resolvePermanentSectionDescriptionMarkdown(null, null, {
                 preserveRawSource: true
             })
         }
@@ -9023,7 +9010,8 @@ async function __buildBcsDocumentsFromState(stateInput, options = {}) {
     copyIds.forEach((copyId) => {
         const id = String(copyId || '').trim();
         if (!id) return;
-        updates[__buildBcsPermCopyKey(id)] = __buildBcsPermanentPayload(id);
+        const key = __buildBcsPermCopyKey(id);
+        updates[key] = options.importedViews?.copiesByKey[key] ?? __buildBcsPermanentPayload(id);
     });
 
     if (storage && typeof storage === 'object') {
@@ -9056,8 +9044,9 @@ async function __saveCanvasTempStateToBcsStorage(stateInput, options = {}) {
         const state = options && options.alreadyPersisted === true
             ? stateInput
             : __buildPersistedCanvasState(stateInput, options);
-        if (!state || typeof state !== 'object') return;
+        if (!state || typeof state !== 'object') return false;
         const fileRefs = __collectBcsFileRefsFromState(state, {
+            copies: options.importedViews?.copies,
             exportRoot: __getBcsExportRootCached(),
             exportFormat: __getBcsExportFormatCached()
         });
@@ -9071,10 +9060,11 @@ async function __saveCanvasTempStateToBcsStorage(stateInput, options = {}) {
         const documents = await __buildBcsDocumentsFromState(state, {
             fileRefs,
             storage,
+            importedViews: options.importedViews,
             alreadyPersisted: true,
             preferStoragePermanentLayout: options && options.preferStoragePermanentLayout === true
         });
-        if (!documents) return;
+        if (!documents) return false;
         const immediate = !!(options && options.immediate);
         const updates = documents.updates || {};
         const removals = Array.isArray(documents.removals) ? documents.removals : [];
@@ -9083,12 +9073,12 @@ async function __saveCanvasTempStateToBcsStorage(stateInput, options = {}) {
             __cancelPendingBcsStorageWrite();
         }
 
-        if (removals.length) {
-            const removed = await __bcsStorageRemove(removals);
-            if (!removed || __isBcsWriteSuspendedByCanvasLifecycle()) return false;
-        }
+        // A deferred write may coalesce with a newer save. Drop obsolete pending keys
+        // before queuing it. For immediate restores, keep old data until the new write succeeds.
+        if (!immediate && removals.length && !await __bcsStorageRemove(removals)) return false;
         const saved = await __bcsStorageSet(updates, { immediate });
         if (!saved || __isBcsWriteSuspendedByCanvasLifecycle()) return false;
+        if (immediate && removals.length && !await __bcsStorageRemove(removals)) return false;
         let signalSaved = false;
         try {
             signalSaved = await __bcsStorageSet({
@@ -9105,8 +9095,10 @@ async function __saveCanvasTempStateToBcsStorage(stateInput, options = {}) {
                 timestamp: Number(state.timestamp) || Date.now()
             });
         } catch (_) { }
+        return true;
     } catch (e) {
         console.warn('[Canvas] BCS 分片写入失败:', e);
+        return false;
     }
 }
 

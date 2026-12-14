@@ -2602,6 +2602,10 @@ html[data-theme='dark'] #canvasExportModeDialog .canvas-export-primary-option {
     background: var(--bg-elevated);
 }
 
+.import-mode-option[hidden] {
+    display: none;
+}
+
 .import-mode-option.is-selected {
     border-color: var(--accent-primary);
     background: color-mix(in srgb, var(--accent-primary) 10%, var(--bg-secondary));
@@ -6670,6 +6674,40 @@ html[lang="en"] .canvas-zoom-indicator #zoomLocateBtn>span {
     box-sizing: border-box;
     will-change: transform, opacity;
     animation: toastSlideInTop 0.22s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.canvas-toast.toast-interactive {
+    pointer-events: auto !important;
+    align-items: flex-start;
+}
+
+.canvas-toast.toast-interactive .toast-message {
+    white-space: pre-wrap;
+    max-height: min(40vh, 18rem);
+    overflow: auto;
+}
+
+.canvas-toast .toast-close {
+    flex-shrink: 0;
+    color: inherit;
+    background: transparent;
+    border: 1px solid currentColor;
+    border-radius: 4px;
+    padding: 3px 7px;
+    font: inherit;
+    cursor: pointer;
+}
+
+.canvas-toast .toast-close:focus-visible {
+    outline: 2px solid currentColor;
+    outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .canvas-toast.toast-interactive {
+        animation: none;
+        transition: none;
+    }
 }
 
 .toast-slot-badge {

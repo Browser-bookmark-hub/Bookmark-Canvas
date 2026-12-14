@@ -14357,7 +14357,7 @@ function hashCanvasSearchSignatureString(rawText) {
     }
     h1 = Math.imul(h1 ^ (h2 >>> 11), 0x85ebca6b);
     h2 = Math.imul(h2 ^ (h1 >>> 13), 0xc2b2ae35);
-    return `v5:${len}:${(h1 >>> 0).toString(36)}-${(h2 >>> 0).toString(36)}`;
+    return `v6:${len}:${(h1 >>> 0).toString(36)}-${(h2 >>> 0).toString(36)}`;
 }
 
 /**
@@ -15065,7 +15065,7 @@ function parseTempSectionSlice(section, db, coords, isMultiColumnMode, bookmarkO
                     bookmarkSearchOrder: bookmarkOrderRef.value++
                 };
                 db.bookmarkIndex.push(bItem);
-                db.itemById.set(String(it.id), bItem);
+                db.itemById.set(JSON.stringify(['temporary', String(section.id), String(it.id)]), bItem);
             }
 
             stack.push({ item: it, parentId: frame.parentId, stage: 1 });
@@ -16600,7 +16600,8 @@ async function loadIndexForMode(mode, options = {}) {
 
         for (const item of snapshot.list) {
             if (item && item.id) {
-                canvasSearchDb.itemById.set(item.id, item);
+                canvasSearchDb.itemById.set(item.type === 'bookmark-item' && item.source === 'temporary'
+                    ? JSON.stringify(['temporary', String(item.sectionId), String(item.id)]) : item.id, item);
             }
         }
 
@@ -16653,7 +16654,8 @@ async function loadAllIndexShardsFromIndexedDb(options = {}) {
         const rebuildMap = (list) => {
             for (const item of list) {
                 if (item && item.id) {
-                    canvasSearchDb.itemById.set(item.id, item);
+                    canvasSearchDb.itemById.set(item.type === 'bookmark-item' && item.source === 'temporary'
+                    ? JSON.stringify(['temporary', String(item.sectionId), String(item.id)]) : item.id, item);
                 }
             }
         };
@@ -16682,7 +16684,7 @@ function applyIncrementalUpdatesToMemory(dirtyKeys) {
     if (Array.isArray(canvasSearchDb.bookmarkIndex)) {
         canvasSearchDb.bookmarkIndex.forEach(item => {
             if (item && item.id && typeof item.bookmarkSearchOrder === 'number') {
-                oldBookmarkOrders.set(item.id, item.bookmarkSearchOrder);
+                oldBookmarkOrders.set(JSON.stringify([item.source, item.sectionId || '', item.id]), item.bookmarkSearchOrder);
                 if (item.bookmarkSearchOrder > maxOrder) {
                     maxOrder = item.bookmarkSearchOrder;
                 }
@@ -16780,8 +16782,9 @@ function applyIncrementalUpdatesToMemory(dirtyKeys) {
     let nextNewOrder = maxOrder >= 0 ? maxOrder + 1 : 0;
     sliceDb.bookmarkIndex.forEach(item => {
         if (item && item.id) {
-            if (oldBookmarkOrders.has(item.id)) {
-                item.bookmarkSearchOrder = oldBookmarkOrders.get(item.id);
+            const orderKey = JSON.stringify([item.source, item.sectionId || '', item.id]);
+            if (oldBookmarkOrders.has(orderKey)) {
+                item.bookmarkSearchOrder = oldBookmarkOrders.get(orderKey);
             } else {
                 item.bookmarkSearchOrder = nextNewOrder++;
             }
@@ -19256,7 +19259,7 @@ function resolveBookmarkAncestorFolder(item, folderName, crumbIndex = -1) {
                 let guard = 0;
                 while (curId && guard < 30) {
                     guard++;
-                    const node = db.itemById.get(String(curId));
+                    const node = db.itemById.get(JSON.stringify(['temporary', sid, String(curId)]));
                     if (!node) break;
                     const nodeTitle = String(node.title || '').trim().toLowerCase();
                     if (nodeTitle === targetNameLower) {

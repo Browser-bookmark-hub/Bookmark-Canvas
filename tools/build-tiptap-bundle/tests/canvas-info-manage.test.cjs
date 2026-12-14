@@ -448,13 +448,11 @@ test('Info & Tracking modal renders origin banner, live sessions, multi-mode ran
     const importEnd = transferSrc.indexOf('\n}', importStart);
     assert.ok(importStart >= 0 && importEnd > importStart);
     vm.runInContext(transferSrc.slice(importStart, importEnd + 2), ctx);
-    let nextImportId = 0;
     Object.assign(ctx, {
       CanvasState: { tempSections: [] },
       getTempSectionBaseSize: () => ({ width: 200, height: 200 }),
       __resolveCanvasImportPlacement: () => ({ x: 0, y: 0 }),
-      allocateTempSectionId: () => `import-section-${++nextImportId}`,
-      allocateTempItemId: () => `import-item-${++nextImportId}`,
+      buildTempSectionIdFromMeta: meta => `temp-section-${meta.label}`,
       formatTimestampForTitle: () => '', getTempSectionDefaultColor: () => '#123456',
       __getDefaultTempColorLockedState: () => true,
       __coerceDescriptionSourceToHtml: value => value, __normalizeCanvasRichHtml: value => value,

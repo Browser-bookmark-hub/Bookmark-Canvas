@@ -21601,12 +21601,20 @@ async function __buildPermanentObjectJsonPayload(target) {
 
     const type = target && target.type;
     const copyId = type === 'permanent-copy' ? String(target.copyId || '').trim() : '';
-    try {
-        const descKey = copyId ? `bcs:perm:tip-copy-${copyId}` : 'bcs:perm:tip-main';
-        payload.descriptionMd = localStorage.getItem(descKey) || '';
-    } catch (_) {
-        if (typeof payload.descriptionMd !== 'string') payload.descriptionMd = '';
-    }
+    payload.fileRole = copyId ? 'standalone' : 'primary';
+    if (copyId) payload.slot = toAlphaLabel(__getBookmarkTreeObjectPermanentCopySlot(target));
+    const descriptionContent = copyId
+        ? (await __bcsStorageGet([`bcs:perm:copy-${copyId}`]))?.[`bcs:perm:copy-${copyId}`]
+        : permanentContent;
+    // The editor commits locally first. A cleared description leaves only its timestamp.
+    const hasLocalEdit = typeof __readPermanentTipTimestamp === 'function'
+        && __readPermanentTipTimestamp(__getPermanentViewTipStorageKey(copyId)) > 0;
+    payload.descriptionMd = !hasLocalEdit && typeof descriptionContent?.descriptionMd === 'string'
+        ? descriptionContent.descriptionMd
+        : __resolvePermanentSectionDescriptionMarkdown(copyId || null, null, { preserveRawSource: true });
+    if (copyId) payload.fileNote = (currentLang || 'zh_CN') === 'zh_CN'
+        ? '独立永久副本：内含完整书签树，可单独导入。'
+        : 'Standalone permanent copy: includes the complete bookmark tree.';
 
     return payload;
 }
