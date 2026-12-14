@@ -8476,16 +8476,25 @@
   let miniTooltipHideTimer = null;
   let activeMiniTooltipTarget = null;
   let lastTooltipHideTime = 0;
-  const MINI_TOOLTIP_WARM_MS = 300;
-  const MINI_TOOLTIP_COLD_DELAY_MS = 100;
+  const MINI_TOOLTIP_WARM_WINDOW_MS = 500;
+  const MINI_TOOLTIP_COLD_DELAY_MS = 160;
+  const MINI_TOOLTIP_WARM_DELAY_MS = 60;
   let miniActionsPopover = null;
   let activeMiniActionsTrigger = null;
   let miniActionsHideTimer = null;
   let navigationDismissedTrigger = null;
   let navigationDismissedIdentity = null;
   let navigationHoverBlockedUntil = 0;
-  let miniActionsReopenTimer = null;
-  let miniActionsPendingTrigger = null;
+  let miniActionsOpenTimer = null;
+  let miniActionsPendingOpenInfo = null;
+  let miniActionsPointerLastX = 0;
+  let miniActionsPointerLastY = 0;
+  let miniActionsPointerLastMoveTime = 0;
+  const MINI_ACTIONS_HOVER_OPEN_DELAY_MS = 260;
+  const MINI_ACTIONS_HOVER_SWITCH_DELAY_MS = 80;
+  const MINI_ACTIONS_HIDE_DELAY_MS = 80;
+  const MINI_ACTIONS_POINTER_SETTLE_MS = 90;
+  const MINI_ACTIONS_POINTER_MOVE_PX = 7;
   const MINI_NAVIGATION_HOVER_DELAY_MS = 700;
   let miniActionTooltipId = 0;
   let miniEntryTooltip = null;
@@ -8752,6 +8761,7 @@
   }
 
   function hideSidebarMiniActionsPopover(immediate = false) {
+    cancelPendingMiniActionsOpen();
     hideMiniEntryTooltip();
     if (miniActionsHideTimer) {
       clearTimeout(miniActionsHideTimer);
@@ -8766,7 +8776,7 @@
   }
 
   function dismissMiniActionsAfterNavigation() {
-    cancelPendingMiniActionsReopen();
+    cancelPendingMiniActionsOpen();
     if (activeMiniActionsTrigger) {
       navigationDismissedTrigger = activeMiniActionsTrigger;
       navigationDismissedIdentity = getMiniNavigationTriggerIdentity(activeMiniActionsTrigger);
@@ -8787,10 +8797,75 @@
       (navigationDismissedIdentity && getMiniNavigationTriggerIdentity(trigger) === navigationDismissedIdentity)));
   }
 
-  function cancelPendingMiniActionsReopen() {
-    if (miniActionsReopenTimer) clearTimeout(miniActionsReopenTimer);
-    miniActionsReopenTimer = null;
-    miniActionsPendingTrigger = null;
+  function cancelPendingMiniActionsOpen() {
+    if (miniActionsOpenTimer) clearTimeout(miniActionsOpenTimer);
+    miniActionsOpenTimer = null;
+    miniActionsPendingOpenInfo = null;
+  }
+
+  function markMiniActionsPointerMotion(x, y) {
+    const now = performance.now();
+    if (!miniActionsPointerLastMoveTime) {
+      miniActionsPointerLastX = x;
+      miniActionsPointerLastY = y;
+      miniActionsPointerLastMoveTime = now;
+      return;
+    }
+    const dx = x - miniActionsPointerLastX;
+    const dy = y - miniActionsPointerLastY;
+    if (Math.hypot(dx, dy) >= MINI_ACTIONS_POINTER_MOVE_PX) {
+      miniActionsPointerLastX = x;
+      miniActionsPointerLastY = y;
+      miniActionsPointerLastMoveTime = now;
+    }
+  }
+
+  function getMiniActionsPointerSettleRemainingMs() {
+    if (!miniActionsPointerLastMoveTime) return 0;
+    return Math.max(0, MINI_ACTIONS_POINTER_SETTLE_MS - (performance.now() - miniActionsPointerLastMoveTime));
+  }
+
+  function scheduleShowSidebarMiniActionsPopover(info, delay) {
+    if (!info || !info.trigger) return;
+    if (activeMiniActionsTrigger === info.trigger && miniActionsPopover) {
+      cancelPendingMiniActionsOpen();
+      return;
+    }
+    if (miniActionsPendingOpenInfo && miniActionsPendingOpenInfo.trigger === info.trigger) return;
+    cancelPendingMiniActionsOpen();
+    miniActionsPendingOpenInfo = info;
+
+    const queueCheck = (wait) => {
+      miniActionsOpenTimer = setTimeout(() => {
+        miniActionsOpenTimer = null;
+        if (miniActionsPendingOpenInfo !== info) return;
+        const clearPending = () => {
+          if (miniActionsPendingOpenInfo === info) miniActionsPendingOpenInfo = null;
+        };
+        if (!info.trigger.isConnected) {
+          clearPending();
+          return;
+        }
+        const sidebar = document.getElementById('sidebar');
+        if (!sidebar || !sidebar.classList.contains('mini')) {
+          clearPending();
+          return;
+        }
+        if (!info.trigger.matches(':hover')) {
+          clearPending();
+          return;
+        }
+        const settleRemaining = getMiniActionsPointerSettleRemainingMs();
+        if (settleRemaining > 0) {
+          queueCheck(settleRemaining);
+          return;
+        }
+        clearPending();
+        showSidebarMiniActionsPopover(info);
+      }, wait);
+    };
+
+    queueCheck(Math.max(delay, getMiniActionsPointerSettleRemainingMs()));
   }
 
   function positionSidebarMiniActionsPopover(trigger) {
@@ -9001,7 +9076,7 @@
     miniActionsHideTimer = setTimeout(() => {
       miniActionsHideTimer = null;
       hideSidebarMiniActionsPopover(true);
-    }, 140);
+    }, MINI_ACTIONS_HIDE_DELAY_MS);
   }
 
   function setupSidebarMiniActionsPopover() {
@@ -9031,16 +9106,26 @@
     const sidebar = document.getElementById('sidebar');
     if (sidebar && typeof MutationObserver !== 'undefined') {
       const miniModeObserver = new MutationObserver(() => {
-        if (sidebar.classList.contains('mini')) hideWideDirectoryActionTooltip();
+        if (sidebar.classList.contains('mini')) {
+          hideWideDirectoryActionTooltip();
+        } else {
+          hideSidebarMiniActionsPopover(true);
+        }
         syncAnchorFocusTargets();
       });
       miniModeObserver.observe(sidebar, { attributes: true, attributeFilter: ['class'] });
     }
 
+    document.addEventListener('pointermove', (event) => {
+      if (event.pointerType === 'touch') return;
+      markMiniActionsPointerMotion(event.clientX, event.clientY);
+    }, true);
+
     document.addEventListener('pointerover', (event) => {
       if (miniActionsPopover && miniActionsPopover.contains(event.target)) {
         if (miniActionsHideTimer) clearTimeout(miniActionsHideTimer);
         miniActionsHideTimer = null;
+        cancelPendingMiniActionsOpen();
         return;
       }
       const info = getMiniActionsTarget(event.target);
@@ -9055,21 +9140,11 @@
           navigationDismissedTrigger = info.trigger;
           return;
         }
-        const delay = navigationHoverBlockedUntil - Date.now();
-        if (delay > 0) {
-          if (miniActionsPendingTrigger !== info.trigger) {
-            cancelPendingMiniActionsReopen();
-            miniActionsPendingTrigger = info.trigger;
-            miniActionsReopenTimer = setTimeout(() => {
-              miniActionsReopenTimer = null;
-              miniActionsPendingTrigger = null;
-              if (info.trigger.isConnected) showSidebarMiniActionsPopover(info);
-            }, delay);
-          }
-          return;
-        }
-        cancelPendingMiniActionsReopen();
-        showSidebarMiniActionsPopover(info);
+        const navigationDelay = Math.max(0, navigationHoverBlockedUntil - Date.now());
+        const hoverDelay = activeMiniActionsTrigger
+          ? MINI_ACTIONS_HOVER_SWITCH_DELAY_MS
+          : MINI_ACTIONS_HOVER_OPEN_DELAY_MS;
+        scheduleShowSidebarMiniActionsPopover(info, Math.max(navigationDelay, hoverDelay));
       } else if (activeMiniActionsTrigger) {
         scheduleHideSidebarMiniActionsPopover();
       }
@@ -9082,8 +9157,13 @@
         navigationDismissedTrigger = null;
         navigationDismissedIdentity = null;
       }
-      if (miniActionsPendingTrigger && (!related || !miniActionsPendingTrigger.contains(related))) cancelPendingMiniActionsReopen();
-      if (!activeMiniActionsTrigger || !related) {
+      const pendingTrigger = miniActionsPendingOpenInfo && miniActionsPendingOpenInfo.trigger;
+      if (pendingTrigger && pendingTrigger.contains(event.target)
+          && (!related || !pendingTrigger.contains(related))) {
+        cancelPendingMiniActionsOpen();
+      }
+      if (!activeMiniActionsTrigger) return;
+      if (!related) {
         scheduleHideSidebarMiniActionsPopover();
         return;
       }
@@ -9101,7 +9181,7 @@
       }
       const info = getMiniActionsTarget(event.target);
       if (info && !isDismissedMiniActionsTrigger(info.trigger)) {
-        cancelPendingMiniActionsReopen();
+        cancelPendingMiniActionsOpen();
         showSidebarMiniActionsPopover(info);
       }
     }, true);
@@ -9118,7 +9198,7 @@
         if (info) {
           event.preventDefault();
           event.stopPropagation();
-          cancelPendingMiniActionsReopen();
+          cancelPendingMiniActionsOpen();
           showSidebarMiniActionsPopover(info);
           const firstAction = miniActionsPopover && miniActionsPopover.querySelector('button:not(:disabled)');
           if (firstAction) firstAction.focus();
@@ -9206,6 +9286,7 @@
     }
     const tooltip = miniTooltipEl;
     if (!tooltip) return;
+    const wasVisible = tooltip.classList.contains('is-visible');
 
     if (immediate) {
       if (miniTooltipHideTimer) {
@@ -9214,22 +9295,24 @@
       }
       tooltip.classList.remove('is-visible');
       tooltip.style.visibility = 'hidden';
-      lastTooltipHideTime = Date.now();
+      if (wasVisible) lastTooltipHideTime = Date.now();
     } else {
       if (miniTooltipHideTimer) clearTimeout(miniTooltipHideTimer);
       miniTooltipHideTimer = setTimeout(() => {
         miniTooltipHideTimer = null;
         tooltip.classList.remove('is-visible');
         tooltip.style.visibility = 'hidden';
-        lastTooltipHideTime = Date.now();
+        if (wasVisible) lastTooltipHideTime = Date.now();
       }, 40);
     }
   }
 
   function resolveSidebarMiniTooltipInfo(target) {
     if (!target) return null;
+    const pendingMiniActionsTrigger = miniActionsPendingOpenInfo && miniActionsPendingOpenInfo.trigger;
     if ((miniActionsPopover && miniActionsPopover.contains(target))
-      || (activeMiniActionsTrigger && activeMiniActionsTrigger.contains(target))) return null;
+      || (activeMiniActionsTrigger && activeMiniActionsTrigger.contains(target))
+      || (pendingMiniActionsTrigger && pendingMiniActionsTrigger.contains(target))) return null;
     if (isAnchorReorderDragging) return null;
     const isEn = isEnglish();
 
@@ -9425,8 +9508,8 @@
       }
 
       const now = Date.now();
-      const isWarm = (now - lastTooltipHideTime) < MINI_TOOLTIP_WARM_MS;
-      const delay = isWarm ? 0 : MINI_TOOLTIP_COLD_DELAY_MS;
+      const isWarm = (now - lastTooltipHideTime) < MINI_TOOLTIP_WARM_WINDOW_MS;
+      const delay = isWarm ? MINI_TOOLTIP_WARM_DELAY_MS : MINI_TOOLTIP_COLD_DELAY_MS;
 
       if (delay === 0) {
         showSidebarMiniTooltip(info);
