@@ -17800,9 +17800,16 @@ function __sanitizeCanvasRichTextHtml(html) {
     tpl.innerHTML = raw;
 
     // Mermaid / Markdown 表格渲染外框与交互控件均为纯视图层：还原为纯净源码，交互控件与报错徽章不入库
-    tpl.content.querySelectorAll('.mermaid-live-preview, .table-live-preview, .canvas-md-table-live-preview, .pele-diagram-toolbar, .pele-diagram-error-badge').forEach((el) => el.remove());
+    tpl.content.querySelectorAll('.mermaid-live-preview, .table-live-preview, .canvas-md-table-live-preview, .pele-diagram-toolbar, .pele-diagram-error-badge, .canvas-table-resize-overlay, colgroup[data-canvas-table-resize-colgroup]').forEach((el) => el.remove());
     tpl.content.querySelectorAll('.mermaid-live-source-hidden, .table-live-source-hidden, .canvas-md-table-source-hidden').forEach((el) => {
         el.classList.remove('mermaid-live-source-hidden', 'table-live-source-hidden', 'canvas-md-table-source-hidden');
+    });
+    tpl.content.querySelectorAll('table[data-canvas-table-resize-id]').forEach((tableEl) => {
+        try { tableEl.removeAttribute('data-canvas-table-resize-id'); } catch (_) { }
+        try { delete tableEl.__canvasTableResizeSession; } catch (_) { tableEl.__canvasTableResizeSession = null; }
+    });
+    tpl.content.querySelectorAll('[data-canvas-table-resize-row]').forEach((rowEl) => {
+        try { rowEl.removeAttribute('data-canvas-table-resize-row'); } catch (_) { }
     });
     tpl.content.querySelectorAll('.canvas-md-table-container, .canvas-md-table-wrap').forEach((wrap) => {
         const innerTable = wrap.querySelector('table');
@@ -19333,10 +19340,26 @@ function __handleCanvasEditModeLinkClick(e, linkContext) {
 
 function __cleanCanvasLiveDecorationsInDom(rootEl) {
     if (!rootEl || !rootEl.querySelectorAll) return;
-    rootEl.querySelectorAll('.mermaid-live-preview, .table-live-preview, .canvas-md-table-live-preview, .pele-diagram-toolbar, .pele-diagram-error-badge').forEach((el) => el.remove());
+    rootEl.querySelectorAll('.mermaid-live-preview, .table-live-preview, .canvas-md-table-live-preview, .pele-diagram-toolbar, .pele-diagram-error-badge, .canvas-table-resize-overlay, colgroup[data-canvas-table-resize-colgroup]').forEach((el) => el.remove());
     rootEl.querySelectorAll('.mermaid-live-source-hidden, .table-live-source-hidden, .canvas-md-table-source-hidden').forEach((el) => {
         el.classList.remove('mermaid-live-source-hidden', 'table-live-source-hidden', 'canvas-md-table-source-hidden');
     });
+    if (typeof __stripCanvasTableResizeArtifacts === 'function') {
+        if (rootEl.tagName === 'TABLE') __stripCanvasTableResizeArtifacts(rootEl);
+        rootEl.querySelectorAll('table').forEach((table) => __stripCanvasTableResizeArtifacts(table));
+    } else {
+        if (rootEl.tagName === 'TABLE') {
+            try { rootEl.removeAttribute('data-canvas-table-resize-id'); } catch (_) { }
+            try { delete rootEl.__canvasTableResizeSession; } catch (_) { rootEl.__canvasTableResizeSession = null; }
+        }
+        rootEl.querySelectorAll('table[data-canvas-table-resize-id]').forEach((table) => {
+            try { table.removeAttribute('data-canvas-table-resize-id'); } catch (_) { }
+            try { delete table.__canvasTableResizeSession; } catch (_) { table.__canvasTableResizeSession = null; }
+        });
+        rootEl.querySelectorAll('[data-canvas-table-resize-row]').forEach((row) => {
+            try { row.removeAttribute('data-canvas-table-resize-row'); } catch (_) { }
+        });
+    }
 }
 
 function __resolveCanvasSelectedTableClipboardPayload(wrapper) {
@@ -19656,6 +19679,1127 @@ function __getHeadingLevel(node) {
     return parseInt(node.tagName.slice(1), 10) || 0;
 }
 
+
+const CANVAS_TABLE_RESIZE_MIN_COL_WIDTH = 32;
+const CANVAS_TABLE_RESIZE_MAX_COL_WIDTH = 1600;
+const CANVAS_TABLE_RESIZE_MIN_ROW_HEIGHT = 16;
+const CANVAS_TABLE_RESIZE_MAX_ROW_HEIGHT = 900;
+const CANVAS_TABLE_RESIZE_HIT_SLOP_SCREEN_PX = 8;
+const CANVAS_TABLE_RESIZE_BOUNDARY_SWITCH_HYSTERESIS_PX = 3;
+const CANVAS_TABLE_RESIZE_DRAG_ACTIVATION_SCREEN_PX = 3;
+const CANVAS_TABLE_RESIZE_DRAG_MIN_CUTOFF_HZ = 3;
+const CANVAS_TABLE_RESIZE_DRAG_CUTOFF_BETA = 0.35;
+const CANVAS_TABLE_RESIZE_DRAG_DERIVATIVE_CUTOFF_HZ = 1.5;
+const CANVAS_TABLE_RESIZE_DRAG_VALUE_STEP_SCREEN_PX = 1;
+const CANVAS_TABLE_RESIZE_DRAG_REVERSAL_HYSTERESIS_SCREEN_PX = 1.5;
+const CANVAS_TABLE_RESIZE_DRAG_SETTLE_EPSILON_SCREEN_PX = 0.08;
+const canvasTableResizeRegistry = new Map();
+let canvasTableResizeSequence = 0;
+
+function __getCanvasTableResizeText() {
+    const lang = (typeof currentLang !== 'undefined' && currentLang)
+        ? currentLang
+        : ((typeof window !== 'undefined' && window.currentLang) ? window.currentLang : 'zh_CN');
+    const isZh = lang === 'zh_CN' || String(lang).startsWith('zh');
+    return {
+        colLabel: (index) => isZh
+            ? `第 ${index + 1} 列右边界，使用左右方向键临时调整列宽`
+            : `Right border of column ${index + 1}; use Left and Right Arrow keys to temporarily resize`,
+        rowLabel: (index) => isZh
+            ? `第 ${index + 1} 行下边界，使用上下方向键临时调整行高`
+            : `Bottom border of row ${index + 1}; use Up and Down Arrow keys to temporarily resize`,
+        colTitle: isZh ? '临时调整列宽' : 'Temporarily resize column',
+        rowTitle: isZh ? '临时调整行高' : 'Temporarily resize row',
+        liveCol: (index, value) => isZh
+            ? `第 ${index + 1} 列宽 ${Math.round(value)} 像素`
+            : `Column ${index + 1} width ${Math.round(value)} pixels`,
+        liveRow: (index, value) => isZh
+            ? `第 ${index + 1} 行高 ${Math.round(value)} 像素`
+            : `Row ${index + 1} height ${Math.round(value)} pixels`
+    };
+}
+
+function __ensureCanvasTableResizeStyleElement() {
+    if (typeof document === 'undefined') return null;
+    let styleEl = document.getElementById('canvasTableResizeRuntimeStyles');
+    if (!styleEl) {
+        styleEl = document.createElement('style');
+        styleEl.id = 'canvasTableResizeRuntimeStyles';
+        styleEl.setAttribute('data-canvas-table-resize-runtime', 'true');
+        document.head.appendChild(styleEl);
+    }
+    return styleEl;
+}
+
+function __getCanvasTableContainerWidth(table) {
+    if (!table) return 0;
+    const scrollBox = table.closest ? table.closest('.canvas-md-table-scroll') : null;
+    const host = scrollBox || table.parentElement;
+    const width = host && host.clientWidth ? host.clientWidth : 0;
+    return Number.isFinite(width) && width > 0 ? width : (table.offsetWidth || 0);
+}
+
+function __updateCanvasTableWidthRatio(session) {
+    if (!session) return;
+    const containerWidth = __getCanvasTableContainerWidth(session.table);
+    const tableWidth = Number.isFinite(session.tableWidth) ? session.tableWidth : 0;
+    session.tableWidthRatio = containerWidth > 0 && tableWidth > 0 ? tableWidth / containerWidth : 1;
+}
+
+function __getAdjustedCanvasTableColumnWidths(widths, index, delta) {
+    const source = Array.isArray(widths) ? widths.slice() : [];
+    if (!source.length || index < 0 || index >= source.length || !Number.isFinite(delta)) {
+        return { widths: source, appliedDelta: 0 };
+    }
+    const next = source.slice();
+    if (index < source.length - 1) {
+        const leftStart = source[index];
+        const rightStart = source[index + 1];
+        const lower = Math.max(
+            CANVAS_TABLE_RESIZE_MIN_COL_WIDTH - leftStart,
+            rightStart - CANVAS_TABLE_RESIZE_MAX_COL_WIDTH
+        );
+        const upper = Math.min(
+            CANVAS_TABLE_RESIZE_MAX_COL_WIDTH - leftStart,
+            rightStart - CANVAS_TABLE_RESIZE_MIN_COL_WIDTH
+        );
+        const appliedDelta = upper < lower ? 0 : Math.max(lower, Math.min(upper, delta));
+        next[index] = leftStart + appliedDelta;
+        next[index + 1] = rightStart - appliedDelta;
+        return { widths: next, appliedDelta };
+    }
+    const previous = source[index];
+    next[index] = Math.max(
+        CANVAS_TABLE_RESIZE_MIN_COL_WIDTH,
+        Math.min(CANVAS_TABLE_RESIZE_MAX_COL_WIDTH, previous + delta)
+    );
+    return { widths: next, appliedDelta: next[index] - previous };
+}
+
+function __rewriteCanvasTableResizeRuntimeStyles() {
+    if (typeof document === 'undefined') return;
+    for (const [id, session] of canvasTableResizeRegistry) {
+        if (!session || !session.table || !session.table.isConnected) {
+            canvasTableResizeRegistry.delete(id);
+        }
+    }
+    const rules = [];
+    canvasTableResizeRegistry.forEach((session) => {
+        if (!session || !session.hasCustomLayout || !session.table || !session.table.isConnected) return;
+        const selector = `table[data-canvas-table-resize-id="${session.id}"]`;
+        const widths = session.hasCustomWidths && Array.isArray(session.widths) ? session.widths : [];
+        const heights = session.hasCustomHeights && Array.isArray(session.heights) ? session.heights : [];
+        const totalWidth = widths.reduce((sum, value) => sum + (Number.isFinite(value) ? value : 0), 0);
+        const tableWidth = Math.max(1, Math.round((Number.isFinite(session.tableWidth) ? session.tableWidth : totalWidth) || totalWidth || 1));
+        const useFixedLightboxWidth = !!(session.options && session.options.inlineTableWidth);
+        if (session.hasCustomWidths) {
+            if (useFixedLightboxWidth) {
+                rules.push(`${selector}{width:${tableWidth}px!important;min-width:${tableWidth}px!important;max-width:none!important;table-layout:fixed!important;}`);
+                session.table.style.setProperty('width', `${tableWidth}px`, 'important');
+                session.table.style.setProperty('min-width', `${tableWidth}px`, 'important');
+                session.table.style.setProperty('max-width', 'none', 'important');
+                session.table.style.setProperty('table-layout', 'fixed', 'important');
+            } else {
+                const ratio = Number.isFinite(session.tableWidthRatio) && session.tableWidthRatio > 0 ? session.tableWidthRatio : 1;
+                const widthPercent = Math.max(1, ratio * 100);
+                rules.push(`${selector}{width:${widthPercent.toFixed(4)}%!important;min-width:0!important;max-width:none!important;table-layout:fixed!important;}`);
+            }
+        }
+        widths.forEach((value, index) => {
+            if (!Number.isFinite(value)) return;
+            if (useFixedLightboxWidth || !(totalWidth > 0)) {
+                rules.push(`${selector}>colgroup>col:nth-child(${index + 1}){width:${Math.max(1, Math.round(value))}px!important;}`);
+            } else {
+                const columnPercent = Math.max(0.1, (value / totalWidth) * 100);
+                rules.push(`${selector}>colgroup>col:nth-child(${index + 1}){width:${columnPercent.toFixed(4)}%!important;}`);
+            }
+        });
+        heights.forEach((value, index) => {
+            if (!Number.isFinite(value)) return;
+            const rowSelector = `${selector} tr[data-canvas-table-resize-row="${index}"]`;
+            const height = Math.max(1, Math.round(value));
+            rules.push(`${rowSelector}{height:${height}px!important;}`);
+            rules.push(`${rowSelector}>th,${rowSelector}>td{height:${height}px!important;}`);
+        });
+    });
+    const styleEl = __ensureCanvasTableResizeStyleElement();
+    if (styleEl) {
+        const nextRules = rules.join('\n');
+        if (styleEl.textContent !== nextRules) styleEl.textContent = nextRules;
+    }
+}
+
+function __getCanvasTableRows(table) {
+    if (!table) return [];
+    return Array.from(table.rows || []).filter((row) => row && row.closest('table') === table);
+}
+
+function __getCanvasTableColumnCount(rows) {
+    let count = 0;
+    (rows || []).forEach((row) => {
+        let rowCount = 0;
+        Array.from(row.cells || []).forEach((cell) => {
+            rowCount += Math.max(1, parseInt(cell.colSpan, 10) || 1);
+        });
+        count = Math.max(count, rowCount);
+    });
+    return count;
+}
+
+function __getCanvasTableScale(table) {
+    if (!table || typeof table.getBoundingClientRect !== 'function') return 1;
+    const rect = table.getBoundingClientRect();
+    const base = table.offsetWidth || rect.width || 1;
+    const scale = base ? (rect.width / base) : 1;
+    return Number.isFinite(scale) && scale > 0.0001 ? scale : 1;
+}
+
+function __measureCanvasTableGeometry(table) {
+    const rows = __getCanvasTableRows(table);
+    if (!rows.length) return null;
+    const colCount = __getCanvasTableColumnCount(rows);
+    if (!colCount) return null;
+    const scale = __getCanvasTableScale(table);
+    const tableRect = table.getBoundingClientRect();
+    const tableWidth = (tableRect.width / scale) || table.offsetWidth || 0;
+
+    let referenceRow = rows[0];
+    let bestScore = Infinity;
+    rows.forEach((row, rowIndex) => {
+        const cells = Array.from(row.cells || []);
+        let total = 0;
+        let spans = 0;
+        cells.forEach((cell) => {
+            const span = Math.max(1, parseInt(cell.colSpan, 10) || 1);
+            total += span;
+            if (span > 1) spans += 1;
+        });
+        if (total !== colCount) return;
+        const score = spans * 1000 + Math.abs(cells.length - colCount) * 100 + rowIndex;
+        if (score < bestScore) {
+            bestScore = score;
+            referenceRow = row;
+        }
+    });
+
+    const columnPositions = new Array(colCount).fill(null);
+    if (referenceRow) {
+        let colIndex = 0;
+        Array.from(referenceRow.cells || []).forEach((cell) => {
+            const span = Math.max(1, parseInt(cell.colSpan, 10) || 1);
+            const rect = cell.getBoundingClientRect();
+            const cellLeft = (rect.left - tableRect.left) / scale;
+            const cellWidth = (rect.width / scale) || cell.offsetWidth || 0;
+            const unitWidth = cellWidth / span;
+            for (let part = 0; part < span; part += 1) {
+                const index = colIndex + part;
+                if (index >= 0 && index < colCount) {
+                    columnPositions[index] = cellLeft + unitWidth * (part + 1);
+                }
+            }
+            colIndex += span;
+        });
+    }
+
+    const fallbackWidth = tableWidth > 0 ? tableWidth / colCount : 80;
+    for (let index = 0; index < colCount; index += 1) {
+        const prev = index > 0 && Number.isFinite(columnPositions[index - 1]) ? columnPositions[index - 1] : 0;
+        if (!Number.isFinite(columnPositions[index]) || columnPositions[index] <= prev) {
+            columnPositions[index] = index === colCount - 1 && tableWidth > prev
+                ? tableWidth
+                : prev + fallbackWidth;
+        }
+    }
+
+    const widths = columnPositions.map((position, index) => {
+        const prev = index > 0 ? columnPositions[index - 1] : 0;
+        return Math.max(1, position - prev);
+    });
+
+    const rowPositions = rows.map((row) => {
+        const rect = row.getBoundingClientRect();
+        return (rect.bottom - tableRect.top) / scale;
+    });
+    for (let index = 0; index < rowPositions.length; index += 1) {
+        const prev = index > 0 ? rowPositions[index - 1] : 0;
+        if (!Number.isFinite(rowPositions[index]) || rowPositions[index] <= prev) {
+            const rect = rows[index].getBoundingClientRect();
+            const fallbackHeight = (rect.height / scale) || rows[index].offsetHeight || CANVAS_TABLE_RESIZE_MIN_ROW_HEIGHT;
+            rowPositions[index] = prev + Math.max(1, fallbackHeight);
+        }
+    }
+    const heights = rowPositions.map((position, index) => {
+        const prev = index > 0 ? rowPositions[index - 1] : 0;
+        return Math.max(1, position - prev);
+    });
+
+    return {
+        widths,
+        heights,
+        columnPositions,
+        rowPositions,
+        tableWidth: Math.max(tableWidth, columnPositions[columnPositions.length - 1] || 0),
+        colCount,
+        rowCount: rows.length,
+        scale
+    };
+}
+
+function __ensureCanvasTableResizeColgroup(table, colCount) {
+    if (!table || !colCount) return null;
+    let colgroup = Array.from(table.children || []).find((child) => child.tagName === 'COLGROUP');
+    if (!colgroup) {
+        colgroup = document.createElement('colgroup');
+        colgroup.setAttribute('data-canvas-table-resize-colgroup', '1');
+        const firstSection = Array.from(table.children || []).find((child) => child.tagName !== 'CAPTION');
+        table.insertBefore(colgroup, firstSection || null);
+    }
+    colgroup.textContent = '';
+    for (let index = 0; index < colCount; index += 1) {
+        colgroup.appendChild(document.createElement('col'));
+    }
+    return colgroup;
+}
+
+function __tagCanvasTableResizeRows(table) {
+    __getCanvasTableRows(table).forEach((row, index) => {
+        row.setAttribute('data-canvas-table-resize-row', String(index));
+    });
+}
+
+function __normalizeCanvasTableResizeLayout(session, layout) {
+    const geometry = __measureCanvasTableGeometry(session.table);
+    if (!geometry) return null;
+    const widths = geometry.widths.slice(0, geometry.colCount);
+    const heights = geometry.heights.slice(0, geometry.rowCount);
+    if (layout && Array.isArray(layout.widths)) {
+        layout.widths.forEach((value, index) => {
+            if (index < widths.length && Number.isFinite(value) && value > 0) widths[index] = value;
+        });
+    }
+    if (layout && Array.isArray(layout.heights)) {
+        layout.heights.forEach((value, index) => {
+            if (index < heights.length && Number.isFinite(value) && value > 0) heights[index] = value;
+        });
+    }
+    return {
+        widths,
+        heights,
+        tableWidth: widths.reduce((sum, value) => sum + value, 0) || geometry.tableWidth
+    };
+}
+
+function __getCanvasTableResizeLayoutFromSession(session) {
+    if (!session || !session.hasCustomLayout) return null;
+    return {
+        widths: Array.isArray(session.widths) ? session.widths.slice() : [],
+        heights: Array.isArray(session.heights) ? session.heights.slice() : [],
+        tableWidth: Number.isFinite(session.tableWidth) ? session.tableWidth : 0,
+        tableWidthRatio: Number.isFinite(session.tableWidthRatio) ? session.tableWidthRatio : 1,
+        hasCustomWidths: !!session.hasCustomWidths,
+        hasCustomHeights: !!session.hasCustomHeights
+    };
+}
+
+function __exportCanvasTableTemporaryLayout(table) {
+    const session = table && table.__canvasTableResizeSession;
+    return session ? __getCanvasTableResizeLayoutFromSession(session) : null;
+}
+
+function __scheduleCanvasTableResizeOverlayUpdate(session, immediate = false) {
+    if (!session || !session.active) return;
+    if (immediate) {
+        __updateCanvasTableResizeOverlay(session);
+        return;
+    }
+    if (session.updateFrame) return;
+    const win = session.table && session.table.ownerDocument ? session.table.ownerDocument.defaultView : window;
+    session.updateFrame = win.requestAnimationFrame(() => {
+        session.updateFrame = 0;
+        __updateCanvasTableResizeOverlay(session);
+    });
+}
+
+function __applyCanvasTableResizeLayoutToSession(session, layout, options = {}) {
+    if (!session) return null;
+    const normalized = __normalizeCanvasTableResizeLayout(session, layout);
+    if (!normalized) return null;
+    session.widths = normalized.widths;
+    session.heights = normalized.heights;
+    session.tableWidth = normalized.tableWidth;
+    session.tableWidthRatio = layout && Number.isFinite(layout.tableWidthRatio) && layout.tableWidthRatio > 0
+        ? layout.tableWidthRatio
+        : 0;
+    if (!session.tableWidthRatio) __updateCanvasTableWidthRatio(session);
+    session.hasCustomWidths = layout && typeof layout.hasCustomWidths === 'boolean' ? layout.hasCustomWidths : true;
+    session.hasCustomHeights = layout && typeof layout.hasCustomHeights === 'boolean' ? layout.hasCustomHeights : true;
+    session.hasCustomLayout = session.hasCustomWidths || session.hasCustomHeights;
+    if (session.hasCustomWidths) __ensureCanvasTableResizeColgroup(session.table, session.widths.length);
+    if (session.hasCustomHeights) __tagCanvasTableResizeRows(session.table);
+    if (!options.skipRewrite) __rewriteCanvasTableResizeRuntimeStyles();
+    __scheduleCanvasTableResizeOverlayUpdate(session);
+    return __getCanvasTableResizeLayoutFromSession(session);
+}
+
+function __applyCanvasTableDimensionStep(session, kind, index, baseWidths, baseHeights, delta) {
+    if (!session) return null;
+    const isCol = kind === 'col';
+    if (isCol) {
+        const adjusted = __getAdjustedCanvasTableColumnWidths(baseWidths, index, delta);
+        session.widths = adjusted.widths;
+        session.tableWidth = session.widths.reduce((sum, value) => sum + value, 0);
+        __updateCanvasTableWidthRatio(session);
+        session.hasCustomWidths = true;
+        __ensureCanvasTableResizeColgroup(session.table, session.widths.length);
+    } else {
+        const nextHeights = Array.isArray(baseHeights) ? baseHeights.slice() : session.heights.slice();
+        nextHeights[index] = Math.max(
+            CANVAS_TABLE_RESIZE_MIN_ROW_HEIGHT,
+            Math.min(CANVAS_TABLE_RESIZE_MAX_ROW_HEIGHT, (nextHeights[index] || 0) + delta)
+        );
+        session.heights = nextHeights;
+        session.hasCustomHeights = true;
+        __tagCanvasTableResizeRows(session.table);
+    }
+    session.hasCustomLayout = true;
+    __rewriteCanvasTableResizeRuntimeStyles();
+    __scheduleCanvasTableResizeOverlayUpdate(session, true);
+    return isCol ? session.widths[index] : session.heights[index];
+}
+
+function __commitCanvasTableResizeLayout(session, change = null) {
+    if (!session) return null;
+    session.hasCustomLayout = true;
+    __rewriteCanvasTableResizeRuntimeStyles();
+    const layout = __getCanvasTableResizeLayoutFromSession(session);
+    const mirrorTable = session.options && session.options.mirrorTable;
+    if (layout && mirrorTable && mirrorTable.isConnected && mirrorTable !== session.table) {
+        try {
+            const mirrorSession = __getOrCreateCanvasTableResizeSession(mirrorTable, {});
+            let mirrorLayout = layout;
+            if (change && Number.isInteger(change.index) && Number.isFinite(change.delta)) {
+                const mirrorGeometry = __measureCanvasTableGeometry(mirrorTable);
+                if (mirrorGeometry) {
+                    mirrorLayout = {
+                        widths: Array.isArray(mirrorSession.widths) && mirrorSession.widths.length === mirrorGeometry.widths.length
+                            ? mirrorSession.widths.slice()
+                            : mirrorGeometry.widths.slice(),
+                        heights: Array.isArray(mirrorSession.heights) && mirrorSession.heights.length === mirrorGeometry.heights.length
+                            ? mirrorSession.heights.slice()
+                            : mirrorGeometry.heights.slice(),
+                        tableWidth: mirrorGeometry.tableWidth,
+                        hasCustomWidths: change.kind === 'col' || !!mirrorSession.hasCustomWidths,
+                        hasCustomHeights: change.kind === 'row' || !!mirrorSession.hasCustomHeights
+                    };
+                    if (change.kind === 'col' && change.index >= 0 && change.index < mirrorLayout.widths.length) {
+                        const sourceWidth = Number.isFinite(change.sourceTableWidth) && change.sourceTableWidth > 0
+                            ? change.sourceTableWidth
+                            : (layout.tableWidth || 0);
+                        const mirrorDelta = sourceWidth > 0 && mirrorGeometry.tableWidth > 0
+                            ? change.delta * (mirrorGeometry.tableWidth / sourceWidth)
+                            : change.delta;
+                        const adjustedMirror = __getAdjustedCanvasTableColumnWidths(mirrorLayout.widths, change.index, mirrorDelta);
+                        mirrorLayout.widths = adjustedMirror.widths;
+                        mirrorLayout.tableWidth = mirrorLayout.widths.reduce((sum, value) => sum + value, 0);
+                    } else if (change.kind === 'row' && change.index >= 0 && change.index < mirrorLayout.heights.length) {
+                        mirrorLayout.heights[change.index] = Math.max(
+                            CANVAS_TABLE_RESIZE_MIN_ROW_HEIGHT,
+                            Math.min(CANVAS_TABLE_RESIZE_MAX_ROW_HEIGHT, mirrorLayout.heights[change.index] + change.delta)
+                        );
+                    }
+                }
+            }
+            __applyCanvasTableResizeLayoutToSession(mirrorSession, mirrorLayout);
+        } catch (_) { }
+    }
+    try {
+        if (session.options && typeof session.options.onLayoutChanged === 'function') {
+            session.options.onLayoutChanged(layout);
+        }
+    } catch (_) { }
+    return layout;
+}
+
+function __ensureCanvasTableResizeCustomLayout(session) {
+    if (!session) return false;
+    const geometry = __measureCanvasTableGeometry(session.table);
+    if (!geometry) return false;
+    session.widths = geometry.widths;
+    session.heights = geometry.heights;
+    session.tableWidth = geometry.widths.reduce((sum, value) => sum + value, 0) || geometry.tableWidth;
+    __updateCanvasTableWidthRatio(session);
+    if (session.hasCustomWidths) __ensureCanvasTableResizeColgroup(session.table, session.widths.length);
+    if (session.hasCustomHeights) __tagCanvasTableResizeRows(session.table);
+    if (session.hasCustomLayout) __rewriteCanvasTableResizeRuntimeStyles();
+    return true;
+}
+
+function __announceCanvasTableResize(session, kind, index, value) {
+    if (!session || !session.liveRegion || !Number.isFinite(value)) return;
+    const text = __getCanvasTableResizeText();
+    const message = kind === 'col'
+        ? text.liveCol(index, value)
+        : text.liveRow(index, value);
+    session.liveRegion.textContent = '';
+    const win = session.table && session.table.ownerDocument ? session.table.ownerDocument.defaultView : window;
+    win.requestAnimationFrame(() => {
+        if (session.liveRegion) session.liveRegion.textContent = message;
+    });
+}
+
+function __findCanvasTableResizeHandle(session, kind, index) {
+    const entry = (session && session.handleElements ? session.handleElements : []).find((item) => (
+        item && item.kind === kind && item.index === index && item.element
+    ));
+    return entry ? entry.element : null;
+}
+
+function __setCanvasTableResizeCursorMode(session, kind) {
+    if (!session || !session.table) return;
+    const host = session.options.host || session.table.parentElement;
+    if (!host || !host.classList) return;
+    host.classList.toggle('canvas-table-resize-cursor-col', kind === 'col');
+    host.classList.toggle('canvas-table-resize-cursor-row', kind === 'row');
+}
+
+function __startCanvasTableResizeDrag(session, initialButton, initialKind, initialIndex, event, initialHit = null) {
+    if (!session || !initialButton || !event || event.button !== 0 || session.isDragging) return false;
+    if (!__ensureCanvasTableResizeCustomLayout(session)) return false;
+    event.preventDefault();
+    event.stopPropagation();
+    try { event.__canvasTableResizeHandled = true; } catch (_) { }
+
+    const pointerId = event.pointerId;
+    const startClientX = event.clientX;
+    const startClientY = event.clientY;
+    const scale = __getCanvasTableScale(session.table) || 1;
+    const originalWidths = session.widths.slice();
+    const originalHeights = session.heights.slice();
+    const originalTableWidth = originalWidths.reduce((sum, value) => sum + value, 0) || session.tableWidth || 0;
+    const originalHasCustomLayout = !!session.hasCustomLayout;
+    const originalHasCustomWidths = !!session.hasCustomWidths;
+    const originalHasCustomHeights = !!session.hasCustomHeights;
+    const originalTableWidthRatio = session.tableWidthRatio;
+    const root = initialButton.ownerDocument || document;
+    let activeKind = initialKind;
+    let activeIndex = initialIndex;
+    let activeButton = initialButton;
+    let directionLocked = !(initialHit && initialHit.ambiguous && initialHit.col && initialHit.row);
+    let startValue = activeKind === 'col' ? session.widths[activeIndex] : session.heights[activeIndex];
+    let lastAppliedValue = startValue;
+    let latestPosition = null;
+    let frame = 0;
+    let finished = false;
+    let didApplyResize = false;
+    let hasPassedActivation = false;
+    let smoothedScreenDelta = 0;
+    let smoothedDeltaVelocity = 0;
+    let lastRawScreenDelta = 0;
+    let lastInputPosition = null;
+    let lastInputTime = 0;
+    let outputDirection = 0;
+    let outputExtremeDelta = 0;
+    let smoothingStartedAt = 0;
+    let smoothingCaughtUp = true;
+
+    session.isDragging = true;
+
+    const markActiveAxis = () => {
+        (session.handleElements || []).forEach((entry) => {
+            if (entry && entry.element) entry.element.classList.remove('is-dragging');
+        });
+        activeButton = __findCanvasTableResizeHandle(session, activeKind, activeIndex) || initialButton;
+        if (activeButton) activeButton.classList.add('is-dragging');
+        __setCanvasTableResizeCursorMode(session, activeKind);
+    };
+
+    if (directionLocked) markActiveAxis();
+
+    const lockDirection = (position) => {
+        if (directionLocked) return true;
+        const deltaX = position.clientX - startClientX;
+        const deltaY = position.clientY - startClientY;
+        if (Math.max(Math.abs(deltaX), Math.abs(deltaY)) < CANVAS_TABLE_RESIZE_DRAG_ACTIVATION_SCREEN_PX) return false;
+        const nextKind = Math.abs(deltaX) >= Math.abs(deltaY) ? 'col' : 'row';
+        const candidate = nextKind === 'col'
+            ? (initialHit && initialHit.col)
+            : (initialHit && initialHit.row);
+        activeKind = nextKind;
+        activeIndex = candidate && Number.isInteger(candidate.index) ? candidate.index : initialIndex;
+        startValue = activeKind === 'col' ? session.widths[activeIndex] : session.heights[activeIndex];
+        lastAppliedValue = startValue;
+        smoothedScreenDelta = 0;
+        smoothedDeltaVelocity = 0;
+        lastRawScreenDelta = 0;
+        lastInputPosition = null;
+        lastInputTime = 0;
+        outputDirection = 0;
+        outputExtremeDelta = 0;
+        smoothingStartedAt = 0;
+        smoothingCaughtUp = true;
+        directionLocked = true;
+        markActiveAxis();
+        return true;
+    };
+
+    try { initialButton.setPointerCapture(pointerId); } catch (_) { }
+
+    const applyResize = (position) => {
+        if (!position || !lockDirection(position)) return;
+        const isActiveCol = activeKind === 'col';
+        const rawScreenDelta = isActiveCol
+            ? position.clientX - startClientX
+            : position.clientY - startClientY;
+        if (!hasPassedActivation) {
+            if (Math.abs(rawScreenDelta) < CANVAS_TABLE_RESIZE_DRAG_ACTIVATION_SCREEN_PX) return;
+            hasPassedActivation = true;
+        }
+        const isNewSample = position !== lastInputPosition;
+        if (isNewSample) lastInputPosition = position;
+        const now = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
+        const getAlpha = (cutoff, dtSeconds) => {
+            const tau = 1 / (2 * Math.PI * cutoff);
+            return 1 / (1 + tau / dtSeconds);
+        };
+        if (!smoothingStartedAt) {
+            smoothingStartedAt = now;
+            lastInputTime = now;
+            smoothedScreenDelta = rawScreenDelta;
+            lastRawScreenDelta = rawScreenDelta;
+            smoothedDeltaVelocity = 0;
+        } else {
+            const elapsedSeconds = Math.max(1 / 240, Math.min(0.1, (now - smoothingStartedAt) / 1000));
+            smoothingStartedAt = now;
+            if (isNewSample) {
+                const sampleSeconds = Math.max(1 / 240, Math.min(0.1, (now - lastInputTime) / 1000));
+                lastInputTime = now;
+                const rawVelocity = (rawScreenDelta - lastRawScreenDelta) / sampleSeconds;
+                const derivativeAlpha = getAlpha(CANVAS_TABLE_RESIZE_DRAG_DERIVATIVE_CUTOFF_HZ, sampleSeconds);
+                smoothedDeltaVelocity += (rawVelocity - smoothedDeltaVelocity) * derivativeAlpha;
+                lastRawScreenDelta = rawScreenDelta;
+            }
+            const cutoff = CANVAS_TABLE_RESIZE_DRAG_MIN_CUTOFF_HZ
+                + CANVAS_TABLE_RESIZE_DRAG_CUTOFF_BETA * Math.abs(smoothedDeltaVelocity);
+            const alpha = getAlpha(cutoff, elapsedSeconds);
+            smoothedScreenDelta += (lastRawScreenDelta - smoothedScreenDelta) * alpha;
+        }
+        if (Math.abs(lastRawScreenDelta - smoothedScreenDelta) <= CANVAS_TABLE_RESIZE_DRAG_SETTLE_EPSILON_SCREEN_PX) {
+            smoothedScreenDelta = lastRawScreenDelta;
+            smoothedDeltaVelocity = 0;
+            smoothingCaughtUp = true;
+        } else {
+            smoothingCaughtUp = false;
+        }
+        let outputScreenDelta = smoothedScreenDelta;
+        if (!outputDirection) {
+            if (Math.abs(outputScreenDelta) > 0.01) {
+                outputDirection = Math.sign(outputScreenDelta);
+                outputExtremeDelta = outputScreenDelta;
+            }
+        } else {
+            const directedMovement = (outputScreenDelta - outputExtremeDelta) * outputDirection;
+            if (directedMovement >= 0) {
+                outputExtremeDelta = outputScreenDelta;
+            } else if (-directedMovement <= CANVAS_TABLE_RESIZE_DRAG_REVERSAL_HYSTERESIS_SCREEN_PX) {
+                outputScreenDelta = outputExtremeDelta;
+            } else {
+                outputDirection *= -1;
+                outputExtremeDelta = outputScreenDelta;
+            }
+        }
+        const screenStep = CANVAS_TABLE_RESIZE_DRAG_VALUE_STEP_SCREEN_PX;
+        const quantizedScreenDelta = Math.round(outputScreenDelta / screenStep) * screenStep;
+        const delta = quantizedScreenDelta / scale;
+        const layoutStep = screenStep / scale;
+        if (!didApplyResize && delta === 0) return;
+        const minValue = isActiveCol ? CANVAS_TABLE_RESIZE_MIN_COL_WIDTH : CANVAS_TABLE_RESIZE_MIN_ROW_HEIGHT;
+        const maxValue = isActiveCol ? CANVAS_TABLE_RESIZE_MAX_COL_WIDTH : CANVAS_TABLE_RESIZE_MAX_ROW_HEIGHT;
+        const nextValue = Math.max(minValue, Math.min(maxValue, startValue + delta));
+        if (Math.abs(nextValue - lastAppliedValue) < layoutStep * 0.5) return;
+        lastAppliedValue = nextValue;
+        __applyCanvasTableDimensionStep(session, activeKind, activeIndex, originalWidths, originalHeights, delta);
+        didApplyResize = true;
+    };
+
+    const scheduleResize = () => {
+        frame = 0;
+        if (latestPosition) applyResize(latestPosition);
+        if (!finished && hasPassedActivation && !smoothingCaughtUp) {
+            const win = root.defaultView || window;
+            frame = win.requestAnimationFrame(scheduleResize);
+        }
+    };
+
+    const onPointerMove = (moveEvent) => {
+        if (moveEvent.pointerId !== pointerId) return;
+        latestPosition = { clientX: moveEvent.clientX, clientY: moveEvent.clientY };
+        const win = root.defaultView || window;
+        if (!frame) frame = win.requestAnimationFrame(scheduleResize);
+        moveEvent.preventDefault();
+        moveEvent.stopPropagation();
+    };
+
+    const cleanupListeners = () => {
+        root.removeEventListener('pointermove', onPointerMove, true);
+        root.removeEventListener('pointerup', onPointerUp, true);
+        root.removeEventListener('pointercancel', onPointerCancel, true);
+        root.removeEventListener('keydown', onKeyDown, true);
+        if (root.defaultView) root.defaultView.removeEventListener('blur', onBlur);
+    };
+
+    let clickSuppressionTimer = 0;
+    const removeClickSuppression = () => {
+        root.removeEventListener('click', suppressClick, true);
+        if (clickSuppressionTimer) {
+            const win = root.defaultView || window;
+            win.clearTimeout(clickSuppressionTimer);
+            clickSuppressionTimer = 0;
+        }
+    };
+    const suppressClick = (clickEvent) => {
+        removeClickSuppression();
+        clickEvent.preventDefault();
+        clickEvent.stopPropagation();
+        if (typeof clickEvent.stopImmediatePropagation === 'function') clickEvent.stopImmediatePropagation();
+    };
+    const armClickSuppression = () => {
+        const win = root.defaultView || window;
+        root.addEventListener('click', suppressClick, true);
+        clickSuppressionTimer = win.setTimeout(removeClickSuppression, 0);
+    };
+
+    const finish = (finishEvent, cancelled) => {
+        if (finished) return;
+        if (finishEvent && finishEvent.pointerId !== undefined && finishEvent.pointerId !== pointerId) return;
+        finished = true;
+        cleanupListeners();
+        const win = root.defaultView || window;
+        if (frame) {
+            win.cancelAnimationFrame(frame);
+            frame = 0;
+        }
+        if (cancelled) {
+            session.widths = originalWidths;
+            session.heights = originalHeights;
+            session.tableWidth = originalWidths.reduce((sum, value) => sum + value, 0);
+            session.tableWidthRatio = originalTableWidthRatio;
+            session.hasCustomLayout = originalHasCustomLayout;
+            session.hasCustomWidths = originalHasCustomWidths;
+            session.hasCustomHeights = originalHasCustomHeights;
+            __rewriteCanvasTableResizeRuntimeStyles();
+        } else if (didApplyResize) {
+            const finalValue = activeKind === 'col' ? session.widths[activeIndex] : session.heights[activeIndex];
+            __commitCanvasTableResizeLayout(session, {
+                kind: activeKind,
+                index: activeIndex,
+                delta: Number.isFinite(finalValue) ? finalValue - startValue : 0,
+                sourceTableWidth: originalTableWidth
+            });
+            __announceCanvasTableResize(session, activeKind, activeIndex, finalValue);
+        }
+        session.isDragging = false;
+        (session.handleElements || []).forEach((entry) => {
+            if (entry && entry.element) entry.element.classList.remove('is-dragging');
+        });
+        __scheduleCanvasTableResizeOverlayUpdate(session, true);
+        __updateCanvasTableResizePointerFeedback(session, null);
+        armClickSuppression();
+        if (finishEvent) {
+            finishEvent.preventDefault();
+            finishEvent.stopPropagation();
+        }
+    };
+
+    const onPointerUp = (upEvent) => finish(upEvent, false);
+    const onPointerCancel = (cancelEvent) => finish(cancelEvent, true);
+    const onKeyDown = (keyEvent) => {
+        if (keyEvent.key !== 'Escape') return;
+        keyEvent.preventDefault();
+        keyEvent.stopPropagation();
+        finish(null, true);
+    };
+    const onBlur = () => finish(null, true);
+    root.addEventListener('pointermove', onPointerMove, true);
+    root.addEventListener('pointerup', onPointerUp, true);
+    root.addEventListener('pointercancel', onPointerCancel, true);
+    root.addEventListener('keydown', onKeyDown, true);
+    if (root.defaultView) root.defaultView.addEventListener('blur', onBlur);
+    return true;
+}
+
+function __bindCanvasTableResizeHandle(session, button, kind, index) {
+    const isCol = kind === 'col';
+    button.addEventListener('click', (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+    });
+    button.addEventListener('pointerdown', (event) => {
+        if (event.__canvasTableResizeHandled) return;
+        const candidates = __getCanvasTableResizeBoundaryCandidates(session, event);
+        const hit = __resolveCanvasTableResizeBoundary(session, candidates) || { kind, index, ambiguous: false };
+        __startCanvasTableResizeDrag(session, button, hit.kind, hit.index, event, hit);
+    });
+    button.addEventListener('keydown', (event) => {
+        const positiveKey = isCol ? 'ArrowRight' : 'ArrowDown';
+        const negativeKey = isCol ? 'ArrowLeft' : 'ArrowUp';
+        if (event.key !== positiveKey && event.key !== negativeKey) return;
+        if (!__ensureCanvasTableResizeCustomLayout(session)) return;
+        event.preventDefault();
+        event.stopPropagation();
+        const step = event.shiftKey ? 1 : 10;
+        const delta = event.key === positiveKey ? step : -step;
+        const startValue = isCol ? session.widths[index] : session.heights[index];
+        const sourceTableWidth = session.tableWidth;
+        const finalValue = __applyCanvasTableDimensionStep(session, kind, index, session.widths, session.heights, delta);
+        __commitCanvasTableResizeLayout(session, {
+            kind,
+            index,
+            delta: Number.isFinite(finalValue) ? finalValue - startValue : 0,
+            sourceTableWidth
+        });
+        __announceCanvasTableResize(session, kind, index, finalValue);
+    });
+}
+
+function __rebuildCanvasTableResizeHandles(session) {
+    if (!session || !session.overlay) return;
+    const geometry = __measureCanvasTableGeometry(session.table);
+    if (!geometry) return;
+    session.geometry = geometry;
+    session.handleCounts = { colCount: geometry.colCount, rowCount: geometry.rowCount };
+    session.handleElements = [];
+    session.overlay.textContent = '';
+    const text = __getCanvasTableResizeText();
+    for (let index = 0; index < geometry.colCount; index += 1) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = index === geometry.colCount - 1
+            ? 'canvas-table-resize-handle canvas-table-resize-handle-col is-end-edge'
+            : 'canvas-table-resize-handle canvas-table-resize-handle-col';
+        button.title = text.colTitle;
+        button.setAttribute('aria-label', text.colLabel(index));
+        __bindCanvasTableResizeHandle(session, button, 'col', index);
+        session.overlay.appendChild(button);
+        session.handleElements.push({ kind: 'col', index, element: button });
+    }
+    for (let index = 0; index < geometry.rowCount; index += 1) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = index === geometry.rowCount - 1
+            ? 'canvas-table-resize-handle canvas-table-resize-handle-row is-end-edge'
+            : 'canvas-table-resize-handle canvas-table-resize-handle-row';
+        button.title = text.rowTitle;
+        button.setAttribute('aria-label', text.rowLabel(index));
+        __bindCanvasTableResizeHandle(session, button, 'row', index);
+        session.overlay.appendChild(button);
+        session.handleElements.push({ kind: 'row', index, element: button });
+    }
+    const liveRegion = document.createElement('div');
+    liveRegion.className = 'canvas-table-resize-live';
+    liveRegion.setAttribute('aria-live', 'polite');
+    session.overlay.appendChild(liveRegion);
+    session.liveRegion = liveRegion;
+}
+
+function __updateCanvasTableResizeOverlay(session) {
+    if (!session || !session.overlay || !session.table || !session.table.isConnected) return;
+    const table = session.table;
+    const geometry = __measureCanvasTableGeometry(table);
+    if (!geometry) return;
+    const counts = session.handleCounts || {};
+    if (counts.colCount !== geometry.colCount || counts.rowCount !== geometry.rowCount) {
+        __rebuildCanvasTableResizeHandles(session);
+    }
+    session.geometry = geometry;
+    session.scale = geometry.scale;
+    const nextOverlayBox = {
+        left: table.offsetLeft || 0,
+        top: table.offsetTop || 0,
+        width: table.offsetWidth || geometry.tableWidth || 0,
+        height: table.offsetHeight || 0
+    };
+    const previousOverlayBox = session.overlayBox || {};
+    if (previousOverlayBox.left !== nextOverlayBox.left) session.overlay.style.left = `${nextOverlayBox.left}px`;
+    if (previousOverlayBox.top !== nextOverlayBox.top) session.overlay.style.top = `${nextOverlayBox.top}px`;
+    if (previousOverlayBox.width !== nextOverlayBox.width) session.overlay.style.width = `${nextOverlayBox.width}px`;
+    if (previousOverlayBox.height !== nextOverlayBox.height) session.overlay.style.height = `${nextOverlayBox.height}px`;
+    session.overlayBox = nextOverlayBox;
+    (session.handleElements || []).forEach((entry) => {
+        if (!entry || !entry.element) return;
+        const position = entry.kind === 'col'
+            ? geometry.columnPositions[entry.index]
+            : geometry.rowPositions[entry.index];
+        if (!Number.isFinite(position)) return;
+        const roundedPosition = Math.round(position * 100) / 100;
+        if (entry.renderedPosition === roundedPosition) return;
+        entry.renderedPosition = roundedPosition;
+        if (entry.kind === 'col') entry.element.style.left = `${roundedPosition}px`;
+        else entry.element.style.top = `${roundedPosition}px`;
+    });
+}
+
+function __getCanvasTableResizeBoundaryCandidates(session, event, slopScreenPx = CANVAS_TABLE_RESIZE_HIT_SLOP_SCREEN_PX) {
+    if (!session || !session.table || !event) return null;
+    const host = session.options.host || session.table.parentElement;
+    if (host && typeof host.getBoundingClientRect === 'function') {
+        const hostRect = host.getBoundingClientRect();
+        const hasVScrollbar = (host.offsetWidth - host.clientWidth) > 2;
+        const hasHScrollbar = (host.offsetHeight - host.clientHeight) > 2;
+        if (hasVScrollbar || hasHScrollbar) {
+            const scaleX = host.offsetWidth ? (hostRect.width / host.offsetWidth) : (session.scale || 1);
+            const scaleY = host.offsetHeight ? (hostRect.height / host.offsetHeight) : (session.scale || 1);
+            const clientLeft = hostRect.left + (host.clientLeft || 0) * scaleX;
+            const clientTop = hostRect.top + (host.clientTop || 0) * scaleY;
+            const clientRight = clientLeft + (host.clientWidth || host.offsetWidth) * scaleX;
+            const clientBottom = clientTop + (host.clientHeight || host.offsetHeight) * scaleY;
+            if (hasVScrollbar && ((event.clientX > clientRight && event.clientX <= hostRect.right) || (event.clientX >= hostRect.left && event.clientX < clientLeft))) {
+                return null;
+            }
+            if (hasHScrollbar && ((event.clientY > clientBottom && event.clientY <= hostRect.bottom) || (event.clientY >= hostRect.top && event.clientY < clientTop))) {
+                return null;
+            }
+        }
+    }
+    const geometry = session.geometry || __measureCanvasTableGeometry(session.table);
+    if (!geometry) return null;
+    const scale = geometry.scale || __getCanvasTableScale(session.table) || 1;
+    const rect = session.table.getBoundingClientRect();
+    const x = (event.clientX - rect.left) / scale;
+    const y = (event.clientY - rect.top) / scale;
+    const width = rect.width / scale;
+    const height = rect.height / scale;
+    const slop = slopScreenPx / scale;
+    if (x < -slop || y < -slop || x > width + slop || y > height + slop) return null;
+    const findNearest = (positions, coordinate) => {
+        let nearest = null;
+        (positions || []).forEach((position, index) => {
+            if (!Number.isFinite(position)) return;
+            const distance = Math.abs(coordinate - position) * scale;
+            if (distance > slopScreenPx) return;
+            if (!nearest || distance < nearest.distance) {
+                nearest = { index, position, distance };
+            }
+        });
+        return nearest;
+    };
+    const col = findNearest(geometry.columnPositions, x);
+    const row = findNearest(geometry.rowPositions, y);
+    if (!col && !row) return null;
+    return { x, y, width, height, scale, col, row };
+}
+
+function __resolveCanvasTableResizeBoundary(session, candidates) {
+    if (!candidates || (!candidates.col && !candidates.row)) return null;
+    const col = candidates.col;
+    const row = candidates.row;
+    let kind = null;
+    let selected = null;
+    let ambiguous = false;
+    if (col && row) {
+        const difference = Math.abs(col.distance - row.distance);
+        ambiguous = difference <= CANVAS_TABLE_RESIZE_BOUNDARY_SWITCH_HYSTERESIS_PX;
+        kind = col.distance <= row.distance ? 'col' : 'row';
+        const previous = session && session.pointerBoundary;
+        if (previous && previous.kind === 'col' && col.index === previous.index
+            && col.distance <= row.distance + CANVAS_TABLE_RESIZE_BOUNDARY_SWITCH_HYSTERESIS_PX) {
+            kind = 'col';
+        } else if (previous && previous.kind === 'row' && row.index === previous.index
+            && row.distance <= col.distance + CANVAS_TABLE_RESIZE_BOUNDARY_SWITCH_HYSTERESIS_PX) {
+            kind = 'row';
+        }
+        selected = kind === 'col' ? col : row;
+    } else if (col) {
+        kind = 'col';
+        selected = col;
+    } else {
+        kind = 'row';
+        selected = row;
+    }
+    if (!selected) return null;
+    return {
+        kind,
+        index: selected.index,
+        position: selected.position,
+        distance: selected.distance,
+        col,
+        row,
+        ambiguous: !!(col && row && ambiguous),
+        x: candidates.x,
+        y: candidates.y,
+        scale: candidates.scale
+    };
+}
+
+function __updateCanvasTableResizePointerFeedback(session, hit) {
+    if (!session || !session.overlay) return;
+    session.pointerBoundary = hit ? { kind: hit.kind, index: hit.index } : null;
+    __setCanvasTableResizeCursorMode(session, hit ? hit.kind : null);
+    (session.handleElements || []).forEach((entry) => {
+        if (!entry || !entry.element) return;
+        entry.element.classList.toggle('is-hovering', !!(hit && entry.kind === hit.kind && entry.index === hit.index));
+    });
+}
+
+function __destroyCanvasTableResizeOverlay(session) {
+    if (!session) return;
+    if (session.updateFrame) {
+        const win = session.table && session.table.ownerDocument ? session.table.ownerDocument.defaultView : window;
+        win.cancelAnimationFrame(session.updateFrame);
+        session.updateFrame = 0;
+    }
+    if (session.resizeObserver) {
+        try { session.resizeObserver.disconnect(); } catch (_) { }
+        session.resizeObserver = null;
+    }
+    if (session.hostInteractionCleanup) {
+        try { session.hostInteractionCleanup(); } catch (_) { }
+        session.hostInteractionCleanup = null;
+    }
+    if (session.overlay) {
+        try { session.overlay.remove(); } catch (_) { }
+        session.overlay = null;
+    }
+    const host = session.options && session.options.host ? session.options.host : (session.table && session.table.parentElement);
+    if (host && host.classList) {
+        host.classList.remove('canvas-table-resize-cursor-col');
+        host.classList.remove('canvas-table-resize-cursor-row');
+    }
+    session.pointerBoundary = null;
+    session.liveRegion = null;
+    session.handleElements = [];
+    session.handleCounts = null;
+}
+
+function __createCanvasTableResizeOverlay(session) {
+    if (!session || !session.table) return null;
+    const host = session.options.host || session.table.parentElement;
+    if (!host) return null;
+    __destroyCanvasTableResizeOverlay(session);
+    const overlay = document.createElement('div');
+    overlay.className = 'canvas-table-resize-overlay';
+    host.appendChild(overlay);
+    session.overlay = overlay;
+    __rebuildCanvasTableResizeHandles(session);
+    __updateCanvasTableResizeOverlay(session);
+    if (typeof ResizeObserver !== 'undefined') {
+        session.resizeObserver = new ResizeObserver(() => {
+            if (!session.isDragging) __scheduleCanvasTableResizeOverlayUpdate(session);
+        });
+        try { session.resizeObserver.observe(session.table); } catch (_) { }
+    }
+    const onHostPointerMove = (event) => {
+        if (session.isDragging) return;
+        const candidates = __getCanvasTableResizeBoundaryCandidates(session, event);
+        const hit = __resolveCanvasTableResizeBoundary(session, candidates);
+        __updateCanvasTableResizePointerFeedback(session, hit);
+    };
+    const onHostPointerDown = (event) => {
+        if (event.button !== 0) return;
+        const candidates = __getCanvasTableResizeBoundaryCandidates(session, event);
+        const hit = __resolveCanvasTableResizeBoundary(session, candidates);
+        if (!hit) return;
+        const button = __findCanvasTableResizeHandle(session, hit.kind, hit.index);
+        if (!button) return;
+        __updateCanvasTableResizePointerFeedback(session, hit);
+        __startCanvasTableResizeDrag(session, button, hit.kind, hit.index, event, hit);
+    };
+    const onHostPointerLeave = () => {
+        if (!session.isDragging) __updateCanvasTableResizePointerFeedback(session, null);
+    };
+    host.addEventListener('pointermove', onHostPointerMove, { passive: true });
+    host.addEventListener('pointerdown', onHostPointerDown, true);
+    host.addEventListener('pointerleave', onHostPointerLeave);
+    session.hostInteractionCleanup = () => {
+        host.removeEventListener('pointermove', onHostPointerMove);
+        host.removeEventListener('pointerdown', onHostPointerDown, true);
+        host.removeEventListener('pointerleave', onHostPointerLeave);
+    };
+    return overlay;
+}
+
+function __setCanvasTableResizeActive(session, active) {
+    if (!session) return;
+    session.active = !!active;
+    if (session.active) {
+        __createCanvasTableResizeOverlay(session);
+    } else {
+        __destroyCanvasTableResizeOverlay(session);
+    }
+}
+
+function __getOrCreateCanvasTableResizeSession(table, options = {}) {
+    if (!table) return null;
+    let session = table.__canvasTableResizeSession || null;
+    if (session && session.table === table) {
+        session.options = Object.assign({}, session.options || {}, options || {});
+        return session;
+    }
+    canvasTableResizeSequence += 1;
+    const id = `ctrs${canvasTableResizeSequence}`;
+    table.setAttribute('data-canvas-table-resize-id', id);
+    session = {
+        id,
+        table,
+        options: Object.assign({}, options || {}),
+        widths: [],
+        heights: [],
+        tableWidth: 0,
+        tableWidthRatio: 1,
+        hasCustomLayout: false,
+        hasCustomWidths: false,
+        hasCustomHeights: false,
+        active: false,
+        overlay: null,
+        liveRegion: null,
+        handleElements: [],
+        handleCounts: null,
+        updateFrame: 0,
+        resizeObserver: null,
+        hostInteractionCleanup: null,
+        isDragging: false,
+        pointerBoundary: null,
+        geometry: null,
+        scale: 1
+    };
+    table.__canvasTableResizeSession = session;
+    canvasTableResizeRegistry.set(id, session);
+    if (options.initialLayout) {
+        __applyCanvasTableResizeLayoutToSession(session, options.initialLayout);
+    }
+    return session;
+}
+
+function __enableCanvasTableTemporaryResize(target, options = {}) {
+    const table = target && target.tagName === 'TABLE'
+        ? target
+        : (target && typeof target.querySelector === 'function' ? target.querySelector('table') : null);
+    if (!table) return null;
+    const session = __getOrCreateCanvasTableResizeSession(table, options);
+    if (!session) return null;
+    __setCanvasTableResizeActive(session, true);
+    return session;
+}
+
+function __disableCanvasTableTemporaryResize(target) {
+    const table = target && target.tagName === 'TABLE'
+        ? target
+        : (target && typeof target.querySelector === 'function' ? target.querySelector('table') : null);
+    const session = table && table.__canvasTableResizeSession;
+    if (session) __setCanvasTableResizeActive(session, false);
+}
+
+function __stripCanvasTableResizeArtifacts(table) {
+    if (!table) return;
+    try { table.removeAttribute('data-canvas-table-resize-id'); } catch (_) { }
+    try { delete table.__canvasTableResizeSession; } catch (_) { table.__canvasTableResizeSession = null; }
+    table.querySelectorAll('colgroup[data-canvas-table-resize-colgroup]').forEach((colgroup) => {
+        colgroup.remove();
+    });
+    table.querySelectorAll('[data-canvas-table-resize-row]').forEach((row) => {
+        row.removeAttribute('data-canvas-table-resize-row');
+    });
+}
+
 let activeSelectedDiagram = null;
 let activeLightboxOverlay = null;
 if (typeof window !== 'undefined') {
@@ -19667,6 +20811,7 @@ function __deselectCanvasMermaidDiagram(wrapper) {
     const active = typeof window !== 'undefined' ? window.__canvasActiveSelectedDiagram : activeSelectedDiagram;
     const target = wrapper || active;
     if (target) {
+        try { __disableCanvasTableTemporaryResize(target); } catch (_) { }
         target.classList.remove('pele-selected');
         const toolbar = target.querySelector('.pele-diagram-toolbar');
         if (toolbar) toolbar.remove();
@@ -19774,6 +20919,10 @@ function __selectCanvasMermaidDiagram(wrapper) {
     toolbar.appendChild(closeBtn);
 
     wrapper.appendChild(toolbar);
+
+    if (isMdTable) {
+        try { __enableCanvasTableTemporaryResize(wrapper); } catch (_) { }
+    }
 }
 
 function __focusTiptapMermaidCodeBlock(inst, target) {
@@ -19985,11 +21134,15 @@ function __updateCanvasMermaidLightboxHint(overlay) {
     const zoomKey = (typeof canvasShortcuts !== 'undefined' && (canvasShortcuts.ctrlKey || canvasShortcuts.ctrl)) || 'Control';
     const showShiftScroll = zoomKey !== 'Shift';
 
+    const isTableLightbox = !!overlay.querySelector('.pele-lightbox-table-sheet table.pele-lightbox-cloned-table');
     const rows = isZh
         ? [
             ['缩放', `${zoomKeyName} + 滚轮 / 双指捏合`],
             ['平移', '按住拖动 / 滚轮'],
             ...(showShiftScroll ? [['水平滚动', 'Shift + 滚轮']] : []),
+            ...(isTableLightbox ? [
+                ['表格尺寸状态', '临时预览，不会保存']
+            ] : []),
             ['自适应', '双击'],
             ['退出', 'Esc']
         ]
@@ -19997,6 +21150,9 @@ function __updateCanvasMermaidLightboxHint(overlay) {
             ['Zoom', `${zoomKeyName} + Wheel / Pinch`],
             ['Pan', 'Hold & drag / Wheel'],
             ...(showShiftScroll ? [['Horizontal scroll', 'Shift + Wheel']] : []),
+            ...(isTableLightbox ? [
+                ['Table size state', 'Temporary preview; not saved']
+            ] : []),
             ['Fit', 'Double-click'],
             ['Exit', 'Esc']
         ];
@@ -20129,6 +21285,7 @@ function __openCanvasMermaidLightbox(wrapper, options = {}) {
 
     let sheetTotalW = 896;
     let sheetTotalH = 672;
+    let lightboxTableResizeConfig = null;
 
     if (isInfo) {
         sheet.classList.add('canvas-info-lightbox-sheet');
@@ -20177,6 +21334,9 @@ function __openCanvasMermaidLightbox(wrapper, options = {}) {
         sheetTotalW = svgW + 96;
         sheetTotalH = svgH + 72;
     } else if (table) {
+        const sourceTableResizeLayout = typeof __exportCanvasTableTemporaryLayout === 'function'
+            ? __exportCanvasTableTemporaryLayout(table)
+            : null;
         const clonedTable = table.cloneNode(true);
         clonedTable.classList.add('pele-lightbox-cloned-table');
         clonedTable.removeAttribute('style');
@@ -20186,12 +21346,25 @@ function __openCanvasMermaidLightbox(wrapper, options = {}) {
             if (cell.style && cell.style.width) cell.style.width = '';
             if (cell.style && cell.style.minWidth) cell.style.minWidth = '';
         });
+        if (typeof __stripCanvasTableResizeArtifacts === 'function') {
+            __stripCanvasTableResizeArtifacts(clonedTable);
+        } else {
+            try { clonedTable.removeAttribute('data-canvas-table-resize-id'); } catch (_) { }
+            clonedTable.querySelectorAll('[data-canvas-table-resize-row]').forEach((row) => {
+                try { row.removeAttribute('data-canvas-table-resize-row'); } catch (_) { }
+            });
+        }
         clonedTable.querySelectorAll('a[href]').forEach((a) => {
             a.setAttribute('target', '_blank');
             a.setAttribute('rel', 'noopener noreferrer');
         });
         sheet.appendChild(clonedTable);
         content.appendChild(sheet);
+        lightboxTableResizeConfig = {
+            clonedTable,
+            sourceTableResizeLayout,
+            sourceTable: table
+        };
         // 初始占位，实际尺寸会在 overlay 激活后由 refreshTableSheetBounds 动态读取真实渲染宽高
         sheetTotalW = Math.max(640, (table.scrollWidth || table.offsetWidth || 720) + 64);
         sheetTotalH = Math.max(240, (table.scrollHeight || table.offsetHeight || 360) + 56);
@@ -20774,6 +21947,17 @@ function __openCanvasMermaidLightbox(wrapper, options = {}) {
         } catch (_) { }
     }
     overlay.classList.add('active');
+    if (lightboxTableResizeConfig && lightboxTableResizeConfig.clonedTable) {
+        try {
+            __enableCanvasTableTemporaryResize(lightboxTableResizeConfig.clonedTable, {
+                host: sheet,
+                initialLayout: lightboxTableResizeConfig.sourceTableResizeLayout,
+                mirrorTable: lightboxTableResizeConfig.sourceTable,
+                inlineTableWidth: true,
+                onLayoutChanged: () => refreshTableSheetBounds()
+            });
+        } catch (_) { }
+    }
     __updateCanvasMermaidLightboxHint(overlay);
 
     sheet.setAttribute('draggable', 'false');
@@ -21294,7 +22478,13 @@ function __openCanvasMermaidLightbox(wrapper, options = {}) {
         overlay.classList.remove('active');
         try { if (typeof overlay.hidePopover === 'function' && overlay.matches(':popover-open')) overlay.hidePopover(); } catch (_) { }
         if (isInfo && typeof options.onClose === 'function') options.onClose(sheet, overlay);
+        try {
+            content.querySelectorAll('table[data-canvas-table-resize-id]').forEach((tableEl) => {
+                __disableCanvasTableTemporaryResize(tableEl);
+            });
+        } catch (_) { }
         content.innerHTML = '';
+        try { __rewriteCanvasTableResizeRuntimeStyles(); } catch (_) { }
         if (overlay.__cleanupListeners) {
             overlay.__cleanupListeners();
             overlay.__cleanupListeners = null;

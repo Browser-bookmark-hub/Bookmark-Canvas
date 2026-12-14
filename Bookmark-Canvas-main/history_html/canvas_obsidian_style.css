@@ -5757,6 +5757,7 @@ html.side-panel-mode .perf-tri-state button {
 }
 
 .canvas-mermaid-lightbox-content .pele-lightbox-table-sheet {
+    position: relative;
     display: block !important;
     width: max-content !important;
     min-width: 640px !important;
@@ -5885,6 +5886,146 @@ html.side-panel-mode .perf-tri-state button {
 .canvas-mermaid-lightbox-hint-keys {
     text-align: right;
     white-space: nowrap;
+}
+
+
+.canvas-md-table-scroll {
+    position: relative;
+}
+
+.canvas-table-resize-overlay {
+    position: absolute;
+    z-index: 30;
+    pointer-events: none;
+    overflow: hidden;
+}
+
+.canvas-table-resize-handle {
+    position: absolute;
+    z-index: 31;
+    padding: 0;
+    border: 0;
+    border-radius: 4px;
+    background: transparent;
+    pointer-events: none;
+    opacity: 0.72;
+    -webkit-user-select: none;
+    user-select: none;
+}
+
+.canvas-table-resize-handle-col {
+    top: 0;
+    width: 14px;
+    height: 100%;
+    min-height: 24px;
+    cursor: col-resize;
+    transform: translateX(-50%);
+}
+
+.canvas-table-resize-handle-row {
+    left: 0;
+    width: 100%;
+    height: 14px;
+    min-width: 24px;
+    cursor: row-resize;
+    transform: translateY(-50%);
+}
+
+.canvas-table-resize-handle-col.is-end-edge {
+    transform: translateX(-100%);
+}
+
+.canvas-table-resize-handle-row.is-end-edge {
+    transform: translateY(-100%);
+}
+
+.canvas-table-resize-handle::after {
+    content: '';
+    position: absolute;
+    border-radius: 2px;
+    background: var(--accent-primary, #1877f2);
+    opacity: 0;
+    transition: opacity 0.12s ease, background-color 0.12s ease;
+}
+
+.canvas-table-resize-handle-col::after {
+    top: 0;
+    bottom: 0;
+    left: 50%;
+    width: 2px;
+    transform: translateX(-50%);
+}
+
+.canvas-table-resize-handle-col.is-end-edge::after {
+    left: auto;
+    right: 0;
+    transform: none;
+}
+
+.canvas-table-resize-handle-row::after {
+    left: 0;
+    right: 0;
+    top: 50%;
+    height: 2px;
+    transform: translateY(-50%);
+}
+
+.canvas-table-resize-handle-row.is-end-edge::after {
+    top: auto;
+    bottom: 0;
+    transform: none;
+}
+
+.canvas-table-resize-handle.is-hovering,
+.canvas-table-resize-handle.is-dragging,
+.canvas-table-resize-handle:focus-visible {
+    opacity: 1;
+}
+
+.canvas-table-resize-handle.is-hovering::after,
+.canvas-table-resize-handle.is-dragging::after,
+.canvas-table-resize-handle:focus-visible::after {
+    opacity: 0.95;
+}
+
+.canvas-mermaid-lightbox-content .pele-lightbox-table-sheet.canvas-table-resize-cursor-col,
+.canvas-table-resize-cursor-col,
+.canvas-table-resize-cursor-col * {
+    cursor: col-resize !important;
+}
+
+.canvas-mermaid-lightbox-content .pele-lightbox-table-sheet.canvas-table-resize-cursor-row,
+.canvas-table-resize-cursor-row,
+.canvas-table-resize-cursor-row * {
+    cursor: row-resize !important;
+}
+
+.canvas-table-resize-handle:focus,
+.canvas-table-resize-handle:focus-visible {
+    outline: none;
+    box-shadow: none;
+}
+
+.canvas-table-resize-live {
+    position: absolute;
+    clip-path: inset(50%);
+    overflow: hidden;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    padding: 0;
+    border: 0;
+    white-space: nowrap;
+}
+
+@media (pointer: coarse) {
+    .canvas-table-resize-handle-col {
+        width: 18px;
+    }
+
+    .canvas-table-resize-handle-row {
+        height: 18px;
+    }
 }
 
 /* Mermaid / Markdown 表格编辑态实时预览：光标不在块内时隐藏源码、原位显示预览；点击保持选中，双击/编辑/方向键进入编辑 */
