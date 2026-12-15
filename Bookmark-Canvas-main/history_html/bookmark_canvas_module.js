@@ -30107,50 +30107,285 @@ function setupCanvasEventListeners() {
 
     // 空白画布双击：创建 Obsidian Canvas 风格的“空白栏目”（纯 Markdown 文本卡片）
     const workspace = document.getElementById('canvasWorkspace');
-    if (workspace) {
+    if (workspace && workspace.dataset.canvasBlankInteractionBound !== 'true') {
+        workspace.dataset.canvasBlankInteractionBound = 'true';
+
+        const CANVAS_UI_OVERLAY_SELECTOR = [
+            'dialog[open]',
+            '.modal',
+            '.canvas-manage-modal',
+            '.canvas-help-modal',
+            '.canvas-mermaid-lightbox-overlay',
+            '.canvas-info-lightbox-overlay',
+            '#bookmark-context-menu',
+            '#bookmark-context-submenu',
+            '#bookmark-open-focus-submenu',
+            '#bookmark-tab-placement-submenu',
+            '.bookmark-context-menu',
+            '.context-menu',
+            '#settingsMenu',
+            '#quickAddMenu',
+            '#fullscreenHistoryPanel',
+            '#searchResultsPanel.visible',
+            '#clickToClearConfirmPopup',
+            '.tag-popover',
+            '.md-color-popover.open',
+            '.md-heading-popover.open',
+            '.md-list-popover.open',
+            '.md-align-popover.open',
+            '.md-direction-popover.open',
+            '.card-group-color-popover.open',
+            '.card-group-delete-popover.open',
+            '.canvas-pin-popover.open',
+            '.temp-group-context-color-popover',
+            '.perf-help-popover.show',
+            '.manual-selector-overlay',
+            '.import-dialog',
+            '.canvas-modal-backdrop'
+        ].join(', ');
+
+        const __getTargetElement = (rawTarget) => {
+            if (!rawTarget) return null;
+            return rawTarget.nodeType === Node.ELEMENT_NODE
+                ? rawTarget
+                : (rawTarget.parentElement || null);
+        };
+
+        const __isCanvasBlankSurfaceTarget = (el) => {
+            if (!el || el.nodeType !== Node.ELEMENT_NODE) return false;
+            const canvasContent = document.getElementById('canvasContent');
+            return el === workspace || (!!canvasContent && el === canvasContent);
+        };
+
+        const __isOverlayElVisible = (el) => {
+            if (!el || el.nodeType !== Node.ELEMENT_NODE || !el.isConnected) return false;
+            if (el.hasAttribute('hidden')) return false;
+            if (el.tagName === 'DIALOG' && !el.hasAttribute('open')) return false;
+            const style = window.getComputedStyle(el);
+            if (!style || style.display === 'none' || style.visibility === 'hidden' || style.pointerEvents === 'none') {
+                return false;
+            }
+            const rect = el.getBoundingClientRect();
+            return rect.width > 0 && rect.height > 0;
+        };
+
+        const __hasOpenCanvasUiOverlay = () => {
+            const candidates = document.querySelectorAll(CANVAS_UI_OVERLAY_SELECTOR);
+            for (let i = 0; i < candidates.length; i++) {
+                if (__isOverlayElVisible(candidates[i])) return true;
+            }
+            return false;
+        };
+
+        const __isBlankCanvasCreationBlockedByMode = () => {
+            if (typeof clickToClearModeActive !== 'undefined' && clickToClearModeActive) return true;
+            if (CanvasState.isConnecting || workspace.classList.contains('connecting')) return true;
+            if (CanvasState.isPanning || CanvasState.isSpacePressed || CanvasState.isCtrlPressed) return true;
+            if (CanvasState.dragState && CanvasState.dragState.isDragging) return true;
+            if (CanvasState.sectionCtrlMode && (CanvasState.sectionCtrlMode.active || (CanvasState.sectionCtrlMode.resize && CanvasState.sectionCtrlMode.resize.active))) return true;
+            if (typeof __isCanvasNodeMaximizedActive === 'function' && __isCanvasNodeMaximizedActive()) return true;
+            if (typeof window !== 'undefined' && window.pointerDragState && window.pointerDragState.isDragging) return true;
+            if (typeof window !== 'undefined' && window.__BCSLassoTempGroup && typeof window.__BCSLassoTempGroup.isDragging === 'function' && window.__BCSLassoTempGroup.isDragging()) return true;
+            if (workspace.classList.contains('is-dragging') || workspace.classList.contains('panning')) return true;
+            return false;
+        };
+
+        const __isClientPointInsideWorkspace = (clientX, clientY) => {
+            if (!Number.isFinite(clientX) || !Number.isFinite(clientY)) return false;
+            const rect = workspace.getBoundingClientRect();
+            if (!rect || rect.width <= 0 || rect.height <= 0) return false;
+            return clientX >= rect.left && clientX <= rect.right && clientY >= rect.top && clientY <= rect.bottom;
+        };
+
+        const __isCanvasPointInsideAnyNodeOrChrome = (canvasX, canvasY, clientX, clientY) => {
+            const canvasContent = document.getElementById('canvasContent');
+            const scope = canvasContent || workspace;
+            if (scope) {
+                const blockedEls = scope.querySelectorAll(
+                    '.permanent-bookmark-section, .temp-canvas-node, .md-canvas-node:not(.card-group-canvas-node), .card-group-canvas-node.selected, .temp-group-mask, .temp-group-toolbar, #edge-toolbar'
+                );
+                for (let i = 0; i < blockedEls.length; i++) {
+                    const nodeEl = blockedEls[i];
+                    if (!nodeEl || !nodeEl.getBoundingClientRect) continue;
+                    const r = nodeEl.getBoundingClientRect();
+                    if (r.width > 0 && r.height > 0 &&
+                        clientX >= r.left && clientX <= r.right &&
+                        clientY >= r.top && clientY <= r.bottom) {
+                        return true;
+                    }
+                }
+            }
+            if (Array.isArray(CanvasState.tempSections)) {
+                for (let i = 0; i < CanvasState.tempSections.length; i++) {
+                    const sec = CanvasState.tempSections[i];
+                    if (!sec) continue;
+                    const x = Number(sec.x) || 0;
+                    const y = Number(sec.y) || 0;
+                    const w = Number(sec.width) || 0;
+                    const h = Number(sec.height) || 0;
+                    if (w > 0 && h > 0 && canvasX >= x && canvasX <= x + w && canvasY >= y && canvasY <= y + h) {
+                        return true;
+                    }
+                }
+            }
+            if (Array.isArray(CanvasState.mdNodes)) {
+                for (let i = 0; i < CanvasState.mdNodes.length; i++) {
+                    const node = CanvasState.mdNodes[i];
+                    if (!node || node.subtype === 'card-group') continue;
+                    const x = Number(node.x) || 0;
+                    const y = Number(node.y) || 0;
+                    const w = Number(node.width) || 0;
+                    const h = Number(node.height) || 0;
+                    if (w > 0 && h > 0 && canvasX >= x && canvasX <= x + w && canvasY >= y && canvasY <= y + h) {
+                        return true;
+                    }
+                }
+            }
+            return false;
+        };
+
+        let blankPointerDownState = null;
+        let lastValidBlankClick = null;
+        let blankClick2Validated = false;
+
+        const resetBlankDblClickTrackers = () => {
+            blankPointerDownState = null;
+            lastValidBlankClick = null;
+            blankClick2Validated = false;
+        };
+
+        window.addEventListener('mousedown', (e) => {
+            if (!e || e.button !== 0 || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) {
+                resetBlankDblClickTrackers();
+                return;
+            }
+            const target = __getTargetElement(e.target);
+            if (!target || !workspace.contains(target) || !__isClientPointInsideWorkspace(e.clientX, e.clientY)) {
+                resetBlankDblClickTrackers();
+                return;
+            }
+            if (__hasOpenCanvasUiOverlay() || __isBlankCanvasCreationBlockedByMode() || !__isCanvasBlankSurfaceTarget(target)) {
+                resetBlankDblClickTrackers();
+                return;
+            }
+            const elementAtPoint = document.elementFromPoint(e.clientX, e.clientY);
+            if (!__isCanvasBlankSurfaceTarget(elementAtPoint)) {
+                resetBlankDblClickTrackers();
+                return;
+            }
+            blankPointerDownState = { x: e.clientX, y: e.clientY, time: Date.now() };
+        }, true);
+
+        window.addEventListener('click', (e) => {
+            if (!e || e.button !== 0 || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) {
+                resetBlankDblClickTrackers();
+                return;
+            }
+            if (!blankPointerDownState) {
+                lastValidBlankClick = null;
+                blankClick2Validated = false;
+                return;
+            }
+            const downState = blankPointerDownState;
+            blankPointerDownState = null;
+            if (Math.hypot(e.clientX - downState.x, e.clientY - downState.y) > 6) {
+                lastValidBlankClick = null;
+                blankClick2Validated = false;
+                return;
+            }
+            const target = __getTargetElement(e.target);
+            if (!target || !workspace.contains(target) || !__isClientPointInsideWorkspace(e.clientX, e.clientY)) {
+                lastValidBlankClick = null;
+                blankClick2Validated = false;
+                return;
+            }
+            if (__hasOpenCanvasUiOverlay() || __isBlankCanvasCreationBlockedByMode() || !__isCanvasBlankSurfaceTarget(target)) {
+                lastValidBlankClick = null;
+                blankClick2Validated = false;
+                return;
+            }
+            const elementAtPoint = document.elementFromPoint(e.clientX, e.clientY);
+            if (!__isCanvasBlankSurfaceTarget(elementAtPoint)) {
+                lastValidBlankClick = null;
+                blankClick2Validated = false;
+                return;
+            }
+
+            const now = Date.now();
+            const isSecondBlankClick = !!(
+                lastValidBlankClick &&
+                (now - lastValidBlankClick.time) <= 750 &&
+                Math.hypot(e.clientX - lastValidBlankClick.x, e.clientY - lastValidBlankClick.y) <= 16
+            );
+            if (isSecondBlankClick) {
+                blankClick2Validated = true;
+            } else {
+                lastValidBlankClick = { x: e.clientX, y: e.clientY, time: now };
+                blankClick2Validated = false;
+            }
+        }, true);
+
+        window.addEventListener('blur', resetBlankDblClickTrackers, true);
+
         // 空白处单击：清除 Markdown 节点选中
         workspace.addEventListener('mousedown', (e) => {
-            const target = e.target;
-            // 在已有节点/永久栏目/滚动条/缩放控件内不清除
+            const target = __getTargetElement(e.target);
+            if (!target) return;
+            // 在已有节点/永久栏目/滚动条/缩放控件/弹窗浮层内不清除
             const inMd = !!target.closest('.md-canvas-node');
             const inCardGroup = !!target.closest('.card-group-canvas-node');
             const inTemp = !!target.closest('.temp-canvas-node');
             const inPermanent = !!target.closest('.permanent-bookmark-section');
-            const isUI = !!target.closest('.canvas-scrollbar, .canvas-zoom-indicator, .view-actions');
+            const isUI = !!target.closest('.canvas-scrollbar, .canvas-zoom-indicator, .view-actions, .canvas-manage-modal, .canvas-help-modal, .modal, .popover, .bookmark-context-menu, .context-menu, #edge-toolbar, .temp-group-mask, .temp-group-toolbar, .canvas-mermaid-lightbox-overlay, .canvas-info-lightbox-overlay');
             const isForm = !!target.closest('input, textarea, button, select, label');
             if (inMd || inCardGroup || inTemp || inPermanent || isUI || isForm) return;
             clearMdSelection();
         }, true);
 
         workspace.addEventListener('dblclick', async (e) => {
-            // 忽略在已有临时栏目、永久栏目、滚动条、缩放控件、输入控件内的双击
-            const target = e.target;
-            const isInsideTemp = !!target.closest('.temp-canvas-node');
-            const isInsidePermanent = !!target.closest('.permanent-bookmark-section');
-            const isUI = !!target.closest('.canvas-scrollbar, .canvas-zoom-indicator, .view-actions');
-            const isForm = ['INPUT', 'TEXTAREA', 'BUTTON', 'SELECT', 'LABEL'].includes(target.tagName);
-            if (isInsideTemp || isInsidePermanent || isUI || isForm) return;
+            if (!e || e.defaultPrevented) return;
+            if (typeof e.button === 'number' && e.button !== 0) return;
+            if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
 
-            // 【修复】检查双击位置是否被其他栏目遮挡（在栏目下方）
-            // 使用 elementFromPoint 检测双击位置的最顶层元素
+            const target = __getTargetElement(e.target);
+            if (!target || !__isCanvasBlankSurfaceTarget(target)) {
+                resetBlankDblClickTrackers();
+                return;
+            }
+            if (!__isClientPointInsideWorkspace(e.clientX, e.clientY)) {
+                resetBlankDblClickTrackers();
+                return;
+            }
+            if (__hasOpenCanvasUiOverlay() || __isBlankCanvasCreationBlockedByMode()) {
+                resetBlankDblClickTrackers();
+                return;
+            }
+            if (e.isTrusted && !blankClick2Validated) {
+                resetBlankDblClickTrackers();
+                return;
+            }
+
             const elementAtPoint = document.elementFromPoint(e.clientX, e.clientY);
-            if (!elementAtPoint) return;
-
-            // 如果最顶层元素是某个栏目或其内部元素，说明被遮挡，不生成空白栏目
-            const isBlockedByTemp = !!elementAtPoint.closest('.temp-canvas-node');
-            const isBlockedByPermanent = !!elementAtPoint.closest('.permanent-bookmark-section');
-            const isBlockedByMd = !!elementAtPoint.closest('.md-canvas-node');
-            if (isBlockedByTemp || isBlockedByPermanent || isBlockedByMd) {
-                ;
+            if (!__isCanvasBlankSurfaceTarget(elementAtPoint)) {
+                resetBlankDblClickTrackers();
                 return;
             }
 
             // 计算在 canvas-content 坐标系中的点击位置
             const rect = workspace.getBoundingClientRect();
+            const zoom = (CanvasState.zoom && CanvasState.zoom > 0) ? CanvasState.zoom : 1;
             const clickX = e.clientX;
             const clickY = e.clientY;
-            const canvasX = (clickX - rect.left - CanvasState.panOffsetX) / CanvasState.zoom;
-            const canvasY = (clickY - rect.top - CanvasState.panOffsetY) / CanvasState.zoom;
+            const canvasX = (clickX - rect.left - CanvasState.panOffsetX) / zoom;
+            const canvasY = (clickY - rect.top - CanvasState.panOffsetY) / zoom;
+
+            // 滚动/缩放期间 .canvas-content 会临时关闭 pointer-events，需再按几何边界拦截卡片与工具条
+            if (__isCanvasPointInsideAnyNodeOrChrome(canvasX, canvasY, clickX, clickY)) {
+                resetBlankDblClickTrackers();
+                return;
+            }
+
+            resetBlankDblClickTrackers();
 
             try {
                 const nodeId = await createMdNode(canvasX, canvasY, '');
