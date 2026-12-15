@@ -883,7 +883,21 @@ const openTestLightbox = () => {
 };
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
+test('lightbox follows every shallow turn and horizontal reversal by default', () => {
+  const { overlay, wheel } = openTestLightbox();
+  let { x, y } = overlay.__getTranslate();
+  for (const [deltaX, deltaY] of [[0.2, 8], [1, 4], [0.1, 0], [-0.3, 0], [-1, -4], [0.2, -8]]) {
+    wheel({ deltaX, deltaY });
+    x -= deltaX;
+    y -= deltaY;
+    assert.equal(overlay.__getTranslate().x, x);
+    assert.equal(overlay.__getTranslate().y, y);
+  }
+  overlay.__closeLightbox();
+});
+
 test('lightbox suppresses sideways jitter during vertical trackpad panning and keeps deliberate diagonals', async () => {
+  runtime.window.CanvasState.otherSettings = { trackpadVerticalDriftFilter: true };
   const { overlay, wheel } = openTestLightbox();
   const start = overlay.__getTranslate();
   wheel({ deltaX: 0.6, deltaY: 8.5 });
@@ -905,6 +919,7 @@ test('lightbox suppresses sideways jitter during vertical trackpad panning and k
 });
 
 test('lightbox responds promptly to continuous shallow diagonal movement and reversals', () => {
+  runtime.window.CanvasState.otherSettings = { trackpadVerticalDriftFilter: true };
   const { overlay, wheel } = openTestLightbox();
   const start = overlay.__getTranslate();
   wheel({ deltaX: 0.4, deltaY: 6 });

@@ -25,9 +25,10 @@
 - **Low-Detail Zoom-Threshold Flicker Mitigation:**
   - After zooming out into low-detail mode and triggering DOM pruning, repeatedly pausing and oscillating across the zoom threshold (roughly 40%–50%–100%) can trigger repeated prune/restore flicker.
   - Introduce explicit enter/exit zoom hysteresis and coordinate prune/restore timers with active zoom keyframes.
-- **Long-Term Rendering & Modular Boundaries:**
-  - Track GPU-accelerated canvas approaches such as [gpucanvas](https://github.com/berkantay/gpucanvas) as long-term rendering inspiration;
-  - Keep the compromise against a high-risk wholesale ESM/bundler rewrite of legacy scripts; isolate only **new complex subsystems** using the `tools/build-tiptap-bundle/` pattern (TypeScript + clean module boundaries + compiled bundle).
+- **Canvas Rendering Engine Overhaul & Modular Boundaries (WebGPU + `HTML-in-Canvas`):**
+  - **Rendering Engine Replacement:** Build a customized bottom-layer rendering engine in `tools/build-gpucanvas/` based on the WICG `HTML-in-Canvas` standard shipped in Chrome / Edge 157+ (`<canvas content="drawable">` + `drawElementImageToTexture` + `updateElementGeometry`) and [gpucanvas](https://github.com/berkantay/gpucanvas) (v0.6+, MIT, zero-dependency TypeScript + WebGPU atlas pipeline). Replace the `#canvasContent` CSS-transform compositor layer, DOM-unloading low-detail hacks, and viewport DOM teardown/rebuild cycles with single-pass WebGPU instanced drawing, multi-tier texture atlases (pinned thumbnail layer + zoomed-in tiles), and GPU-native semantic zoom overlays (tinted inset frame + vertex-shader counter-scaled `#badge + title`), eliminating multi-card zoom jank and threshold flicker ([Limitation 7](LIMITATIONS_AND_COMPROMISES.md));
+  - **Memory & Storage Boundaries:** Keep storage protocols and full in-memory JSON residency unchanged per [Compromise 8](LIMITATIONS_AND_COMPROMISES.md) and [Compromise 10](LIMITATIONS_AND_COMPROMISES.md) (measured on Edge 159: 1,000 sections / ~102k bookmark items add only ~`83.6 MB` V8 heap), while guarding heavy-user DOM memory via per-card tree lazy-loading, TipTap blur teardown, and a texture-backed silent LRU DOM pool alongside tiered Tab vs. Side Panel VRAM budgets;
+  - **TypeScript Pipeline Boundary:** Uphold [Compromise 7](LIMITATIONS_AND_COMPROMISES.md) against a high-risk wholesale bundler/TS rewrite of the ~189k lines of legacy vanilla JS scripts; run a strict TypeScript pipeline (`tsc --noEmit` + `esbuild` outputting `history_html/vendor/canvas-gpu-engine.bundle.js` and `.d.ts` declarations) exclusively for the isolated `tools/build-gpucanvas/` engine subsystem. See [WebGPU画布渲染引擎移植与改造实施计划.md](WebGPU画布渲染引擎移植与改造实施计划.md) for the full implementation plan.
 
 ---
 
