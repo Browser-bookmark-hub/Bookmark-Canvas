@@ -21119,7 +21119,6 @@ function showBlankAreaContextMenu(e, sectionId, treeType) {
 
     if (infoOverviewOwner) {
         menuItems.push({ separator: true });
-        menuItems.push({ action: 'canvas-move-cut-blank', label: lang === 'zh_CN' ? '移动当前栏目' : 'Move this section', icon: 'cut', sectionId, treeType });
         menuItems.push({
             action: 'info-overview-blank',
             label: lang === 'zh_CN' ? '信息大图' : 'Information view',
@@ -21210,11 +21209,6 @@ function showBlankAreaContextMenu(e, sectionId, treeType) {
                 if (canvasPosition) await window.CanvasMove.commit(canvasPosition.left, canvasPosition.top);
             } else if (action === 'cancel-canvas-move') {
                 window.CanvasMove.cancel();
-            } else if (action === 'canvas-move-cut-blank') {
-                const copyId = infoOverviewOwner && infoOverviewOwner.dataset.permanentSectionCopyId;
-                window.CanvasMove.prepare(ttype === 'temporary'
-                    ? { type: 'temporary', sectionId: sid }
-                    : { type: copyId ? 'permanent-copy' : 'permanent', copyId, sectionElement: infoOverviewOwner });
             } else if (action === 'info-overview-blank') {
                 if (window.CanvasModule && typeof window.CanvasModule.openInfoOverview === 'function') {
                     window.CanvasModule.openInfoOverview(infoOverviewOwner);

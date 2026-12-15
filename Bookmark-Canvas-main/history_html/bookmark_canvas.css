@@ -190,6 +190,8 @@
     font-weight: 600;
     letter-spacing: 0;
     flex: 1;
+    color: var(--permanent-header-text-color, inherit);
+    text-shadow: var(--permanent-header-text-shadow, none);
 }
 
 .permanent-section-actions {

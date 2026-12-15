@@ -3991,7 +3991,7 @@ function applyPermanentSectionColorVars(color) {
     __setCssVar('--permanent-section-color-rgb', `${rgb.r}, ${rgb.g}, ${rgb.b}`);
 
     const luminance = rgb ? calculateRelativeLuminance(rgb) : 0.5;
-    const headerTextColor = pickReadableTextColor(hex);
+    const headerTextColor = pickHighestContrastTextColor(hex);
     const isDarkText = headerTextColor === '#0f172a';
     const badgeBg = isDarkText ? 'rgba(0, 0, 0, 0.08)' : 'rgba(255, 255, 255, 0.18)';
     const badgeBorder = isDarkText ? 'rgba(0, 0, 0, 0.16)' : 'rgba(255, 255, 255, 0.28)';

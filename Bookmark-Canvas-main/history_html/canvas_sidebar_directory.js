@@ -2856,18 +2856,8 @@
       deleteWrap.classList.add('is-open');
     }
 
-    if (unpinKey) {
-      const unpinBtn = document.createElement('button');
-      unpinBtn.type = 'button';
-      unpinBtn.className = 'canvas-dir-unpin-btn';
-      unpinBtn.dataset.unpinKey = unpinKey;
-      const unpinLabel = t('取消置顶', 'Unpin');
-      unpinBtn.setAttribute('aria-label', unpinLabel);
-      unpinBtn.title = unpinLabel;
-      unpinBtn.dataset.tooltip = unpinLabel;
-      unpinBtn.innerHTML = '<i class="fas fa-ban" aria-hidden="true"></i>';
-      deleteWrap.appendChild(unpinBtn);
-    } else if (pinnable && showPinControl && !deleteUiOpen) {
+    let deferredPinnedBtn = null;
+    if (!unpinKey && pinnable && showPinControl && !deleteUiOpen) {
       const isPinned = isNodeKeyPinned(node.key);
       const pinBtn = document.createElement('button');
       pinBtn.type = 'button';
@@ -2878,7 +2868,8 @@
       pinBtn.setAttribute('aria-label', pinTitle);
       pinBtn.dataset.tooltip = pinTitle;
       pinBtn.innerHTML = '<i class="fas fa-thumbtack" aria-hidden="true"></i>';
-      deleteWrap.appendChild(pinBtn);
+      if (isPinned) deferredPinnedBtn = pinBtn;
+      else deleteWrap.appendChild(pinBtn);
     }
 
     if (canLocate && !deleteUiOpen) {
@@ -2918,6 +2909,23 @@
       overviewBtn.dataset.tooltip = overviewTitle;
       overviewBtn.innerHTML = '<i class="fas fa-book-open" aria-hidden="true"></i>';
       deleteWrap.appendChild(overviewBtn);
+    }
+
+    if (deferredPinnedBtn) {
+      deleteWrap.appendChild(deferredPinnedBtn);
+    }
+
+    if (unpinKey) {
+      const unpinBtn = document.createElement('button');
+      unpinBtn.type = 'button';
+      unpinBtn.className = 'canvas-dir-unpin-btn';
+      unpinBtn.dataset.unpinKey = unpinKey;
+      const unpinLabel = t('取消置顶', 'Unpin');
+      unpinBtn.setAttribute('aria-label', unpinLabel);
+      unpinBtn.title = unpinLabel;
+      unpinBtn.dataset.tooltip = unpinLabel;
+      unpinBtn.innerHTML = '<i class="fas fa-ban" aria-hidden="true"></i>';
+      deleteWrap.appendChild(unpinBtn);
     }
 
     if (hasDelete) {
