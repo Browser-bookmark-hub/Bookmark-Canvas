@@ -79,11 +79,13 @@ When an empty canvas first opens, three guide cards are visible: **Canvas Basics
    - **Trackpad pinch / two-finger scroll:** zoom / pan respectively.
    - **`Shift + Scroll`:** move horizontally and bypass section-level vertical-scroll capture.
 4. **Batch / selection operations (Batch Mode):**
-   - **`Shift | Option/Alt + Left Click`:** select bookmarks/folders in batch or single-selection mode; left click also selects items in batch mode.
-   - **`Ctrl / Command + A`:** select all bookmark and folder items in the card under the cursor.
-   - **`Ctrl / Command + X`:** cut selected items.
-   - **`Ctrl / Command + C`:** copy selected items.
-   - **`Ctrl / Command + V`:** paste at the cursor: inside a folder, below a bookmark at the same level, at a Temporary Section root, at the Bookmarks Bar root for a blank Permanent Section, or in a new `Paste` Temporary Section on blank canvas.
+   - **`Option / Alt + Left click`:** enter batch mode and select this item.
+   - **`Left click`:** toggle individual items in batch mode.
+   - **`Shift + Left click`:** select a range from the last item clicked.
+   - **`Option / Alt + A`:** select all bookmark and folder items in the card under the cursor.
+   - **`Option / Alt + X`:** cut selected bookmarks and folders.
+   - **`Option / Alt + C`:** copy selected bookmarks and folders.
+   - **`Option / Alt + V`:** paste at the cursor: inside a folder, below a bookmark at the same level, at a Temporary Section root, at the Bookmarks Bar root for a blank Permanent Section, or in a new `Paste` Temporary Section on blank canvas.
    - **Text:** keep native browser paste behavior.
 5. **Mouse rules:**
    - **`Ctrl + Left Click`:** pan the canvas or move a card.

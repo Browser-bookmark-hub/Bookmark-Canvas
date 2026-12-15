@@ -98,7 +98,7 @@ test('move shortcut uses physical key on Option layouts and ignores Ctrl or Comm
     w.close();
 });
 
-test('bookmark clipboard shortcuts ignore extra modifiers while ordinary cut and paste still work', async () => {
+test('Option/Alt batch shortcuts respect text editing, canvas moves and the workspace toggle', () => {
     const file = path.join(__dirname, '../../../Bookmark-Canvas-main/history_html/bookmark_tree_context_menu.js');
     const content = fs.readFileSync(file, 'utf8');
     const start = content.indexOf('function initKeyboardShortcuts()');
@@ -106,22 +106,46 @@ test('bookmark clipboard shortcuts ignore extra modifiers while ordinary cut and
     assert.ok(start >= 0 && end > start);
     const dom = new JSDOM('<div id="canvasWorkspace"></div>', { url: 'https://example.com', runScripts: 'outside-only' });
     const w = dom.window;
-    w.eval(`let lastKeyboardCanvasPointer = null; let selectMode = false; const selectedNodes = new Set(['bookmark']);
+    const sidebar = fs.readFileSync(path.join(path.dirname(file), 'canvas_sidebar_directory.js'), 'utf8');
+    const anchorHandler = sidebar.slice(sidebar.indexOf('function handleAnchorShortcutKeydown('), sidebar.indexOf('function updateManualAnchorLimit('));
+    w.eval(`let lastKeyboardCanvasPointer = null; window.selectMode = true; const selectedNodes = new Set(['bookmark']);
         let calls = [];
+        const global = window;
+        function getCustomAnchorShortcuts() { return { anchorTempWorkspace: 'KeyC' }; }
+        function matchesAnchorLocateModifier() { return false; }
+        function matchesAnchorShortcut(code, event) { return event.altKey && code === event.code; }
+        function toggleTempWorkspaceMode() { calls.push('workspace'); }
+        ${anchorHandler}
+        window.addEventListener('keydown', handleAnchorShortcutKeydown, true);
+        function selectAllInKeyboardCanvasCard() { calls.push('all'); }
         function cutSelected() { calls.push('cut'); }
         function copySelected() { calls.push('copy'); }
         function hasClipboard() { return true; }
-        function getKeyboardCanvasPointerContext() { return {}; }
+        function getKeyboardCanvasPointerContext() { return { sectionElement: {} }; }
         function pasteClipboardAtKeyboardCanvasPointer() { calls.push('paste'); return Promise.resolve(); }
         ${content.slice(start, end + 2)}
         initKeyboardShortcuts(); window.getCalls = () => calls;`);
-    const press = (key, options = {}) => w.document.dispatchEvent(new w.KeyboardEvent('keydown', { bubbles: true, key, ctrlKey: true, ...options }));
+    const press = (key, options = {}) => w.document.activeElement.dispatchEvent(new w.KeyboardEvent('keydown', {
+        bubbles: true, key, altKey: true, ...options
+    }));
     press('x', { shiftKey: true });
     press('v', { shiftKey: true });
-    press('x', { altKey: true });
-    assert.deepEqual(Array.from(w.getCalls()), []);
-    press('x');
+    press('x', { ctrlKey: true });
+    press('x', { altKey: false, metaKey: true });
+    press('v', { altKey: false, ctrlKey: true });
+    const editor = w.document.body.appendChild(w.document.createElement('textarea'));
+    editor.focus();
+    press('ç', { code: 'KeyC' });
     press('v');
-    assert.deepEqual(Array.from(w.getCalls()), ['cut', 'paste']);
+    editor.blur();
+    assert.deepEqual(Array.from(w.getCalls()), []);
+    press('å', { code: 'KeyA' });
+    press('ç', { code: 'KeyC' });
+    press('x');
+    press('√', { code: 'KeyV' });
+    w.selectMode = false;
+    press('ç', { code: 'KeyC' });
+    press('v');
+    assert.deepEqual(Array.from(w.getCalls()), ['all', 'copy', 'cut', 'paste', 'workspace', 'paste']);
     w.close();
 });

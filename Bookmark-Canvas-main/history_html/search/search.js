@@ -1048,7 +1048,7 @@ function setSearchPanelViewMode(mode, options = {}) {
             safeRedrawCanvasSearchTabulator(false);
             if (typeof syncCanvasTabulatorTopScrollbar === 'function') syncCanvasTabulatorTopScrollbar();
             if (typeof syncCanvasTabulatorRightScrollbar === 'function') syncCanvasTabulatorRightScrollbar(true);
-            updateSearchResultSelection(searchUiState.selectedIndex >= 0 ? searchUiState.selectedIndex : 0, { ensureVisible: false });
+            syncSearchTableCandidate(searchUiState.selectedIndex, { ensureVisible: false });
             if (typeof syncCanvasSearchItemSelectionVisuals === 'function') syncCanvasSearchItemSelectionVisuals();
             syncSearchPanelHandlesLayout(panel);
         });
@@ -2819,7 +2819,8 @@ function updateSearchResultSelection(nextIndex, options = {}) {
             if (updatedRows && updatedRows[clamped]) {
                 updatedRows[clamped].select();
                 if (ensureVisible && typeof updatedRows[clamped].scrollTo === 'function') {
-                    updatedRows[clamped].scrollTo();
+                    // 仅在候选离开可视区域时滚动，避免每次按方向键都把它顶到首行。
+                    updatedRows[clamped].scrollTo('nearest', false);
                 }
             }
             searchUiState.selectedIndex = clamped;
@@ -2864,6 +2865,36 @@ function updateSearchResultSelection(nextIndex, options = {}) {
         }
     }
     searchUiState.selectedIndex = clamped;
+}
+
+// 渲染和切换视图时，网格的默认首项不应变成表格的键盘选中行。
+function syncSearchTableCandidate(index, options) {
+    if (index <= 0) {
+        searchUiState.selectedIndex = -1;
+        if (isCanvasSearchTabulatorReady()) canvasSearchTabulatorInstance.deselectRow();
+        return;
+    }
+    updateSearchResultSelection(index, options);
+}
+
+// 仅真实鼠标移动或滚轮操作交还控制权。键盘滚动造成的 mouseover 不应抢走选中行。
+function clearSearchTableCandidateOnPointer(event) {
+    const panel = event.currentTarget;
+    if (searchUiState.selectedIndex < 0 || !panel.classList.contains('view-table')) return;
+    if (event.type === 'mousemove' && !event.target.closest('.tabulator-row')) return;
+    syncSearchTableCandidate(-1);
+}
+
+function getSearchCandidateIndex(panel) {
+    if (!panel.classList.contains('view-table') || !isCanvasSearchTabulatorReady()) {
+        return searchUiState.selectedIndex;
+    }
+    // 只在按键时读取当前位置，排序、筛选或虚拟滚动后也按屏幕顺序定位。
+    const selected = canvasSearchTabulatorInstance.getSelectedRows()[0];
+    if (selected) return selected.getPosition() - 1;
+    const hovered = panel.querySelector('.canvas-search-tabulator .tabulator-row:hover');
+    const row = hovered && canvasSearchTabulatorInstance.getRow(hovered);
+    return row ? row.getPosition() - 1 : -1;
 }
 
 function clearGridSelectionOnScroll(panel) {
@@ -3186,7 +3217,7 @@ function handleSearchKeydown(e) {
             if (panelVisible && (panelType === 'results' || panelType === 'root-browse')) {
                 e.preventDefault();
                 lastSearchResultKeyboardNavTs = Date.now();
-                updateSearchResultSelection(searchUiState.selectedIndex + dir);
+                updateSearchResultSelection(getSearchCandidateIndex(panel) + dir);
                 return;
             }
 
@@ -3215,9 +3246,12 @@ function handleSearchKeydown(e) {
                 toggleSearchModeMenu(false);
                 return;
             }
-            if (panelVisible && (panelType === 'results' || panelType === 'root-browse') && searchUiState.selectedIndex >= 0) {
-                e.preventDefault();
-                activateSearchResult(searchUiState.selectedIndex);
+            if (panelVisible && (panelType === 'results' || panelType === 'root-browse')) {
+                const index = getSearchCandidateIndex(panel);
+                if (index >= 0) {
+                    e.preventDefault();
+                    activateSearchResult(index);
+                }
             }
             return;
         }
@@ -12169,6 +12203,7 @@ function initSearchEvents() {
     if (searchResultsPanel && !searchResultsPanel.hasAttribute('data-search-bound')) {
         searchResultsPanel.addEventListener('click', handleSearchResultsPanelClick);
         searchResultsPanel.addEventListener('mouseover', handleSearchResultsPanelMouseOver);
+        searchResultsPanel.addEventListener('mousemove', clearSearchTableCandidateOnPointer);
         searchResultsPanel.addEventListener('mouseout', handleSearchResultsPanelMouseOut);
         searchResultsPanel.addEventListener('focusin', (e) => {
             const tempBtn = (e && e.target && typeof e.target.closest === 'function') ? e.target.closest('.canvas-bookmark-to-temp-btn') : null;
@@ -12190,10 +12225,11 @@ function initSearchEvents() {
     }
 
     if (searchResultsPanel && !searchResultsPanel.hasAttribute('data-search-wheel-bound')) {
-        searchResultsPanel.addEventListener('wheel', () => {
+        searchResultsPanel.addEventListener('wheel', (event) => {
             lastSearchResultWheelTs = Date.now();
             lastSearchResultKeyboardNavTs = 0;
             if (typeof hideSearchTitleTooltip === 'function') hideSearchTitleTooltip();
+            clearSearchTableCandidateOnPointer(event);
             clearGridSelectionOnScroll(searchResultsPanel);
         }, { passive: true });
         searchResultsPanel.setAttribute('data-search-wheel-bound', 'true');
@@ -28312,10 +28348,17 @@ function formatCanvasSearchTypeCount(count) {
     return k.endsWith('.0') ? k.slice(0, -2) + 'k' : k + 'k';
 }
 
-function renderCanvasSearchPanelViewToggleGroupHtml(compact = false, isZh = true) {
+function renderCanvasSearchToolbarActions(isZh, exportButton = '') {
     const next = searchUiState.viewMode === 'grid' ? 'table' : 'grid';
     const label = isZh ? `切换到${next === 'grid' ? '网格' : '表格'}视图` : `Switch to ${next} view`;
-    return `<div class="canvas-bookmark-view-group${compact ? ' canvas-bookmark-view-group-compact' : ''}" role="group" aria-label="${isZh ? '视图模式' : 'View Mode'}"><button class="canvas-bookmark-view-toggle-btn${compact ? ' canvas-bookmark-view-toggle-btn-compact' : ''}" type="button" data-single-toggle="true" aria-label="${escapeHtml(label)}" data-tooltip="${escapeHtml(label)}" data-view-mode="${next}"><i class="fas ${next === 'grid' ? 'fa-th-large' : 'fa-table'}" aria-hidden="true"></i></button></div>`;
+    return `<div class="canvas-bookmark-toolbar-actions">
+        ${exportButton}
+        ${window.CanvasSearchFilters ? window.CanvasSearchFilters.buttonHtml() : ''}
+        <button class="canvas-bookmark-view-toggle-btn" type="button" data-single-toggle="true"
+            aria-label="${escapeHtml(label)}" data-tooltip="${escapeHtml(label)}" data-view-mode="${next}">
+            <i class="fas ${next === 'grid' ? 'fa-th-large' : 'fa-table'}" aria-hidden="true"></i>
+        </button>
+    </div>`;
 }
 
 /**
@@ -29354,7 +29397,7 @@ function renderCanvasSearchResults(results, options = {}) {
             const makeBtn = ({ type, icon, color, count, label, isActiveOverride = null }) => {
                 const isActive = (typeof isActiveOverride === 'boolean') ? isActiveOverride : active === type;
                 const bg = isActive ? `${color}22` : 'transparent';
-                const border = isActive ? `${color}55` : 'rgba(128, 128, 128, 0.28)';
+                const border = isActive ? `var(--search-type-border, ${color}55)` : 'var(--search-type-border, rgba(128, 128, 128, 0.28))';
                 const text = isActive ? color : 'var(--text-secondary)';
                 const gapPx = compactBookmarkToolbar ? 5 : 6;
                 const heightPx = compactBookmarkToolbar ? 24 : 28;
@@ -29410,16 +29453,10 @@ function renderCanvasSearchResults(results, options = {}) {
             const isSel = (typeof isCanvasSearchSelectionModeActive === 'function') && isCanvasSearchSelectionModeActive();
 
             const exportBtnHtml = showExportBtn
-                ? `<button class="canvas-bookmark-to-temp-btn${compactBookmarkToolbar ? ' canvas-bookmark-to-temp-btn-compact' : ''}${isSel ? ' is-selection-mode' : ''}" type="button" data-visible-count="${visibleCount}"${visibleCount ? '' : ' disabled'} aria-label="${escapeHtml(exportAriaLabel)}" data-tooltip="${escapeHtml(exportTooltipLabel)}"><i class="fas fa-file-export" aria-hidden="true"></i></button>`
+                ? `<button class="canvas-bookmark-to-temp-btn${isSel ? ' is-selection-mode' : ''}" type="button" data-visible-count="${visibleCount}"${visibleCount ? '' : ' disabled'} aria-label="${escapeHtml(exportAriaLabel)}" data-tooltip="${escapeHtml(exportTooltipLabel)}"><i class="fas fa-file-export" aria-hidden="true"></i></button>`
                 : '';
 
-            const viewGroupHtml = renderCanvasSearchPanelViewToggleGroupHtml(compactBookmarkToolbar, isZh);
-
-            const rightActionsHtml = `<div class="canvas-bookmark-toolbar-actions" style="display:flex; align-items:center; gap:6px; margin-left:auto;">
-                ${exportBtnHtml}
-                ${window.CanvasSearchFilters ? window.CanvasSearchFilters.buttonHtml() : ''}
-                ${viewGroupHtml}
-            </div>`;
+            const rightActionsHtml = renderCanvasSearchToolbarActions(isZh, exportBtnHtml);
             const justifyStyle = 'space-between';
             const toolbarGap = compactBookmarkToolbar ? 6 : 8;
             const toolbarPadding = compactBookmarkToolbar ? '6px 8px 6px 8px' : '8px 12px';
@@ -29450,7 +29487,7 @@ function renderCanvasSearchResults(results, options = {}) {
             const makeStructureBtn = ({ type, icon, color, label, count, isActiveOverride = null }) => {
                 const isActive = (typeof isActiveOverride === 'boolean') ? isActiveOverride : (active === type);
                 const bg = isActive ? `${color}22` : 'transparent';
-                const border = isActive ? `${color}55` : 'rgba(128, 128, 128, 0.28)';
+                const border = isActive ? `var(--search-type-border, ${color}55)` : 'var(--search-type-border, rgba(128, 128, 128, 0.28))';
                 const text = isActive ? color : 'var(--text-secondary)';
                 const gapPx = compactBookmarkToolbar ? 5 : 6;
                 const heightPx = compactBookmarkToolbar ? 24 : 28;
@@ -29486,14 +29523,10 @@ function renderCanvasSearchResults(results, options = {}) {
             const toolbarGap = compactBookmarkToolbar ? 6 : 8;
             const toolbarPadding = compactBookmarkToolbar ? '6px 8px 6px 8px' : '8px 12px';
             const controlGap = compactBookmarkToolbar ? 6 : 8;
-            const viewGroupHtml = renderCanvasSearchPanelViewToggleGroupHtml(compactBookmarkToolbar, isZh);
 
             html += `<div class="canvas-bookmark-type-toggle canvas-structure-type-toggle${compactBookmarkToolbar ? ' canvas-bookmark-type-toggle-compact canvas-structure-type-toggle-compact' : ''}" style="display:flex; align-items:center; justify-content:space-between; gap:${toolbarGap}px; padding:${toolbarPadding}; width:100%; box-sizing:border-box;">
                 <div class="canvas-structure-type-btn-group" style="display:flex; align-items:center; gap:${controlGap}px;">${allBtn}${cardBtn}${groupBtn}${anchorBtn}</div>
-                <div class="canvas-bookmark-toolbar-actions" style="display:flex; align-items:center; gap:6px; margin-left:auto;">
-                    ${window.CanvasSearchFilters ? window.CanvasSearchFilters.buttonHtml() : ''}
-                    ${viewGroupHtml}
-                </div>
+                ${renderCanvasSearchToolbarActions(isZh)}
             </div>`;
         }
     }
@@ -29521,7 +29554,7 @@ function renderCanvasSearchResults(results, options = {}) {
             const makeDescriptionBtn = ({ type, icon, color, label, count, isActiveOverride = null }) => {
                 const isActive = (typeof isActiveOverride === 'boolean') ? isActiveOverride : (active === type);
                 const bg = isActive ? `${color}22` : 'transparent';
-                const border = isActive ? `${color}55` : 'rgba(128, 128, 128, 0.28)';
+                const border = isActive ? `var(--search-type-border, ${color}55)` : 'var(--search-type-border, rgba(128, 128, 128, 0.28))';
                 const text = isActive ? color : 'var(--text-secondary)';
                 const gapPx = compactBookmarkToolbar ? 5 : 6;
                 const heightPx = compactBookmarkToolbar ? 24 : 28;
@@ -29572,14 +29605,10 @@ function renderCanvasSearchResults(results, options = {}) {
             const toolbarGap = compactBookmarkToolbar ? 6 : 8;
             const toolbarPadding = compactBookmarkToolbar ? '6px 8px 6px 8px' : '8px 12px';
             const controlGap = compactBookmarkToolbar ? 6 : 8;
-            const viewGroupHtml = renderCanvasSearchPanelViewToggleGroupHtml(compactBookmarkToolbar, isZh);
 
             html += `<div class="canvas-bookmark-type-toggle canvas-description-type-toggle${compactBookmarkToolbar ? ' canvas-bookmark-type-toggle-compact canvas-description-type-toggle-compact' : ''}" style="display:flex; align-items:center; justify-content:space-between; gap:${toolbarGap}px; padding:${toolbarPadding}; width:100%; box-sizing:border-box;">
                 ${leftControls}
-                <div class="canvas-bookmark-toolbar-actions" style="display:flex; align-items:center; gap:6px; margin-left:auto;">
-                    ${window.CanvasSearchFilters ? window.CanvasSearchFilters.buttonHtml() : ''}
-                    ${viewGroupHtml}
-                </div>
+                ${renderCanvasSearchToolbarActions(isZh)}
             </div>`;
         }
     }
@@ -29714,7 +29743,7 @@ function renderCanvasSearchResults(results, options = {}) {
         if (typeof syncCanvasSearchSelectionBar === 'function') {
             syncCanvasSearchSelectionBar(panel);
         }
-        updateSearchResultSelection(searchUiState.selectedIndex, { ensureVisible: !options.skipEnsureVisible });
+        syncSearchTableCandidate(searchUiState.selectedIndex, { ensureVisible: !options.skipEnsureVisible });
         requestAnimationFrame(() => {
             safeRedrawCanvasSearchTabulator(false);
             if (typeof syncCanvasTabulatorTopScrollbar === 'function') syncCanvasTabulatorTopScrollbar();

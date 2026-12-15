@@ -618,7 +618,7 @@ async function showImportChoiceDialog(bookmark, parentFolder, dropX, dropY) {
         <div class="import-dialog-content" style="max-width: 420px;">
             <div class="import-dialog-header">
                 <h3>${isEn ? 'Import Options' : '导入选项'}</h3>
-                <button class="import-dialog-close"><i class="fas fa-times"></i></button>
+                <button class="import-dialog-close" type="button" aria-label="${isEn ? 'Close' : '关闭'}"><i class="fas fa-times"></i></button>
             </div>
             <div class="import-dialog-body">
                 <p style="margin-bottom: 16px; color: var(--text-secondary);">
@@ -628,7 +628,7 @@ async function showImportChoiceDialog(bookmark, parentFolder, dropX, dropY) {
                 </p>
                 <div class="import-options">
                     <button class="import-option-btn" id="importSingleBtn">
-                        <i class="fas fa-bookmark" style="color: var(--accent-primary);"></i>
+                        <i class="fas fa-bookmark"></i>
                         <div style="flex: 1; text-align: left;">
                             <div style="font-weight: 600;">${isEn ? 'Single Bookmark' : '单个书签'}</div>
                             <div style="font-size: 12px; color: var(--text-secondary); margin-top: 2px;">
@@ -637,7 +637,7 @@ async function showImportChoiceDialog(bookmark, parentFolder, dropX, dropY) {
                         </div>
                     </button>
                     <button class="import-option-btn" id="importFolderBtn">
-                        <i class="fas fa-folder" style="color: var(--warning);"></i>
+                        <i class="fas fa-folder" style="color: var(--transfer-warning);"></i>
                         <div style="flex: 1; text-align: left;">
                             <div style="font-weight: 600;">${isEn ? 'Entire Folder' : '整个文件夹'}</div>
                             <div style="font-size: 12px; color: var(--text-secondary); margin-top: 2px;">
@@ -1149,7 +1149,7 @@ async function showFolderSelectionDialog(folders, dropX, dropY) {
         <div class="import-dialog-content" style="max-width: 500px;">
             <div class="import-dialog-header">
                 <h3>${isEn ? 'Multiple folders found' : '找到多个同名文件夹'}</h3>
-                <button class="import-dialog-close"><i class="fas fa-times"></i></button>
+                <button class="import-dialog-close" type="button" aria-label="${isEn ? 'Close' : '关闭'}"><i class="fas fa-times"></i></button>
             </div>
             <div class="import-dialog-body">
                 <p style="margin-bottom: 16px; color: var(--text-secondary);">
@@ -1158,7 +1158,7 @@ async function showFolderSelectionDialog(folders, dropX, dropY) {
                 <div class="import-options">
                     ${foldersWithPath.map((folder, index) => `
                         <button class="import-option-btn folder-select-btn" data-index="${index}">
-                            <i class="fas fa-folder" style="color: var(--warning);"></i>
+                            <i class="fas fa-folder" style="color: var(--transfer-warning);"></i>
                             <div style="flex: 1; text-align: left;">
                                 <div style="font-weight: 600;">${__escapeHtml(folder.title)}</div>
                                 <div style="font-size: 12px; color: var(--text-secondary); margin-top: 2px;">
@@ -1583,42 +1583,42 @@ async function showBackupDialog() {
             <div class="import-dialog-content">
                 <div class="import-dialog-header">
                     <h3>${isEn ? 'Backup' : '备份'}</h3>
-                    <button class="import-dialog-close" id="closeBackupDialog"><i class="fas fa-times"></i></button>
+                    <button class="import-dialog-close" id="closeBackupDialog" type="button" aria-label="${isEn ? 'Close' : '关闭'}"><i class="fas fa-times"></i></button>
                 </div>
-                <div class="import-dialog-body" style="padding: 16px; display: flex; flex-direction: column; min-height: 220px;">
+                <div class="import-dialog-body backup-body">
                     <div style="margin-bottom: 10px;">
                         <div style="margin: 0 0 8px;">${isEn ? 'Single-slot backup. Last save:' : '单槽备份。上次保存：'}</div>
-                        <div style="margin: 0; font-weight: 600; text-align: center; border: 1px solid var(--border-color, rgba(255,255,255,0.2)); border-radius: 8px; padding: 8px 10px; background: var(--surface-hover, rgba(0,0,0,0.05));">${savedLabel}</div>
-                        <div style="margin-top: 6px; font-size: 11px; opacity: 0.72; text-align: center; word-break: break-all;">${backupFileNamePreviewLabel}</div>
+                        <div class="backup-panel backup-saved-time">${savedLabel}</div>
+                        <div class="backup-filename">${backupFileNamePreviewLabel}</div>
                     </div>
-                    <div id="autoBackupPanel" style="margin: 0 0 10px; padding: 10px; border: 1px solid var(--border-color, rgba(255,255,255,0.2)); border-radius: 8px; background: var(--surface-hover, rgba(0,0,0,0.05)); transition: opacity .18s ease, filter .18s ease;">
-                        <div style="display:flex; align-items:center; justify-content:space-between; gap: 10px;">
+                    <div id="autoBackupPanel" class="backup-panel">
+                        <div class="backup-settings">
                             <label style="display:flex; align-items:center; gap:8px; cursor:pointer; user-select:none;">
                                 <input type="checkbox" id="autoBackupEnabledToggle" ${autoBackupEnabled ? 'checked' : ''} />
                                 <span style="font-weight:600;">${isEn ? 'Auto Backup' : '自动备份'}</span>
                             </label>
-                            <label id="autoBackupIntervalWrap" style="display:flex; align-items:center; gap:4px;">
-                                <span style="font-size:12px; opacity:0.9;">${isEn ? 'Interval' : '间隔'}</span>
-                                <input type="text" inputmode="numeric" pattern="[0-9]*" id="autoBackupIntervalInput" value="${autoBackupIntervalDays}" style="width:52px; text-align:center; padding:4px 4px; border:1px solid color-mix(in srgb, var(--text-normal, #9ca3af) 22%, transparent); border-radius:6px; background:color-mix(in srgb, var(--surface, #111827) 28%, transparent); color: var(--text-normal, #e5e7eb);" />
-                                <span style="font-size:12px; opacity:0.9;">${isEn ? 'days' : '天'}</span>
+                            <label id="autoBackupIntervalWrap">
+                                <span>${isEn ? 'Interval' : '间隔'}</span>
+                                <input type="text" inputmode="numeric" pattern="[0-9]*" id="autoBackupIntervalInput" value="${autoBackupIntervalDays}" />
+                                <span>${isEn ? 'days' : '天'}</span>
                             </label>
                         </div>
-                        <div style="font-size:12px; margin-top:8px; line-height:1.55; opacity:0.85;">${autoBackupHintLine}</div>
+                        <div class="backup-interval-hint">${autoBackupHintLine}</div>
                     </div>
-                    <div style="display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 10px 0;">
-                        <div style="font-size: 12px; color: #f59e0b; line-height: 1.55;">${backupHintLine1}</div>
+                    <div class="backup-download">
+                        <div>${backupHintLine1}</div>
                         <button type="button" class="import-mode-btn" id="backupDownloadBtn" ${hasBackupPayload ? '' : 'disabled'}>${isEn ? 'Download' : '下载备份'}</button>
                     </div>
-                    <div id="backupRestoreConfirmPanel" style="display: none; margin: 0 0 10px; padding: 10px; border: 1px solid var(--border-color, rgba(255,255,255,0.2)); border-radius: 8px; background: var(--surface-hover, rgba(0,0,0,0.05));">
+                    <div id="backupRestoreConfirmPanel" class="backup-panel" style="display: none;">
                         <div style="font-size: 12px; line-height: 1.5; margin-bottom: 8px;">${restoreConfirmLine}</div>
-                        <div style="display:flex; gap:8px; justify-content:flex-end;">
+                        <div class="import-mode-actions">
                             <button type="button" class="import-mode-btn import-mode-btn-cancel" id="backupRestoreSecondCancelBtn">${isEn ? 'Cancel' : '取消'}</button>
-                            <button type="button" class="import-mode-btn import-mode-btn-confirm" id="backupRestoreSecondConfirmBtn">${isEn ? 'Confirm Restore' : '确认恢复'}</button>
+                            <button type="button" class="import-mode-btn import-mode-btn-danger" id="backupRestoreSecondConfirmBtn">${isEn ? 'Confirm Restore' : '确认恢复'}</button>
                         </div>
                     </div>
-                    <div style="display:flex; gap:8px; justify-content:flex-end; margin-top:auto;">
+                    <div class="import-mode-actions">
                         <button type="button" class="import-mode-btn import-mode-btn-confirm" id="backupManualBtn">${isEn ? 'Manual Backup' : '手动备份'}</button>
-                        <button type="button" class="import-mode-btn import-mode-btn-confirm" id="backupRestoreBtn" ${hasBackupPayload ? '' : 'disabled'}>${isEn ? 'Restore' : '恢复'}</button>
+                        <button type="button" class="import-mode-btn" id="backupRestoreBtn" ${hasBackupPayload ? '' : 'disabled'}>${isEn ? 'Restore' : '恢复'}</button>
                         <button type="button" class="import-mode-btn import-mode-btn-cancel" id="backupCloseBtn">${isEn ? 'Close' : '关闭'}</button>
                     </div>
                 </div>
@@ -1635,8 +1635,6 @@ async function showBackupDialog() {
         const restoreSecondConfirmBtn = document.getElementById('backupRestoreSecondConfirmBtn');
         const autoBackupEnabledToggle = document.getElementById('autoBackupEnabledToggle');
         const autoBackupIntervalInput = document.getElementById('autoBackupIntervalInput');
-        const autoBackupPanel = document.getElementById('autoBackupPanel');
-        const autoBackupIntervalWrap = document.getElementById('autoBackupIntervalWrap');
         let restoreInProgress = false;
         window.bindCanvasBackdropDismiss?.(dialog, () => { if (!restoreInProgress) cleanup(); });
         const hideRestoreConfirmPanel = () => {
@@ -1645,14 +1643,6 @@ async function showBackupDialog() {
 
         const applyAutoBackupPanelEnabledState = (enabled) => {
             if (autoBackupIntervalInput) autoBackupIntervalInput.disabled = !enabled;
-            if (autoBackupIntervalWrap) {
-                autoBackupIntervalWrap.style.opacity = enabled ? '1' : '0.55';
-                autoBackupIntervalWrap.style.pointerEvents = enabled ? 'auto' : 'none';
-            }
-            if (autoBackupPanel) {
-                autoBackupPanel.style.opacity = enabled ? '1' : '0.62';
-                autoBackupPanel.style.filter = enabled ? 'none' : 'grayscale(0.35)';
-            }
         };
 
         const persistAutoBackupSettingsFromUi = async () => {
@@ -1662,12 +1652,12 @@ async function showBackupDialog() {
                 autoBackupIntervalDays
             );
             if (autoBackupIntervalInput) autoBackupIntervalInput.value = String(intervalDays);
+            applyAutoBackupPanelEnabledState(enabled);
             await __writeAutoBackupSettings({
                 ...await __readAutoBackupSettings(),
                 enabled,
                 intervalDays
             });
-            applyAutoBackupPanelEnabledState(enabled);
         };
         if (autoBackupEnabledToggle) {
             autoBackupEnabledToggle.addEventListener('change', () => {
@@ -1730,13 +1720,17 @@ async function showBackupDialog() {
             restoreSecondCancelBtn.addEventListener('click', () => {
                 if (restoreInProgress) return;
                 hideRestoreConfirmPanel();
+                restoreBtn?.focus();
             });
         }
 
         if (restoreBtn) {
             restoreBtn.addEventListener('click', () => {
                 if (restoreInProgress || !hasBackupPayload) return;
-                if (restoreConfirmPanel) restoreConfirmPanel.style.display = 'block';
+                if (restoreConfirmPanel) {
+                    restoreConfirmPanel.style.display = 'block';
+                    restoreSecondCancelBtn?.focus();
+                }
             });
         }
 

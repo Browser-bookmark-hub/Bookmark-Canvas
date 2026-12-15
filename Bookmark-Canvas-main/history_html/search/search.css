@@ -6,9 +6,6 @@
  */
 
 :root {
-    --search-candidate-divider: rgba(0, 0, 0, 0.18);
-    --border-color-light: rgba(0, 0, 0, 0.18);
-
     /* 搜索笔记高亮色系（浅色/明亮模式：保证文字在白色/浅色背景上有足够的对比度，WCAG AA 对比度 >= 4.5:1） */
     --search-note-text-red: #dc2626;
     --search-note-text-orange: #d97706;
@@ -20,9 +17,6 @@
 }
 
 [data-theme="dark"] {
-    --search-candidate-divider: rgba(255, 255, 255, 0.22);
-    --border-color-light: rgba(255, 255, 255, 0.22);
-
     /* 搜索笔记高亮色系（深色模式：回退至鲜明醒目的原生 Tag 荧光色值） */
     --search-note-text-red: var(--tag-red, #ff453a);
     --search-note-text-orange: var(--tag-orange, #ff9f0a);
@@ -35,6 +29,11 @@
 
 /* ==================== 搜索结果面板容器 ==================== */
 .search-results-panel {
+    --canvas-search-scrollbar-thumb: rgba(0, 0, 0, 0.45);
+    /* 网格卡片和表格行共用悬停、键盘选中两档底色。 */
+    --search-candidate-surface: #f9fafb;
+    --search-candidate-hover: color-mix(in srgb, var(--accent-primary) 6%, var(--search-candidate-surface));
+    --search-candidate-selected: color-mix(in srgb, var(--accent-primary) 14%, var(--search-candidate-surface));
     position: absolute;
     top: calc(100% + 10px);
     left: var(--search-panel-left, 0);
@@ -42,7 +41,7 @@
     max-width: var(--search-panel-max-width, calc(100vw - 32px));
     min-width: 320px;
     background: var(--bg-elevated);
-    border: 1px solid var(--border-color);
+    border: 1px solid var(--border-strong);
     border-radius: 12px;
     box-shadow: var(--shadow-md);
     height: min(var(--search-panel-height, 520px), var(--search-panel-max-allowed, calc(100vh - 80px)));
@@ -61,6 +60,10 @@
     container-name: search-panel;
     transition: opacity 0.16s ease, visibility 0s linear 0.16s;
     z-index: 200;
+}
+
+[data-theme="dark"] .search-results-panel {
+    --search-candidate-surface: #2b2e32;
 }
 
 body.header-dock-bottom:not(.header-compact) .search-results-panel {
@@ -473,56 +476,62 @@ html.side-panel-mode .search-mode-menu-item .mode-desc .search-bookmark-filter-h
     opacity: 1 !important;
 }
 
-.canvas-bookmark-to-temp-btn {
+:root:not([data-theme="dark"]) .canvas-bookmark-type-toggle {
+    --search-type-border: var(--border-control);
+}
+
+/* 导出、筛选、视图切换共用同一尺寸和交互状态。 */
+.canvas-bookmark-toolbar-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-left: auto;
+    flex-shrink: 0;
+}
+
+.canvas-bookmark-toolbar-actions > button {
     display: inline-flex;
     align-items: center;
     justify-content: center;
+    flex: none;
+    box-sizing: border-box;
     width: 28px;
     height: 28px;
-    min-width: 28px;
     padding: 0;
+    border: 1px solid var(--border-control);
     border-radius: 8px;
-    border: 1px solid rgba(128, 128, 128, 0.28);
-    background: transparent;
-    color: var(--text-secondary);
+    background: var(--bg-secondary);
+    color: var(--text-primary);
     font-size: 12.5px;
+    line-height: 1;
     cursor: pointer;
-    white-space: nowrap;
-    flex-shrink: 0;
-    user-select: none;
-    box-sizing: border-box;
     transition: border-color 0.15s ease, background-color 0.15s ease, color 0.15s ease;
 }
 
-.canvas-bookmark-to-temp-btn:hover {
-    border-color: var(--accent-primary, #2563eb);
-    background: color-mix(in srgb, var(--accent-primary, #2563eb) 12%, transparent);
-    color: var(--accent-primary, #2563eb);
-}
-
-.canvas-bookmark-to-temp-btn-compact {
-    width: 24px;
-    height: 24px;
-    min-width: 24px;
-    border-radius: 6px;
-    font-size: 11px;
-}
-
-.canvas-bookmark-to-temp-btn i {
+.canvas-bookmark-toolbar-actions > button i {
     color: inherit;
     pointer-events: none;
 }
 
-.canvas-bookmark-to-temp-btn .canvas-dir-icon-badge {
-    font-size: 14px;
-    font-weight: 700;
-    line-height: 1;
-    color: inherit;
-    pointer-events: none;
+.canvas-bookmark-toolbar-actions > button:where(:enabled:hover) {
+    border-color: var(--border-hover);
+    background: var(--bg-tertiary);
 }
 
-.canvas-bookmark-to-temp-btn-compact .canvas-dir-icon-badge {
-    font-size: 12px;
+.canvas-bookmark-toolbar-actions > button:focus-visible {
+    outline: 2px solid var(--accent-primary);
+    outline-offset: 2px;
+}
+
+.canvas-bookmark-toolbar-actions > button:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+}
+
+.canvas-bookmark-toolbar-actions > button:is(.is-active, .is-menu-open, [aria-expanded="true"], .active) {
+    color: var(--accent-primary);
+    border-color: currentColor;
+    background: var(--accent-light);
 }
 
 /* 勾选模式：一级按钮左侧的「勾选导出」确认按钮 */
@@ -577,133 +586,6 @@ html.side-panel-mode .search-mode-menu-item .mode-desc .search-bookmark-filter-h
     padding: 0 8px;
     font-size: 10px;
     border-radius: 6px;
-}
-
-/* 网格视图切换按钮（位于生成特殊临时栏目按钮右侧） */
-.canvas-bookmark-view-toggle-btn {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 28px;
-    height: 28px;
-    min-width: 28px;
-    padding: 0;
-    border-radius: 8px;
-    border: 1px solid rgba(128, 128, 128, 0.28);
-    background: transparent;
-    color: var(--text-secondary);
-    cursor: pointer;
-    white-space: nowrap;
-    flex-shrink: 0;
-    user-select: none;
-    box-sizing: border-box;
-    transition: border-color 0.15s ease, background-color 0.15s ease, color 0.15s ease, transform 0.1s ease;
-}
-
-.canvas-bookmark-view-toggle-btn i {
-    font-size: 13px;
-    color: inherit;
-    pointer-events: none;
-}
-
-.canvas-bookmark-view-toggle-btn:hover {
-    border-color: var(--accent-primary);
-    background: color-mix(in srgb, var(--accent-primary) 12%, transparent);
-    color: var(--accent-primary);
-}
-
-.canvas-bookmark-view-toggle-btn.active {
-    border-color: var(--accent-primary);
-    background: color-mix(in srgb, var(--accent-primary) 18%, transparent);
-    color: var(--accent-primary);
-    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
-}
-
-.canvas-bookmark-view-toggle-btn-compact {
-    width: 24px;
-    height: 24px;
-    min-width: 24px;
-    border-radius: 6px;
-}
-
-.canvas-bookmark-view-toggle-btn-compact i {
-    font-size: 11px;
-}
-
-/* 视图切换按钮组（包含网格、列表、表格三种视图） */
-.canvas-bookmark-view-group {
-    display: inline-flex;
-    align-items: center;
-    background: var(--bg-secondary, rgba(0, 0, 0, 0.04));
-    border: 1px solid rgba(128, 128, 128, 0.22);
-    border-radius: 8px;
-    padding: 2px;
-    gap: 2px;
-    flex-shrink: 0;
-    box-sizing: border-box;
-    height: 28px !important;
-}
-
-.canvas-bookmark-view-group .canvas-bookmark-view-toggle-btn {
-    border: none;
-    border-radius: 6px;
-    width: 22px !important;
-    height: 22px !important;
-    min-width: 22px !important;
-    box-sizing: border-box;
-    background: transparent;
-    color: var(--text-secondary);
-}
-
-.canvas-bookmark-view-group .canvas-bookmark-view-toggle-btn i {
-    font-size: 11.5px;
-}
-
-.canvas-bookmark-view-group:hover {
-    border-color: rgba(128, 128, 128, 0.35);
-}
-
-.canvas-bookmark-view-group .canvas-bookmark-view-toggle-btn:hover {
-    background: rgba(128, 128, 128, 0.12);
-    color: var(--text-primary);
-}
-
-.canvas-bookmark-view-group .canvas-bookmark-view-toggle-btn.active {
-    background: var(--bg-elevated, #fff);
-    color: var(--accent-primary, #2563eb);
-    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12);
-}
-
-.canvas-bookmark-view-group-compact,
-.search-results-panel.is-single-column .canvas-bookmark-view-group {
-    height: 24px !important;
-    border-radius: 6px;
-    padding: 2px;
-    gap: 1px;
-}
-
-.canvas-bookmark-view-group-compact .canvas-bookmark-view-toggle-btn,
-.search-results-panel.is-single-column .canvas-bookmark-view-group .canvas-bookmark-view-toggle-btn {
-    width: 18px !important;
-    height: 18px !important;
-    min-width: 18px !important;
-    border-radius: 4px;
-}
-
-.canvas-bookmark-view-group-compact .canvas-bookmark-view-toggle-btn i,
-.search-results-panel.is-single-column .canvas-bookmark-view-group .canvas-bookmark-view-toggle-btn i {
-    font-size: 9.5px;
-}
-
-[data-theme="dark"] .canvas-bookmark-view-group {
-    background: rgba(255, 255, 255, 0.06);
-    border-color: rgba(255, 255, 255, 0.12);
-}
-
-[data-theme="dark"] .canvas-bookmark-view-group .canvas-bookmark-view-toggle-btn.active {
-    background: rgba(255, 255, 255, 0.16);
-    color: #60a5fa;
-    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
 }
 
 /* ==================== 搜索结果表格视图 (Tabulator) ==================== */
@@ -904,7 +786,7 @@ body.header-dock-bottom .search-results-panel.view-table .search-panel-resize-ha
     bottom: 1px;
     height: 6px;
     border-radius: 4px;
-    background: var(--border-color, rgba(0, 0, 0, 0.3));
+    background: var(--canvas-search-scrollbar-thumb, var(--border-color, rgba(0, 0, 0, 0.3)));
     cursor: grab;
     transition: background-color 0.15s ease;
     touch-action: none;
@@ -986,7 +868,7 @@ body.header-dock-bottom .search-results-panel.view-table .search-panel-resize-ha
     right: 1px;
     width: 6px;
     border-radius: 4px;
-    background: var(--border-color, rgba(0, 0, 0, 0.3));
+    background: var(--canvas-search-scrollbar-thumb, var(--border-color, rgba(0, 0, 0, 0.3)));
     cursor: grab;
     transition: background-color 0.15s ease;
     touch-action: none;
@@ -1042,7 +924,7 @@ body.header-dock-bottom .search-results-panel.view-table .search-panel-resize-ha
     right: 1px;
     width: 6px;
     border-radius: 4px;
-    background: var(--border-color, rgba(0, 0, 0, 0.3));
+    background: var(--canvas-search-scrollbar-thumb, var(--border-color, rgba(0, 0, 0, 0.3)));
     cursor: grab;
     transition: background-color 0.15s ease;
     touch-action: none;
@@ -1084,7 +966,7 @@ body.header-dock-bottom .search-results-panel.view-table .search-panel-resize-ha
 /* Header */
 .tabulator.canvas-search-tabulator .tabulator-header {
     background-color: var(--bg-secondary, #f8f9fa) !important;
-    border-bottom: 1px solid var(--border-color, rgba(0, 0, 0, 0.1)) !important;
+    border-bottom: 1px solid var(--border-strong, var(--border-color, rgba(0, 0, 0, 0.1))) !important;
     color: var(--text-secondary, #64748b) !important;
     font-weight: 600 !important;
     font-size: 11px !important;
@@ -1219,14 +1101,6 @@ body.header-dock-bottom .search-results-panel.view-table .search-panel-resize-ha
 
 .tabulator.canvas-search-tabulator .tabulator-row.tabulator-row-odd {
     background-color: var(--bg-secondary, #fbfbfb) !important;
-}
-
-.tabulator.canvas-search-tabulator .tabulator-row:hover {
-    background-color: rgba(37, 99, 235, 0.08) !important;
-}
-
-.tabulator.canvas-search-tabulator .tabulator-row.tabulator-selected {
-    background-color: rgba(37, 99, 235, 0.14) !important;
 }
 
 .tabulator.canvas-search-tabulator .tabulator-cell {
@@ -1702,7 +1576,7 @@ body.header-dock-bottom .search-results-panel.view-table .search-panel-resize-ha
     line-height: 1;
     color: var(--text-secondary);
     background: rgba(128, 128, 128, 0.12);
-    border: 1px solid rgba(128, 128, 128, 0.22);
+    border: 1px solid var(--border-control);
     cursor: pointer;
     flex-shrink: 0 !important;
     white-space: nowrap;
@@ -1776,7 +1650,7 @@ body.header-dock-bottom .search-results-panel.view-table .search-panel-resize-ha
     line-height: 1;
     color: var(--text-secondary);
     background: rgba(128, 128, 128, 0.12);
-    border: 1px solid rgba(128, 128, 128, 0.22);
+    border: 1px solid var(--border-control);
     cursor: pointer;
     flex-shrink: 0 !important;
     white-space: nowrap;
@@ -1862,16 +1736,36 @@ body.header-dock-bottom .search-results-panel.view-table .search-panel-resize-ha
     background-color: rgba(255, 255, 255, 0.02) !important;
 }
 
-[data-theme="dark"] .tabulator.canvas-search-tabulator .tabulator-row:hover {
-    background-color: rgba(59, 130, 246, 0.18) !important;
-}
-
-[data-theme="dark"] .tabulator.canvas-search-tabulator .tabulator-row.tabulator-selected {
-    background-color: rgba(59, 130, 246, 0.28) !important;
-}
-
 [data-theme="dark"] .tabulator.canvas-search-tabulator .tabulator-cell {
     border-right: 1px solid rgba(255, 255, 255, 0.06) !important;
+}
+
+/* 浅色表格的交替行本身带灰蓝色，候选底色需要比网格更饱和。 */
+:root:not([data-theme="dark"]) .search-results-panel.view-table {
+    --search-candidate-hover: #c7e3ff;
+    --search-candidate-selected: #9ecbff;
+}
+
+/* 方向键选中时，静止的鼠标不再点亮第二行。批量勾选沿用橙色。 */
+.search-results-panel:not(.selection-mode-active) .canvas-search-tabulator:not(:has(.tabulator-selected)) .tabulator-row:is(:hover, :has(:focus-visible)) {
+    background-color: var(--search-candidate-hover) !important;
+    --search-row-outline: 1px;
+}
+
+.search-results-panel:not(.selection-mode-active) .canvas-search-tabulator .tabulator-row.tabulator-selected {
+    background-color: var(--search-candidate-selected) !important;
+    --search-row-outline: 2px;
+}
+
+/* Tabulator 冻结列的层级为 11，描边覆盖整行并让鼠标事件穿透。 */
+.search-results-panel:not(.selection-mode-active) .canvas-search-tabulator .tabulator-row:is(:hover, :has(:focus-visible), .tabulator-selected)::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: 12;
+    pointer-events: none;
+    border: var(--search-row-outline, 0) solid var(--accent-text);
+    border-left-width: calc(var(--search-row-outline, 0px) * 3);
 }
 
 /* 深色模式下的表头排序指示器适配 */
@@ -1960,7 +1854,7 @@ body.header-dock-bottom .search-results-panel.view-table .search-panel-resize-ha
 }
 
 .canvas-bookmark-type-btn:hover {
-    border-color: rgba(128, 128, 128, 0.45) !important;
+    border-color: var(--border-hover) !important;
     background: rgba(128, 128, 128, 0.08) !important;
 }
 
@@ -2009,7 +1903,7 @@ body.header-dock-bottom .search-results-panel.view-table .search-panel-resize-ha
 }
 
 .canvas-structure-type-btn:hover {
-    border-color: rgba(128, 128, 128, 0.45) !important;
+    border-color: var(--border-hover) !important;
     background: rgba(128, 128, 128, 0.08) !important;
 }
 
@@ -2058,7 +1952,7 @@ body.header-dock-bottom .search-results-panel.view-table .search-panel-resize-ha
 }
 
 .canvas-description-type-btn:hover {
-    border-color: rgba(128, 128, 128, 0.45) !important;
+    border-color: var(--border-hover) !important;
     background: rgba(128, 128, 128, 0.08) !important;
 }
 
@@ -2134,14 +2028,6 @@ body.header-dock-bottom .search-results-panel.view-table .search-panel-resize-ha
     border-bottom: 1px solid var(--search-candidate-divider, rgba(255, 255, 255, 0.22));
 }
 
-.canvas-bookmark-toolbar-actions {
-    display: flex !important;
-    align-items: center !important;
-    gap: 6px !important;
-    margin-left: auto !important;
-    flex-shrink: 0 !important;
-}
-
 .canvas-bookmark-type-btn-group,
 .canvas-structure-type-btn-group,
 .canvas-description-type-btn-group {
@@ -2200,7 +2086,6 @@ html.side-panel-mode .canvas-bookmark-type-toggle.is-domain-active .canvas-bookm
     font-size: 11px !important;
 }
 
-.search-results-panel.is-single-column .canvas-bookmark-to-temp-btn,
 .search-results-panel.is-single-column .canvas-bookmark-selection-confirm-btn {
     height: 24px !important;
 }
@@ -2217,9 +2102,15 @@ html.side-panel-mode .canvas-bookmark-type-toggle.is-domain-active .canvas-bookm
     font-size: 10px !important;
 }
 
-.search-results-panel.is-single-column .canvas-bookmark-toolbar-actions {
-    gap: 4px !important;
-    flex-shrink: 0 !important;
+:is(.canvas-bookmark-type-toggle-compact, .search-results-panel.is-single-column) .canvas-bookmark-toolbar-actions {
+    gap: 4px;
+}
+
+:is(.canvas-bookmark-type-toggle-compact, .search-results-panel.is-single-column) .canvas-bookmark-toolbar-actions > button {
+    width: 24px;
+    height: 24px;
+    border-radius: 6px;
+    font-size: 11px;
 }
 
 @container search-panel (max-width: 520px) {
@@ -2245,7 +2136,6 @@ html.side-panel-mode .canvas-bookmark-type-toggle.is-domain-active .canvas-bookm
         border-radius: 6px !important;
         font-size: 11px !important;
     }
-    .canvas-bookmark-to-temp-btn,
     .canvas-bookmark-selection-confirm-btn {
         height: 24px !important;
     }
@@ -2260,8 +2150,13 @@ html.side-panel-mode .canvas-bookmark-type-toggle.is-domain-active .canvas-bookm
         font-size: 10px !important;
     }
     .canvas-bookmark-toolbar-actions {
-        gap: 4px !important;
-        flex-shrink: 0 !important;
+        gap: 4px;
+    }
+    .canvas-bookmark-toolbar-actions > button {
+        width: 24px;
+        height: 24px;
+        border-radius: 6px;
+        font-size: 11px;
     }
 }
 
@@ -2692,6 +2587,25 @@ html.side-panel-mode .canvas-bookmark-type-toggle.is-domain-active .canvas-bookm
     flex-direction: column !important;
 }
 
+/* 书签、卡片和说明共用。用面板底色衬出每个候选，保留工具栏原有配色。 */
+.search-results-panel.view-grid[data-panel-type="results"] {
+    --grid-card-border: #505d69;
+    --grid-card-shadow: 0 2px 3px rgb(28 40 54 / 14%);
+    background-color: var(--bg-tertiary);
+}
+
+[data-theme="dark"] .search-results-panel.view-grid[data-panel-type="results"] {
+    --grid-card-border: #78838f;
+    --grid-card-shadow: 0 2px 4px rgb(0 0 0 / 38%);
+    background-color: var(--search-candidate-surface);
+}
+
+/* 仅交换深色网格的面板和卡片底色，悬停与选中色仍由面板提供。 */
+[data-theme="dark"] .search-results-panel.view-grid[data-panel-type="results"] .search-result-item {
+    --search-candidate-surface: var(--bg-primary);
+    --text-tertiary: #a4adb9;
+}
+
 .search-results-panel.view-grid .search-results-items-container {
     width: 100%;
     flex-shrink: 0 !important;
@@ -2738,12 +2652,13 @@ html.side-panel-mode .canvas-bookmark-type-toggle.is-domain-active .canvas-bookm
 
 /* 网格卡片：书签模式默认三行结构 (一行图标+标题，两行信息) */
 .search-results-panel.view-grid .search-result-item {
-    background: var(--bg-elevated) !important;
-    border: 1px solid var(--border-color) !important;
+    background: var(--search-candidate-surface) !important;
+    border: 1px solid var(--grid-card-border, var(--border-color)) !important;
+    box-shadow: var(--grid-card-shadow, none);
     border-radius: 8px !important;
     padding: 9px 12px !important;
     margin: 0 !important;
-    transition: all 0.18s ease;
+    transition: background-color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease, transform 0.15s ease;
     cursor: pointer;
     position: relative;
     box-sizing: border-box;
@@ -2782,17 +2697,20 @@ html.side-panel-mode .canvas-bookmark-type-toggle.is-domain-active .canvas-bookm
     contain-intrinsic-size: 260px 64px !important;
 }
 
+.search-results-panel.view-grid .search-result-item:is(:hover, :has(:focus-visible)) {
+    border-color: var(--accent-text) !important;
+    box-shadow: var(--shadow-md) !important;
+    background: var(--search-candidate-hover) !important;
+}
+
 .search-results-panel.view-grid .search-result-item:hover {
-    border-color: var(--accent-primary) !important;
-    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08), var(--shadow-sm) !important;
     transform: translateY(-1px);
-    background: var(--bg-secondary) !important;
 }
 
 .search-results-panel.view-grid .search-result-item.selected {
-    border-color: var(--accent-primary) !important;
-    box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent-primary) 32%, transparent 68%), var(--shadow-sm) !important;
-    background: var(--bg-secondary) !important;
+    border-color: var(--accent-text) !important;
+    box-shadow: 0 0 0 1px var(--accent-text), var(--shadow-sm) !important;
+    background: var(--search-candidate-selected) !important;
 }
 
 /* 彻底移除右上角绿点、左上角序号等一切多余装饰 */
@@ -2905,6 +2823,17 @@ html.side-panel-mode .canvas-bookmark-type-toggle.is-domain-active .canvas-bookm
     opacity: 0.5;
 }
 
+:root:not([data-theme="dark"]) .canvas-search-title-settings-btn {
+    opacity: 1;
+    color: var(--text-primary);
+    border-radius: 5px;
+}
+
+:root:not([data-theme="dark"]) .canvas-search-title-settings-btn:is(:hover, [aria-expanded="true"]) {
+    box-shadow: inset 0 0 0 1px var(--border-control);
+    background: var(--bg-primary);
+}
+
 .tabulator.canvas-search-tabulator .tabulator-col[tabulator-field="title"] .tabulator-col-title {
     overflow: visible;
 }
@@ -2925,7 +2854,7 @@ html.side-panel-mode .canvas-bookmark-type-toggle.is-domain-active .canvas-bookm
     overflow: auto;
     margin: 0;
     padding: 10px;
-    border: 1px solid var(--border-color, #cbd5e1);
+    border: 1px solid var(--border-strong, #cbd5e1);
     border-radius: 10px;
     background: var(--bg-elevated, #fff);
     color: var(--text-primary, #1e293b);
@@ -4160,7 +4089,7 @@ html.side-panel-mode .canvas-bookmark-type-toggle.is-domain-active .canvas-bookm
     max-width: calc(100vw - 24px);
     max-height: 420px;
     background: var(--bg-elevated);
-    border: 1px solid var(--border-color);
+    border: 1px solid var(--border-strong);
     border-radius: 12px;
     box-shadow: 0 16px 36px rgba(0, 0, 0, 0.22), 0 4px 12px rgba(0, 0, 0, 0.1);
     backdrop-filter: blur(16px);
@@ -6888,7 +6817,7 @@ html.side-panel-mode .canvas-bookmark-type-toggle.is-domain-active .canvas-bookm
     padding: 10px 12px;
     background: var(--bg-elevated, #ffffff);
     color: var(--text-primary, #1f2937);
-    border: 1px solid var(--border-color, rgba(0, 0, 0, 0.14));
+    border: 1px solid var(--border-strong);
     border-radius: 11px;
     box-shadow: 0 10px 28px rgba(0, 0, 0, 0.2);
     font-size: 12px;
@@ -7020,7 +6949,7 @@ html.side-panel-mode .canvas-bookmark-type-toggle.is-domain-active .canvas-bookm
     padding: 12px 14px;
     background: var(--bg-elevated, #ffffff);
     color: var(--text-primary, #1f2937);
-    border: 1px solid var(--border-color, rgba(0, 0, 0, 0.12));
+    border: 1px solid var(--border-strong, rgba(0, 0, 0, 0.12));
     border-radius: 10px;
     box-shadow: 0 12px 32px rgba(0, 0, 0, 0.22);
     font-size: 11.5px;
@@ -7383,7 +7312,7 @@ html.side-panel-mode .canvas-bookmark-type-toggle.is-domain-active .canvas-bookm
 
 .canvas-export-special-btn:hover {
     background: var(--bg-hover, rgba(128, 128, 128, 0.16));
-    border-color: rgba(128, 128, 128, 0.48);
+    border-color: var(--border-hover);
 }
 
 .canvas-export-special-star {
@@ -7400,7 +7329,7 @@ html.side-panel-mode .canvas-bookmark-type-toggle.is-domain-active .canvas-bookm
     height: 26px;
     padding: 0 8px;
     border-radius: 6px;
-    border: 1px solid rgba(136, 136, 136, 0.38);
+    border: 1px solid var(--border-control);
     background: rgba(136, 136, 136, 0.1);
     color: var(--text-primary);
     font-size: 11.5px;
@@ -7413,7 +7342,7 @@ html.side-panel-mode .canvas-bookmark-type-toggle.is-domain-active .canvas-bookm
 
 .canvas-export-blank-btn:hover {
     background: rgba(136, 136, 136, 0.18);
-    border-color: rgba(136, 136, 136, 0.62);
+    border-color: var(--border-hover);
 }
 
 .canvas-export-blank-btn .canvas-dir-icon-badge-md {
@@ -7435,7 +7364,7 @@ html.side-panel-mode .canvas-bookmark-type-toggle.is-domain-active .canvas-bookm
     height: 26px;
     padding: 0 9px;
     border-radius: 6px;
-    border: 1px solid var(--border-color, rgba(128, 128, 128, 0.28));
+    border: 1px solid var(--border-control, rgba(128, 128, 128, 0.28));
     background: var(--bg-secondary, rgba(128, 128, 128, 0.08));
     color: var(--text-primary);
     font-size: 11.5px;
@@ -7453,7 +7382,7 @@ html.side-panel-mode .canvas-bookmark-type-toggle.is-domain-active .canvas-bookm
 
 .canvas-export-op-btn:hover {
     background: var(--bg-hover, rgba(128, 128, 128, 0.16));
-    border-color: rgba(128, 128, 128, 0.48);
+    border-color: var(--border-hover);
 }
 
 /* ==================== 二级 ⓘ 信息配置浮层 ==================== */
@@ -7467,7 +7396,7 @@ html.side-panel-mode .canvas-bookmark-type-toggle.is-domain-active .canvas-bookm
     gap: 8px;
     padding: 10px 12px;
     border-radius: 11px;
-    border: 1px solid var(--border-color, rgba(0, 0, 0, 0.14));
+    border: 1px solid var(--border-strong);
     background: var(--bg-elevated, #ffffff);
     color: var(--text-primary, #1f2937);
     box-shadow: 0 12px 32px rgba(0, 0, 0, 0.24);
@@ -7905,14 +7834,7 @@ body:not(.header-dock-bottom) .search-results-panel.view-grid.selection-mode-act
 }
 
 /* ==================== 勾选模式（Selection Mode）视觉高亮 ==================== */
-/* 1. 导出按钮激活、展开菜单或进入勾选模式时的边框与高亮 */
-.canvas-bookmark-to-temp-btn.is-active,
-.canvas-bookmark-to-temp-btn.is-menu-open {
-    border-color: var(--accent-primary, #2563eb) !important;
-    background: color-mix(in srgb, var(--accent-primary, #2563eb) 16%, transparent) !important;
-    color: var(--accent-primary, #2563eb) !important;
-}
-
+/* 1. 勾选模式沿用临时栏目强调色。 */
 .canvas-bookmark-to-temp-btn.is-selection-mode {
     border-color: var(--canvas-dir-color-special-temp, #e9973f) !important;
     background: color-mix(in srgb, var(--canvas-dir-color-special-temp, #e9973f) 18%, transparent) !important;
@@ -8272,46 +8194,41 @@ body:not(.header-dock-bottom) .search-results-panel.view-grid.selection-mode-act
    搜索历史（最近搜索）样式模块
    ============================================================================= */
 
-/* 搜索历史与模式选择分块容器：保证两者的外层内边距完全一致 */
+/* 搜索历史与模式选择分块容器 */
 .search-history-section,
 .search-mode-menu-section,
 .search-mode-suggestions-section {
     position: relative;
-    padding: 2px 2px 4px 2px;
+    padding: 2px 2px 4px;
     box-sizing: border-box;
 }
 
+/* 操作栏外侧只留面板自身的 3px，分隔线与标签之间的间距保持不变。 */
 .search-history-section {
     display: flex;
     flex-direction: column;
+    gap: 4px;
+    padding-bottom: 0;
 }
 
-/* 当标题栏在上方时（默认/非底部停靠）：最近搜索操作栏在内容下方 */
-body:not(.header-dock-bottom) .search-history-section .search-history-header {
-    order: 2;
-    border-bottom: none !important;
-    border-top: 1px solid var(--search-candidate-divider, var(--border-color)) !important;
-    margin-top: 4px;
-    margin-bottom: 0;
-}
-
-body:not(.header-dock-bottom) .search-history-section .search-history-list,
-body:not(.header-dock-bottom) .search-history-section .search-history-empty {
+.search-history-section .search-history-header {
     order: 1;
+    border-top: 1px solid var(--search-candidate-divider, var(--border-color));
+    padding-bottom: 0;
+    height: 26px;
+    min-height: 26px;
 }
 
-/* 当标题栏在下方时（header-dock-bottom）：面板向上展开，最近搜索操作栏在上方 */
-body.header-dock-bottom .search-history-section .search-history-header {
-    order: 1;
-    border-top: none !important;
-    border-bottom: 1px solid var(--search-candidate-divider, var(--border-color)) !important;
-    margin-top: 0;
-    margin-bottom: 4px;
+/* 与面板向上展开的条件保持一致，操作栏移到标签上方。 */
+body.header-dock-bottom:not(.header-compact) .search-history-section {
+    padding-block: 0 4px;
 }
 
-body.header-dock-bottom .search-history-section .search-history-list,
-body.header-dock-bottom .search-history-section .search-history-empty {
-    order: 2;
+body.header-dock-bottom:not(.header-compact) .search-history-header {
+    order: -1;
+    border-top: none;
+    border-bottom: 1px solid var(--search-candidate-divider, var(--border-color));
+    padding-block: 0 3px;
 }
 
 /* 统一的分块头部（最近搜索、模式切换） */
@@ -8667,7 +8584,7 @@ body.header-dock-bottom .search-history-section .search-history-empty {
 .search-history-item:hover {
     background: var(--bg-tertiary);
     border-color: var(--accent-primary, #3b82f6);
-    color: var(--accent-primary, #3b82f6);
+    color: var(--accent-text, #085bb8);
     z-index: 15;
 }
 
@@ -8691,7 +8608,7 @@ body.header-dock-bottom .search-history-section .search-history-empty {
     display: flex;
     align-items: center;
     justify-content: center;
-    background: #ffffff;
+    background: var(--bg-elevated);
     border: 1px solid var(--border-color, rgba(0, 0, 0, 0.18));
     color: var(--text-secondary, #64748b);
     box-shadow: 0 1px 3px rgba(0, 0, 0, 0.18);
@@ -8900,28 +8817,6 @@ body.header-dock-bottom .search-history-section .search-history-empty {
     border-color: rgba(255, 255, 255, 0.14);
 }
 /* Search filters share the create/export bubble's controls and spacing. */
-.canvas-search-filter-btn {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    flex: 0 0 28px;
-    width: 28px;
-    height: 28px;
-    padding: 0;
-    border: 1px solid var(--border-color, #8888);
-    border-radius: 7px;
-    background: var(--bg-secondary);
-    color: var(--text-secondary);
-    cursor: pointer;
-    font-size: 12.5px;
-}
-.canvas-search-filter-btn:hover,
-.canvas-search-filter-btn.active,
-.canvas-search-filter-btn[aria-expanded="true"] {
-    color: var(--canvas-dir-color-special-temp, #e9973f);
-    border-color: rgba(233, 151, 63, 0.6);
-    background: rgba(233, 151, 63, 0.12);
-}
 .canvas-search-filter-popover {
     position: fixed;
     z-index: 100100;
@@ -8930,7 +8825,7 @@ body.header-dock-bottom .search-history-section .search-history-empty {
     gap: 8px;
     box-sizing: border-box;
     padding: 10px 12px;
-    border: 1px solid var(--border-color, rgba(0, 0, 0, 0.14));
+    border: 1px solid var(--border-strong);
     border-radius: 11px;
     background: var(--bg-elevated, #fff);
     color: var(--text-primary, #1f2937);
@@ -9018,7 +8913,6 @@ body.header-dock-bottom .search-history-section .search-history-empty {
 .canvas-search-filter-date-actions { display: flex; align-items: center; justify-content: flex-end; gap: 6px; margin-top: 6px; }
 .canvas-search-filter-date-summary { margin: 5px 0 0; color: var(--canvas-dir-color-special-temp, #e9973f); font-size: 11px; overflow-wrap: anywhere; }
 .canvas-search-filter-popover :is(button, input, select):focus-visible,
-.canvas-search-filter-btn:focus-visible,
 .canvas-search-filter-chips button:focus-visible { outline: 2px solid var(--accent-primary, #2563eb); outline-offset: 2px; }
 .canvas-search-filter-error { color: var(--danger-color, #dc2626); margin: 4px 0 0; font-size: 11px; line-height: 1.4; }
 .canvas-search-filter-error:empty { display: none; }
@@ -9026,10 +8920,6 @@ body.header-dock-bottom .search-history-section .search-history-empty {
 #canvas-search-time-help { margin: 0 0 8px; padding: 8px; border-radius: 6px; background: var(--bg-secondary); color: var(--text-secondary); font-size: 11px; line-height: 1.5; }
 .canvas-search-filter-chips { display: flex; flex-wrap: wrap; gap: 5px; padding: 4px 10px 8px; font-size: 11px; }
 .canvas-search-filter-chips button { min-width: 0; padding: 3px 8px; border: 1px solid var(--border-color, #8888); border-radius: 6px; background: var(--bg-secondary); color: var(--text-primary); font: inherit; cursor: pointer; overflow-wrap: anywhere; text-align: start; }
-@container search-panel (max-width: 520px) {
-    .canvas-search-filter-btn { flex-basis: 24px; width: 24px; height: 24px; font-size: 11px; }
-    .canvas-bookmark-toolbar-actions { gap: 4px !important; }
-}
 @media (max-width: 380px) {
     .canvas-search-filter-date-fields { grid-template-columns: minmax(0, 1fr); }
 }

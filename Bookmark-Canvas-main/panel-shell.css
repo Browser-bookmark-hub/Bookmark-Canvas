@@ -9,8 +9,9 @@ body {
 }
 
 html[data-theme="light"],
-html[data-theme="light"] body {
-  background: #f8fafc;
+html[data-theme="light"] body,
+html[data-theme="light"] #canvasSidePanelFrame {
+  background: #ecedea;
   color-scheme: light;
 }
 
@@ -20,8 +21,4 @@ html[data-theme="light"] body {
   height: 100%;
   border: 0;
   background: #0f1117;
-}
-
-html[data-theme="light"] #canvasSidePanelFrame {
-  background: #f8fafc;
 }

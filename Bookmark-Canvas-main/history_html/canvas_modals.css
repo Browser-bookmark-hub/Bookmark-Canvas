@@ -235,19 +235,19 @@
 /* ==================== Canvas 帮助按钮样式 ==================== */
 .canvas-help-btn {
     padding: 5px 5px;
-    background: linear-gradient(to bottom, #ffffff, #f8f9fa);
-    border: 1px solid #d0d7de;
+    background: var(--bg-secondary);
+    border: 1px solid var(--border-control);
     border-radius: 6px;
     cursor: pointer;
     font-size: 12px;
     transition: all 0.15s ease;
-    color: #57606a;
+    color: var(--text-secondary);
 }
 
 .canvas-help-btn:hover {
-    background: linear-gradient(to bottom, #f6f8fa, #eaeef2);
-    border-color: #0969da;
-    color: #0969da;
+    background: var(--bg-tertiary);
+    border-color: var(--accent-primary);
+    color: var(--accent-text);
     transform: translateY(-1px);
     box-shadow: 0 2px 4px rgba(0, 0, 0, 0.08);
 }
@@ -271,7 +271,7 @@
     top: 90px;
     left: 20px;
     background: var(--bg-elevated, #ffffff);
-    border: 1px solid var(--border-color);
+    border: 1px solid var(--border-strong);
     border-radius: 10px;
     padding: 0;
     box-shadow: 0 4px 16px rgba(0, 0, 0, 0.15);
@@ -292,7 +292,7 @@
     min-height: 44px;
     padding: 10px 14px;
     box-sizing: border-box;
-    border-bottom: 1px solid var(--border-color);
+    border-bottom: 1px solid var(--border-control);
     flex-shrink: 0;
 }
 
@@ -570,6 +570,10 @@
     gap: 6px;
 }
 
+.canvas-help-move-operations .canvas-help-key {
+    flex: 0 0 auto;
+}
+
 .canvas-help-batch-operations {
     margin-top: 8px;
 }
@@ -632,7 +636,7 @@
     top: 90px;
     left: 20px;
     background: var(--bg-elevated, #ffffff);
-    border: 1px solid var(--border-color);
+    border: 1px solid var(--border-strong);
     border-radius: 10px;
     padding: 0;
     box-shadow: 0 4px 16px rgba(0, 0, 0, 0.15);
@@ -677,7 +681,7 @@ html[lang="en"] #canvasOpenSourceModal.canvas-manage-modal {
     min-height: 44px;
     padding: 10px 18px;
     box-sizing: border-box;
-    border-bottom: 1px solid var(--border-color);
+    border-bottom: 1px solid var(--border-control);
 }
 
 .canvas-manage-modal-header h4 {
@@ -839,7 +843,7 @@ html[lang="en"] #canvasOpenSourceModal.canvas-manage-modal {
     margin-left: auto;
     min-height: 27px;
     padding: 2px 10px;
-    border: 1px solid var(--border-color);
+    border: 1px solid var(--border-control);
     background: var(--bg-secondary);
     color: var(--text-primary);
     border-radius: 6px;
@@ -1342,7 +1346,7 @@ html[lang="en"] #canvasManageModal .canvas-manage-section-title span {
     min-height: 38px;
     padding: 10px 12px;
     background: var(--bg-secondary);
-    border: 1px solid var(--border-color);
+    border: 1px solid var(--border-control);
     border-radius: 8px;
     cursor: pointer;
     font-size: 13px;
@@ -1449,7 +1453,7 @@ html[lang="en"] #canvasManageModal .canvas-manage-split-group.canvas-manage-hori
 
 .canvas-manage-btn.canvas-manage-btn-split {
     flex: none;
-    border: 1px solid var(--border-color);
+    border: 1px solid var(--border-control);
     border-radius: 8px !important;
     background: var(--bg-secondary);
     justify-content: flex-start;
@@ -1480,7 +1484,7 @@ html[lang="en"] #canvasManageModal .canvas-manage-split-group.canvas-manage-hori
 .canvas-sidepanel-popover {
     position: fixed;
     background: var(--bg-primary);
-    border: 1px solid var(--border-color);
+    border: 1px solid var(--border-strong);
     border-radius: 10px;
     padding: 10px 12px;
     box-shadow: 0 6px 20px rgba(0, 0, 0, 0.2);
@@ -3316,7 +3320,7 @@ body.canvas-popover-active .md-align-popover {
     position: fixed;
     transform: translateX(-50%);
     background: var(--bg-primary);
-    border: 1px solid var(--border-color);
+    border: 1px solid var(--border-strong);
     border-radius: 10px;
     padding: 10px 12px;
     box-shadow: 0 6px 20px rgba(0, 0, 0, 0.2);
@@ -3360,7 +3364,7 @@ body.canvas-popover-active .md-align-popover {
     border-radius: 6px;
     font-size: 11px;
     cursor: pointer;
-    border: 1px solid var(--border-color);
+    border: 1px solid var(--border-control);
     background: var(--bg-secondary);
     color: var(--text-secondary);
     transition: all 0.15s ease;
@@ -3906,7 +3910,7 @@ body.canvas-popover-active .md-align-popover {
     bottom: 100%;
     /* 箭头在 Tooltip 上方 */
     top: auto;
-    border-bottom-color: rgba(0, 0, 0, 0.9);
+    border-bottom-color: var(--border-color);
     border-top-color: transparent;
 }
 
@@ -3923,8 +3927,9 @@ body.canvas-popover-active .md-align-popover {
     top: calc(100% + 1px);
     left: 50%;
     transform: translateX(-50%);
-    background: rgba(0, 0, 0, 0.9);
-    color: white;
+    background: var(--bg-elevated);
+    border: 1px solid var(--border-color);
+    color: var(--text-primary);
     padding: 6px 10px;
     border-radius: 6px;
     font-size: 12px;
@@ -4778,7 +4783,7 @@ body.canvas-popover-active .md-align-popover {
     margin: 0 0 7px;
     font-size: 14px;
     font-weight: 700;
-    color: var(--accent-primary, #0969da);
+    color: var(--transfer-accent);
 }
 
 .github-config-grid {
@@ -4810,10 +4815,10 @@ body.canvas-popover-active .md-align-popover {
     width: 100%;
     min-height: 30px;
     box-sizing: border-box;
-    border: 1px solid #d0d7de;
+    border: 1px solid var(--transfer-border);
     border-radius: 7px;
-    background: #ffffff;
-    color: #24292f;
+    background: var(--bg-primary);
+    color: var(--text-primary);
     padding: 5px 8px;
     font-size: 12px;
     outline: none;
@@ -4822,12 +4827,12 @@ body.canvas-popover-active .md-align-popover {
 .github-config-field input:focus,
 .github-config-field select:focus,
 .github-config-field textarea:focus {
-    border-color: #0969da;
-    box-shadow: 0 0 0 2px rgba(9, 105, 218, 0.16);
+    border-color: var(--accent-primary);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent-primary) 16%, transparent);
 }
 
 .github-config-field.is-disabled {
-    color: #8c959f;
+    color: var(--text-tertiary);
 }
 
 .github-config-field.is-disabled input,
@@ -4835,9 +4840,9 @@ body.canvas-popover-active .md-align-popover {
 .github-config-field input:disabled,
 .github-config-field textarea:disabled {
     cursor: not-allowed;
-    border-color: #d8dee4;
-    background: #f6f8fa;
-    color: #8c959f;
+    border-color: var(--border-color-light);
+    background: var(--bg-secondary);
+    color: var(--text-tertiary);
     box-shadow: none;
 }
 
@@ -4852,26 +4857,26 @@ body.canvas-popover-active .md-align-popover {
     width: 100%;
     min-height: 30px;
     box-sizing: border-box;
-    border: 1px solid #d0d7de;
+    border: 1px solid var(--transfer-border);
     border-radius: 7px;
-    background: #ffffff;
-    color: #24292f;
+    background: var(--bg-primary);
+    color: var(--text-primary);
     padding: 5px 8px;
     font-size: 12px;
     outline: none;
-    transition: all 0.15s ease;
+    transition: border-color 0.15s, box-shadow 0.15s;
 }
 
 .github-config-guide-input:focus {
-    border-color: #0969da;
-    box-shadow: 0 0 0 2px rgba(9, 105, 218, 0.16);
+    border-color: var(--accent-primary);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent-primary) 16%, transparent);
 }
 
 .github-config-guide-input:disabled {
     cursor: not-allowed;
-    border-color: #d8dee4;
-    background: #f6f8fa;
-    color: #8c959f;
+    border-color: var(--border-color-light);
+    background: var(--bg-secondary);
+    color: var(--text-tertiary);
     box-shadow: none;
 }
 
@@ -4893,7 +4898,7 @@ body.canvas-popover-active .md-align-popover {
     margin-bottom: 7px;
     font-size: 14px;
     font-weight: 700;
-    color: var(--accent-primary, #0969da);
+    color: var(--transfer-accent);
 }
 
 .github-config-inline {
@@ -4937,9 +4942,9 @@ body.canvas-popover-active .md-align-popover {
 .github-path-input-wrapper {
     display: flex;
     align-items: center;
-    border: 1px solid #d0d7de;
+    border: 1px solid var(--transfer-border);
     border-radius: 7px;
-    background: #ffffff;
+    background: var(--bg-primary);
     width: 100%;
     box-sizing: border-box;
     overflow: hidden;
@@ -4947,16 +4952,16 @@ body.canvas-popover-active .md-align-popover {
 }
 
 .github-path-input-wrapper:focus-within {
-    border-color: #0969da;
-    box-shadow: 0 0 0 2px rgba(9, 105, 218, 0.16);
+    border-color: var(--accent-primary);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent-primary) 16%, transparent);
 }
 
 .github-path-prefix {
-    background: rgba(175, 184, 193, 0.2);
-    color: #57606a;
+    background: var(--bg-secondary);
+    color: var(--text-secondary);
     padding: 5px 8px;
     font-family: monospace;
-    border-right: 1px solid #d0d7de;
+    border-right: 1px solid var(--border-control);
     font-size: 12px;
     user-select: none;
     display: inline-flex;
@@ -4988,7 +4993,7 @@ body.canvas-popover-active .md-align-popover {
 
 .github-path-detail-input-row .github-path-prefix {
     padding: 7px 10px;
-    border-right-color: #d0d7de;
+    border-right-color: var(--border-control);
     font-size: 13px;
     max-width: calc(100% - 100px);
     flex-shrink: 1;
@@ -5055,7 +5060,7 @@ body.canvas-popover-active .md-align-popover {
     font-size: 12px;
     outline: none;
     text-align: center;
-    transition: all 0.15s ease;
+    transition: border-color 0.15s, box-shadow 0.15s;
 }
 
 #importModeThresholdInput:focus {
@@ -5089,9 +5094,17 @@ body.canvas-popover-active .md-align-popover {
     height: 8px;
 }
 
-.github-config-info-trigger:hover {
-    background: var(--accent-primary);
-    color: #ffffff;
+button.github-config-info-trigger {
+    cursor: pointer;
+    padding: 0;
+    border: 1px solid var(--transfer-border);
+    width: 20px;
+    height: 20px;
+}
+
+.github-config-info-trigger:is(:hover, :focus-visible) {
+    background: var(--transfer-accent);
+    color: var(--bg-primary);
 }
 
 .github-config-info-tooltip {
@@ -5114,18 +5127,18 @@ body.canvas-popover-active .md-align-popover {
     pointer-events: none;
     transition: opacity 0.15s ease, transform 0.15s ease;
     z-index: 999;
-    white-space: nowrap;
+    white-space: normal;
+    max-width: min(200px, 45vw);
+    visibility: hidden;
 }
 
-.github-config-info-tooltip.is-zh {
-    width: max-content;
+.github-config-threshold-field .github-config-info-tooltip {
+    left: auto;
+    right: 0;
 }
 
-.github-config-info-tooltip.is-en {
-    width: max-content;
-}
-
-.github-config-info-trigger:hover .github-config-info-tooltip {
+.github-config-info-trigger:is(:hover, :focus-visible) .github-config-info-tooltip {
+    visibility: visible;
     opacity: 1;
     pointer-events: auto;
     transform: translateY(0);
@@ -5147,8 +5160,8 @@ body.canvas-popover-active .md-align-popover {
 }
 
 .github-path-warning-btn {
-    border: 1px solid var(--tag-red, #cf222e) !important;
-    color: var(--tag-red, #cf222e) !important;
+    border: 1px solid var(--transfer-danger) !important;
+    color: var(--transfer-danger) !important;
     display: inline-flex !important;
     align-items: center;
     gap: 4px;
@@ -5164,10 +5177,10 @@ body.canvas-popover-active .md-align-popover {
     box-sizing: border-box;
     min-height: 30px;
     padding: 7px 9px;
-    border: 1px solid #e5e7eb;
+    border: 1px solid var(--border-color);
     border-radius: 7px;
-    background: rgba(246, 248, 250, 0.78);
-    color: #57606a;
+    background: var(--bg-secondary);
+    color: var(--text-secondary);
     font-size: 12px;
     line-height: 1.45;
 }
@@ -5190,7 +5203,7 @@ body.canvas-popover-active .md-align-popover {
 }
 
 .github-config-muted {
-    color: #6b7280;
+    color: var(--text-tertiary);
 }
 
 .github-config-status {
@@ -5198,15 +5211,15 @@ body.canvas-popover-active .md-align-popover {
     margin: 6px 0 0;
     font-size: 12px;
     line-height: 1.35;
-    color: #57606a;
+    color: var(--text-secondary);
 }
 
 .github-config-status[data-type="success"] {
-    color: #1a7f37;
+    color: var(--transfer-success);
 }
 
 .github-config-status[data-type="error"] {
-    color: #cf222e;
+    color: var(--transfer-danger);
 }
 
 .github-config-actions,
@@ -5260,20 +5273,21 @@ body.canvas-popover-active .md-align-popover {
 }
 
 .github-path-detail-label {
+    display: block;
     margin: 0 0 6px;
     font-size: 13px;
     font-weight: 600;
-    color: #24292f;
+    color: var(--text-primary);
 }
 
 .github-path-detail-input-row input {
     width: 100%;
     min-height: 34px;
     box-sizing: border-box;
-    border: 1px solid #d0d7de;
+    border: 1px solid var(--transfer-border);
     border-radius: 8px;
-    background: #ffffff;
-    color: #24292f;
+    background: var(--bg-primary);
+    color: var(--text-primary);
     padding: 7px 10px;
     font-size: 13px;
     outline: none;
@@ -5295,39 +5309,39 @@ body.canvas-popover-active .md-align-popover {
 }
 
 .github-path-detail-input-row input:focus {
-    border-color: #0969da;
-    box-shadow: 0 0 0 2px rgba(9, 105, 218, 0.16);
+    border-color: var(--accent-primary);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent-primary) 16%, transparent);
 }
 
 .github-path-format-note {
     margin-top: 16px;
     padding: 10px 12px;
-    border: 1px solid #e5e7eb;
+    border: 1px solid var(--border-color);
     border-radius: 10px;
 }
 
 .github-path-format-note div {
     font-size: 13px;
     font-weight: 600;
-    color: #24292f;
+    color: var(--text-primary);
 }
 
 .github-path-format-note span {
     display: block;
     margin-top: 4px;
-    color: #666;
+    color: var(--text-secondary);
     font-size: 12px;
     line-height: 1.45;
 }
 
 .github-path-help-divider {
     border: 0;
-    border-top: 1px solid #e5e7eb;
+    border-top: 1px solid var(--border-color);
     margin: 16px 0 12px;
 }
 
 .github-confirm-message {
-    color: #24292f;
+    color: var(--text-primary);
     font-size: 13px;
     line-height: 1.6;
 }
@@ -5341,7 +5355,7 @@ body.canvas-popover-active .md-align-popover {
     max-width: 100%;
     padding: 2px 6px;
     border-radius: 6px;
-    background: rgba(175, 184, 193, 0.2);
+    background: var(--bg-secondary);
     word-break: break-all;
 }
 
@@ -5358,13 +5372,122 @@ body.canvas-popover-active .md-align-popover {
 
 .github-confirm-actions #githubConfirmOk {
     min-width: 108px;
-    height: 30px;
-    border-color: color-mix(in srgb, var(--accent-primary) 50%, var(--border-color));
-    background: color-mix(in srgb, var(--accent-primary) 14%, var(--bg-secondary));
 }
 
-.github-confirm-actions #githubConfirmOk:hover {
-    background: color-mix(in srgb, var(--accent-primary) 22%, var(--bg-secondary));
+.github-push-summary {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 6px 12px;
+    margin-bottom: 12px;
+    padding: 10px;
+    border-radius: 8px;
+    background: var(--bg-secondary);
+    border: 1px solid var(--border-color);
+    font-size: 12px;
+    line-height: 1.5;
+}
+
+.github-push-summary code {
+    white-space: normal;
+    overflow-wrap: anywhere;
+    text-align: right;
+}
+
+.github-push-changes {
+    grid-column: 1 / -1;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 4px;
+    padding-top: 6px;
+    border-top: 1px solid var(--border-color);
+    font-variant-numeric: tabular-nums;
+}
+
+.github-push-updated {
+    color: var(--transfer-accent);
+}
+
+.github-push-deleted {
+    color: var(--transfer-danger);
+}
+
+.github-selective-pull-row {
+    display: grid;
+    grid-template-columns: auto auto minmax(0, 1fr);
+    column-gap: 6px;
+    align-items: center;
+    padding: 9px 10px;
+    cursor: pointer;
+}
+
+.github-selective-pull-row + .github-selective-pull-row {
+    border-top: 1px solid var(--border-color);
+}
+
+.github-selective-pull-row input {
+    margin: 0;
+}
+
+.github-selective-index {
+    min-width: 18px;
+    font-size: 12px;
+    color: var(--text-secondary);
+}
+
+.github-selective-pull-row:hover,
+.github-selective-pull-row:focus-within {
+    background: color-mix(in srgb, var(--accent-primary) 8%, var(--bg-secondary));
+}
+
+.github-selective-pull-row:has(input:checked) {
+    background: color-mix(in srgb, var(--accent-primary) 14%, var(--bg-secondary));
+    box-shadow: inset 3px 0 var(--transfer-accent);
+}
+
+#githubPullOverwriteThresholdConfig {
+    grid-column: 1 / -1;
+}
+
+.github-pull-overwrite-threshold-input {
+    width: 72px;
+    height: 28px;
+    text-align: center;
+    appearance: textfield;
+    border: 1px solid var(--transfer-border);
+    border-radius: 6px;
+    color: var(--text-primary);
+    background: var(--bg-primary);
+}
+
+.github-pull-overwrite-threshold-input::-webkit-inner-spin-button,
+.github-pull-overwrite-threshold-input::-webkit-outer-spin-button {
+    margin: 0;
+    -webkit-appearance: none;
+}
+
+@media (max-width: 420px) {
+    .github-config-pull-row {
+        flex-wrap: wrap;
+    }
+
+    .github-config-pull-mode-field {
+        flex-basis: 100%;
+    }
+
+    .github-config-threshold-field .github-config-info-tooltip {
+        left: 0;
+        right: auto;
+    }
+
+    .github-push-summary {
+        grid-template-columns: minmax(0, 1fr);
+        row-gap: 4px;
+    }
+
+    .github-push-summary code {
+        text-align: left;
+    }
 }
 
 .github-operation-text {
@@ -5393,7 +5516,7 @@ body.canvas-popover-active .md-align-popover {
     min-width: 0;
     padding: 2px 6px;
     border-radius: 6px;
-    background: rgba(175, 184, 193, 0.2);
+    background: var(--bg-secondary);
     color: var(--text-primary);
     font-size: 12px;
     line-height: 1.4;
@@ -5433,7 +5556,7 @@ body.canvas-popover-active .md-align-popover {
 }
 
 .github-path-help-notes {
-    color: #57606a;
+    color: var(--text-secondary);
     font-size: 12px;
     line-height: 1.45;
 }
@@ -5453,21 +5576,16 @@ body.canvas-popover-active .md-align-popover {
     line-height: 1 !important;
 }
 
-.github-danger-btn {
-    background: #cf222e !important;
-    border-color: #cf222e !important;
-}
-
 html[data-theme="dark"] .github-config-field input,
 html[data-theme="dark"] .github-config-field select,
 html[data-theme="dark"] .github-config-field textarea {
-    border-color: #3a3b3c;
+    border-color: var(--transfer-border);
     background: #242526;
     color: #e4e6eb;
 }
 
 html[data-theme="dark"] .github-config-field.is-disabled {
-    color: #777b80;
+    color: var(--text-secondary);
 }
 
 html[data-theme="dark"] .github-config-field.is-disabled input,
@@ -5476,7 +5594,7 @@ html[data-theme="dark"] .github-config-field input:disabled,
 html[data-theme="dark"] .github-config-field textarea:disabled {
     border-color: #343536;
     background: #1f2021;
-    color: #777b80;
+    color: var(--text-secondary);
 }
 
 html[data-theme="dark"] .github-config-subsection,
@@ -5485,7 +5603,7 @@ html[data-theme="dark"] .github-config-last {
 }
 
 html[data-theme="dark"] .github-config-guide-input {
-    border-color: #3a3b3c;
+    border-color: var(--transfer-border);
     background: #242526;
     color: #e4e6eb;
 }
@@ -5493,7 +5611,7 @@ html[data-theme="dark"] .github-config-guide-input {
 html[data-theme="dark"] .github-config-guide-input:disabled {
     border-color: #343536;
     background: #1f2021;
-    color: #777b80;
+    color: var(--text-secondary);
 }
 
 html[data-theme="dark"] .github-config-divider-mini {
@@ -5506,7 +5624,7 @@ html[data-theme="dark"] .github-config-divider-micro {
 
 
 html[data-theme="dark"] .github-config-last-content {
-    border-color: #3a3b3c;
+    border-color: var(--transfer-border);
     background: rgba(36, 37, 38, 0.78);
     color: #b0b3b8;
 }
@@ -5521,13 +5639,13 @@ html[data-theme="dark"] .github-path-format-note div {
 }
 
 html[data-theme="dark"] .github-path-detail-input-row input {
-    border-color: #3a3b3c;
+    border-color: var(--transfer-border);
     background: #242526;
     color: #e4e6eb;
 }
 
 html[data-theme="dark"] .github-path-input-wrapper {
-    border-color: #3a3b3c;
+    border-color: var(--transfer-border);
     background: #242526;
 }
 
@@ -5544,7 +5662,7 @@ html[data-theme="dark"] .github-path-prefix {
 
 html[data-theme="dark"] .github-path-format-note,
 html[data-theme="dark"] .github-path-help-divider {
-    border-color: #3a3b3c;
+    border-color: var(--transfer-border);
 }
 
 html[data-theme="dark"] .github-path-format-note span {
@@ -5565,7 +5683,11 @@ html[data-theme="dark"] .github-confirm-message code {
     .github-config-inline,
     .github-config-repo-grid,
     .github-config-auth-row {
-        grid-template-columns: 1fr;
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .github-config-guide-row-1 {
+        flex-wrap: wrap;
     }
 
     .github-config-actions {
@@ -5638,8 +5760,6 @@ html[data-theme="dark"] .github-confirm-message code {
     width: 100%;
     height: 100%;
     background: rgba(0, 0, 0, 0.4);
-    backdrop-filter: blur(5px);
-    -webkit-backdrop-filter: blur(5px);
     display: flex;
     align-items: center;
     justify-content: center;
@@ -5651,9 +5771,10 @@ html[data-theme="dark"] .github-confirm-message code {
     border-radius: 14px;
     width: 90%;
     max-width: 400px;
+    max-height: calc(100% - 24px);
     box-shadow: 0 8px 30px rgba(0, 0, 0, 0.15);
     border: 1px solid var(--border-color, #e1e4e8);
-    overflow: hidden;
+    overflow-y: auto;
     animation: github-progress-scale-in 0.25s cubic-bezier(0.34, 1.56, 0.64, 1);
 }
 
@@ -5688,10 +5809,10 @@ html[data-theme="dark"] .github-confirm-message code {
 .github-progress-spinner {
     width: 32px;
     height: 32px;
-    border: 3.5px solid rgba(9, 105, 218, 0.15);
+    border: 3.5px solid color-mix(in srgb, var(--accent-primary) 15%, transparent);
     border-radius: 50%;
-    border-top-color: var(--accent-primary, #0969da);
-    animation: github-spinner-spin 0.85s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+    border-top-color: var(--transfer-accent);
+    animation: github-spinner-spin 0.85s linear infinite;
     display: inline-block;
     box-sizing: border-box;
 }
@@ -5724,7 +5845,8 @@ html[data-theme="dark"] .github-confirm-message code {
 .github-progress-bar-container {
     width: 100%;
     height: 8px;
-    background: var(--bg-tertiary, #eaeef2);
+    outline: 1px solid var(--transfer-border);
+    background: var(--bg-tertiary);
     border-radius: 4px;
     overflow: hidden;
     margin-bottom: 8px;
@@ -5732,23 +5854,37 @@ html[data-theme="dark"] .github-confirm-message code {
 
 .github-progress-bar {
     height: 100%;
-    width: 0%;
-    background: linear-gradient(90deg, var(--accent-primary, #0969da) 0%, #2da44e 100%);
+    transform-origin: left;
+    background: linear-gradient(90deg, var(--transfer-accent), var(--transfer-success));
     border-radius: 4px;
-    transition: width 0.2s ease-out;
+    transition: transform 0.2s ease-out;
 }
 
 .github-progress-percentage {
     font-size: 12px;
     font-weight: 600;
-    color: var(--accent-primary, #0969da);
+    color: var(--transfer-accent);
 }
 
 .github-progress-success-icon {
     font-size: 36px;
-    color: #2da44e;
+    color: var(--transfer-success);
     animation: github-pop-in 0.3s cubic-bezier(0.34, 1.56, 0.64, 1);
     display: inline-block;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    /* 网络请求期间百分比可能保持不变，保留慢速旋转表示仍在处理。 */
+    .github-progress-spinner {
+        animation-duration: 2.4s;
+    }
+
+    .github-progress-content,
+    .github-progress-success-icon,
+    .github-progress-bar {
+        animation: none;
+        transition: none;
+    }
 }
 
 @keyframes github-pop-in {
@@ -5958,7 +6094,7 @@ html:fullscreen body.header-compact .canvas-main-container {
 .sidebar-tabs-header {
     flex: 0 0 auto;
     display: flex;
-    border-bottom: 1px solid var(--border-color);
+    border-bottom: 1px solid var(--border-control);
     margin-bottom: 2px;
     padding: 0 2px;
     margin-right: 10px;
@@ -6050,7 +6186,7 @@ html:lang(en) .sidebar:not(.mini) .sidebar-tab-btn .sidebar-tab-icon,
     margin-right: 0 !important;
     gap: 6px;
     align-items: flex-start;
-    border-bottom: 1px solid var(--border-color);
+    border-bottom: 1px solid var(--border-control);
     width: var(--sidebar-mini-width, 48px) !important;
     box-sizing: border-box;
 }
@@ -6383,33 +6519,6 @@ html:lang(en) .sidebar:not(.mini) .sidebar-tab-btn .sidebar-tab-icon,
 
 .sidebar-anchor-container.in-temp-mode .anchor-slot-row.active-slot {
     border-color: #10b981;
-}
-
-/* Toast 内的序号角标 */
-.toast-slot-badge {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    min-width: 16px;
-    height: 16px;
-    padding: 0 4px;
-    font-size: 10.5px;
-    font-weight: 700;
-    line-height: 1;
-    border-radius: 3.5px;
-    background: var(--accent-primary, #3b82f6);
-    color: #ffffff;
-    border: 1px solid rgba(255, 255, 255, 0.25);
-    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
-    flex-shrink: 0;
-    box-sizing: border-box;
-    margin: 0;
-}
-
-.toast-slot-badge.in-temp-mode {
-    background: #10b981;
-    border-color: rgba(16, 185, 129, 0.4);
-    box-shadow: 0 0 6px rgba(16, 185, 129, 0.3);
 }
 
 .sidebar-section-title {

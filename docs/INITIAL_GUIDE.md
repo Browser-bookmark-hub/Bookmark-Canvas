@@ -50,7 +50,6 @@
 ### Shift Key Operations
 
 - **`Shift + Scroll`:** scroll horizontally. This bypasses Permanent Section / Temporary Section vertical-scroll capture; release Shift to resume vertical canvas scrolling.
-- **`Shift` / `Option` / `Alt + Left Click`:** select bookmarks individually or in batches. In batch mode, a normal left click also selects.
 
 ### Space Key Operation
 
@@ -58,10 +57,13 @@
 
 ### Batch / Selection Operations (Batch Mode)
 
-- **`Ctrl / Command + A`:** select all bookmark and folder items in the card under the cursor.
-- **`Ctrl / Command + X`:** cut selected items.
-- **`Ctrl / Command + C`:** copy selected items.
-- **`Ctrl / Command + V`:** paste at the cursor: inside a folder, below a bookmark at the same level, at a Temporary Section root, at the Bookmarks Bar root for a blank Permanent Section, or in a new `Paste` Temporary Section on blank canvas. Text keeps native browser paste behavior.
+- **`Option / Alt + Left click`:** enter batch mode and select this item.
+- **`Left click`:** toggle individual items in batch mode.
+- **`Shift + Left click`:** select a range from the last item clicked.
+- **`Option / Alt + A`:** select all bookmark and folder items in the card under the cursor.
+- **`Option / Alt + X`:** cut selected bookmarks and folders.
+- **`Option / Alt + C`:** copy selected bookmarks and folders.
+- **`Option / Alt + V`:** paste at the cursor: inside a folder, below a bookmark at the same level, at a Temporary Section root, at the Bookmarks Bar root for a blank Permanent Section, or in a new `Paste` Temporary Section on blank canvas. Text keeps native browser paste behavior.
 
 ### Trackpad Operations
 

@@ -2836,6 +2836,20 @@
     };
   }
 
+  function directoryActionSpace(deleteWrap) {
+    if (!deleteWrap) return 0;
+    return Array.from(deleteWrap.querySelectorAll('button')).reduce((width, button) => {
+      return width + (button.classList.contains('canvas-dir-pinned-copy-btn') ? 24 : 17);
+    }, 6);
+  }
+
+  function syncDirectoryActionSpace(controlEl, deleteWrap) {
+    const width = directoryActionSpace(deleteWrap);
+    if (controlEl && width) {
+      controlEl.style.setProperty('--canvas-dir-action-space', `${width}px`);
+    }
+  }
+
   function appendNodeDeleteControl(containerEl, node, areaSearchScope = null, options = {}) {
     if (!containerEl || !node) return null;
 
@@ -3048,8 +3062,6 @@
         nodeActionMap.set(node.key, node.target);
       }
 
-      appendNodeDeleteControl(summary, node, areaSearchScope);
-
       if (typeof node.count === 'number') {
         const count = document.createElement('span');
         count.className = 'canvas-dir-count';
@@ -3061,15 +3073,17 @@
       }
 
       if (node.showFoldControl) {
-        const toggleBtn = document.createElement('button');
-        toggleBtn.type = 'button';
-        toggleBtn.className = 'canvas-dir-folder-toggle';
-        toggleBtn.setAttribute('aria-label', t('折叠 / 展开', 'Collapse / Expand'));
-        toggleBtn.innerHTML = '<i class="fas fa-chevron-right" aria-hidden="true"></i>';
-        summary.appendChild(toggleBtn);
+        const toggleIndicator = document.createElement('span');
+        toggleIndicator.className = 'canvas-dir-folder-toggle';
+        toggleIndicator.setAttribute('aria-hidden', 'true');
+        toggleIndicator.innerHTML = '<i class="fas fa-chevron-right" aria-hidden="true"></i>';
+        summary.appendChild(toggleIndicator);
       }
 
       details.appendChild(summary);
+
+      const folderActionWrap = appendNodeDeleteControl(details, node, areaSearchScope);
+      syncDirectoryActionSpace(summary, folderActionWrap);
 
       if (node.preview) {
         const preview = document.createElement('div');
@@ -3159,7 +3173,7 @@
       const maybeDeleteWrap = appendNodeDeleteControl(item, node, areaSearchScope);
       if (maybeDeleteWrap && maybeDeleteWrap.classList && maybeDeleteWrap.classList.contains('canvas-dir-folder-delete-wrap')) {
         maybeDeleteWrap.classList.add('canvas-dir-item-delete-wrap');
-        btn.style.setProperty('--canvas-dir-action-space', `${maybeDeleteWrap.children.length * 17 + 6}px`);
+        syncDirectoryActionSpace(btn, maybeDeleteWrap);
       }
     }
 
@@ -5102,9 +5116,9 @@
       target: pinnedClusterTarget,
       children: pinnedNodes
     });
+    const pinnedActionWrap = document.createElement('span');
+    pinnedActionWrap.className = 'canvas-dir-folder-delete-wrap';
     if (pinnedSearchScope) {
-      const actionWrap = document.createElement('span');
-      actionWrap.className = 'canvas-dir-folder-delete-wrap';
       const searchBtn = document.createElement('button');
       searchBtn.type = 'button';
       searchBtn.className = 'canvas-dir-area-search-btn';
@@ -5114,8 +5128,7 @@
       searchBtn.title = areaTitle;
       searchBtn.dataset.tooltip = areaTitle;
       searchBtn.innerHTML = '<i class="fas fa-search" aria-hidden="true"></i>';
-      actionWrap.appendChild(searchBtn);
-      summary.appendChild(actionWrap);
+      pinnedActionWrap.appendChild(searchBtn);
       nodeAreaSearchScopeMap.set('folder-pinned', pinnedSearchScope);
     }
 
@@ -5133,7 +5146,7 @@
       handleCopyPinnedWorkspace();
     });
     copyBtn.addEventListener('mousedown', (e) => e.stopPropagation());
-    summary.appendChild(copyBtn);
+    pinnedActionWrap.appendChild(copyBtn);
 
     const count = document.createElement('span');
     count.className = 'canvas-dir-count';
@@ -5141,6 +5154,8 @@
     summary.appendChild(count);
 
     details.appendChild(summary);
+    details.appendChild(pinnedActionWrap);
+    syncDirectoryActionSpace(summary, pinnedActionWrap);
 
     const childrenWrap = document.createElement('div');
     childrenWrap.className = 'canvas-dir-children canvas-dir-pinned-children';
@@ -5202,7 +5217,7 @@
       });
       if (itemActions) {
         itemActions.classList.add('canvas-dir-item-delete-wrap');
-        btn.style.setProperty('--canvas-dir-action-space', `${itemActions.children.length * 17 + 6}px`);
+        syncDirectoryActionSpace(btn, itemActions);
       }
 
       if (node.target) {
@@ -6734,7 +6749,7 @@
       const toastGap = isSidePanel ? '5.5px' : '7px';
       const toastFontSize = isSidePanel ? '11px' : '12px';
       const toastMaxWidth = isSidePanel ? 'min(460px, calc(100vw - 12px))' : 'min(460px, calc(100vw - 24px))';
-      toast.style.cssText = `position:fixed;top:70px;left:50%;transform:translateX(-50%);z-index:2147483647;display:inline-flex;align-items:center;gap:${toastGap};padding:${toastPadding};border-radius:8px;font-size:${toastFontSize};font-weight:500;color:#ffffff;background:#1e1e20;border:1.5px solid ${borderColor};box-shadow:0 4px 14px rgba(0,0,0,0.28);pointer-events:none;max-width:${toastMaxWidth};`;
+      toast.style.cssText = `position:fixed;top:70px;left:50%;transform:translateX(-50%);z-index:2147483647;display:inline-flex;align-items:center;gap:${toastGap};padding:${toastPadding};border-radius:8px;font-size:${toastFontSize};font-weight:500;color:var(--toast-fg,var(--text-primary,#17191c));background:var(--toast-bg,var(--bg-elevated,#f1f3f5));border:1.5px solid var(--toast-accent,${borderColor});box-shadow:var(--toast-shadow,0 4px 14px rgba(0,0,0,0.18));pointer-events:none;max-width:${toastMaxWidth};`;
       
       const iconEl = document.createElement('i');
       iconEl.className = `toast-icon ${icon}`;
@@ -7343,6 +7358,9 @@
 
   function handleAnchorShortcutKeydown(e) {
     if (e.isComposing) return;
+    // 批量模式优先处理 Option/Alt + A/X/C/V，避免复制时同时切换临时工作区。
+    if (global.selectMode && e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey &&
+        /^Key[AXCV]$/.test(e.code || ('Key' + String(e.key || '').toUpperCase()))) return;
 
     // 在文本输入框/可编辑元素中输入时不拦截
     const activeEl = document.activeElement;
@@ -8514,7 +8532,7 @@
     '.canvas-dir-pin-btn', '.canvas-dir-unpin-btn', '.canvas-dir-folder-locate',
     '.canvas-dir-area-search-btn', '.canvas-dir-info-overview-btn', '.canvas-dir-folder-delete',
     '.canvas-dir-folder-delete-current', '.canvas-dir-folder-delete-all', '.canvas-dir-folder-delete-confirm',
-    '.canvas-dir-folder-delete-cancel', '.canvas-dir-folder-toggle', '.canvas-dir-pinned-copy-btn'
+    '.canvas-dir-folder-delete-cancel', '.canvas-dir-pinned-copy-btn'
   ].join(',');
 
   function hideWideDirectoryActionTooltip() {
@@ -8669,15 +8687,14 @@
     const summary = isFolder ? directoryRow.querySelector(':scope > summary') : null;
     if (isFolder && (!summary || !summary.contains(target))) return null;
     const actionWrap = directoryRow.classList.contains('canvas-dir-folder')
-      ? summary.querySelector(':scope > .canvas-dir-folder-delete-wrap')
+      ? directoryRow.querySelector(':scope > .canvas-dir-folder-delete-wrap')
       : directoryRow.querySelector(':scope > .canvas-dir-item-delete-wrap');
     const actionSelector = [
       '.canvas-dir-pin-btn', '.canvas-dir-unpin-btn', '.canvas-dir-folder-locate',
       '.canvas-dir-area-search-btn', '.canvas-dir-info-overview-btn', '.canvas-dir-folder-delete', '.canvas-dir-folder-delete-current',
-      '.canvas-dir-folder-delete-all', '.canvas-dir-folder-delete-confirm', '.canvas-dir-folder-delete-cancel'
+      '.canvas-dir-folder-delete-all', '.canvas-dir-folder-delete-confirm', '.canvas-dir-folder-delete-cancel', '.canvas-dir-pinned-copy-btn'
     ].join(',');
     const actions = actionWrap ? Array.from(actionWrap.querySelectorAll(actionSelector)) : [];
-    actions.push(...Array.from(directoryRow.querySelectorAll(':scope > summary > .canvas-dir-pinned-copy-btn')));
     const overviewEntries = [];
     const nodeKey = isFolder ? normalizeText(directoryRow.dataset.nodeKey) : '';
     if (ROOT_DIRECTORY_CATEGORY_KEYS.has(nodeKey)) {

@@ -43,6 +43,48 @@ function fixture() {
 
 const frame = () => new Promise(resolve => setTimeout(resolve, 80));
 
+test('folder summaries keep interactive controls outside the summary element', async () => {
+  const f = fixture();
+  try {
+    await frame();
+    const offenders = [];
+    f.root.querySelectorAll('summary').forEach(summary => {
+      summary.querySelectorAll('button, a[href], input, select, textarea, [role="button"], [tabindex]').forEach(control => {
+        offenders.push(`${summary.closest('.canvas-dir-folder')?.dataset.nodeKey || summary.className}: ${control.tagName}.${control.className}`);
+      });
+    });
+    assert.deepEqual(offenders, []);
+
+    const folder = f.root.querySelector('.canvas-dir-folder[data-node-key="folder-temporary"]');
+    assert.ok(folder);
+    assert.equal(folder.firstElementChild.tagName, 'SUMMARY');
+    assert.equal(folder.querySelector(':scope > summary button'), null);
+    assert.ok(folder.querySelector(':scope > .canvas-dir-folder-delete-wrap button'));
+
+    const pinnedFolder = f.root.querySelector('.canvas-dir-pinned-folder');
+    assert.ok(pinnedFolder);
+    assert.equal(pinnedFolder.firstElementChild.tagName, 'SUMMARY');
+    assert.equal(pinnedFolder.querySelector(':scope > summary button'), null);
+    assert.ok(pinnedFolder.querySelector(':scope > .canvas-dir-folder-delete-wrap .canvas-dir-pinned-copy-btn'));
+  } finally { f.close(); }
+});
+
+test('mini folder popovers read actions moved outside the summary', async () => {
+  const f = fixture();
+  try {
+    await frame();
+    f.window.document.getElementById('sidebar').classList.add('mini');
+    await frame();
+    const summary = f.root.querySelector('.canvas-dir-pinned-summary');
+    assert.ok(summary);
+    summary.dispatchEvent(new f.window.FocusEvent('focusin', { bubbles: true }));
+    const popover = f.window.document.querySelector('.sidebar-mini-actions-popover');
+    assert.ok(popover);
+    assert.ok(popover.querySelector('.canvas-dir-area-search-btn'));
+    assert.ok(popover.querySelector('.canvas-dir-pinned-copy-btn'));
+  } finally { f.close(); }
+});
+
 test('directory opens the selected permanent or temporary card, materializing a missing shell', async () => {
   const f = fixture();
   try {
@@ -111,7 +153,7 @@ test('wide directory actions show their own tooltip and dismiss it on Escape', a
     const selectors = [
       '.canvas-dir-pin-btn', '.canvas-dir-unpin-btn', '.canvas-dir-folder-locate',
       '.canvas-dir-area-search-btn', '.canvas-dir-info-overview-btn', '.canvas-dir-folder-delete',
-      '.canvas-dir-folder-toggle', '.canvas-dir-pinned-copy-btn'
+      '.canvas-dir-pinned-copy-btn'
     ];
     for (const selector of selectors) {
       const button = f.root.querySelector(selector);

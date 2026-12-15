@@ -2180,14 +2180,17 @@ const i18n = {
 <ul>
 <li><strong>Alt / Option + Shift + X</strong>：鼠标指向卡片或卡片组，标记待移动。</li>
 <li><strong>Alt / Option + Shift + V</strong>：鼠标指向画布空白处，确认移动到该位置。</li>
-<li>也可通过右键菜单标记、确认或取消；待移动状态关闭页面后保留。这两个快捷键固定，文本编辑时不会触发。</li>
+<li><strong>右键栏目卡片 / 更多操作</strong>：选择「移动剪切」，再右键画布空白处确认移动。</li>
 </ul>
 <h3>批量/选中操作（批量模式）</h3>
 <ul>
-<li><strong>Ctrl / Command + A</strong>：选中光标所在栏目中的全部书签/文件夹</li>
-<li><strong>Ctrl / Command + X</strong>：剪切已选项目</li>
-<li><strong>Ctrl / Command + C</strong>：复制已选项目</li>
-<li><strong>Ctrl / Command + V</strong>：粘贴到光标所在位置。文件夹内；书签同级位置下方；临时栏目根部；永久栏目书签栏根部；画布空白会新建“粘贴”临时栏目。文本保持浏览器原生粘贴。</li>
+<li><strong>Option / Alt + 左键单击</strong>：进入批量模式，选中当前项</li>
+<li><strong>左键单击</strong>：批量模式下逐项选中或取消</li>
+<li><strong>Shift + 左键单击</strong>：从上次点击的位置连续选择</li>
+<li><strong>Option / Alt + A</strong>：选中光标所在栏目中的全部书签/文件夹</li>
+<li><strong>Option / Alt + X</strong>：批量剪切已选书签和文件夹</li>
+<li><strong>Option / Alt + C</strong>：批量复制已选书签和文件夹</li>
+<li><strong>Option / Alt + V</strong>：粘贴到光标所在位置。文件夹内；书签同级位置下方；临时栏目根部；永久栏目书签栏根部；画布空白会新建“粘贴”临时栏目。文本保持浏览器原生粘贴。</li>
 </ul>
 <h3>锚点快捷键</h3>
 <ul>
@@ -2218,14 +2221,17 @@ const i18n = {
 <ul>
 <li><strong>Alt / Option + Shift + X</strong>: Point at a card or card group to mark it for moving.</li>
 <li><strong>Alt / Option + Shift + V</strong>: Point at an empty canvas position to confirm the move.</li>
-<li>You can also mark, confirm, or cancel from the context menu. A pending move remains after closing the page. These shortcuts are fixed and do not run while editing text.</li>
+<li><strong>Right-click card / More actions</strong>: Choose “Cut for move”, then right-click blank canvas and select “Move here”.</li>
 </ul>
 <h3>Batch / Selection Operations (Batch Mode)</h3>
 <ul>
-<li><strong>Ctrl / Command + A</strong>: Select all bookmark/folder items in the card under the cursor</li>
-<li><strong>Ctrl / Command + X</strong>: Cut selected items</li>
-<li><strong>Ctrl / Command + C</strong>: Copy selected items</li>
-<li><strong>Ctrl / Command + V</strong>: Paste at the cursor location. Inside a folder; below a bookmark at the same level; at a temp card root; at the Bookmarks Bar root for a blank permanent card; or in a new “Paste” temp card on blank canvas. Text keeps native browser paste behavior.</li>
+<li><strong>Option / Alt + Left click</strong>: Enter batch mode and select this item</li>
+<li><strong>Left click</strong>: Toggle individual items in batch mode</li>
+<li><strong>Shift + Left click</strong>: Select a range from the last item clicked</li>
+<li><strong>Option / Alt + A</strong>: Select all bookmark/folder items in the card under the cursor</li>
+<li><strong>Option / Alt + X</strong>: Cut selected bookmarks and folders</li>
+<li><strong>Option / Alt + C</strong>: Copy selected bookmarks and folders</li>
+<li><strong>Option / Alt + V</strong>: Paste at the cursor location. Inside a folder; below a bookmark at the same level; at a temp card root; at the Bookmarks Bar root for a blank permanent card; or in a new “Paste” temp card on blank canvas. Text keeps native browser paste behavior.</li>
 </ul>
 <h3>Anchor Shortcuts</h3>
 <ul>
@@ -2507,16 +2513,24 @@ const i18n = {
         'en': 'Horizontal Scrolling'
     },
     canvasHelpBatchSelectClick: {
-        'zh_CN': '左键（单击）',
-        'en': 'Left Click'
+        'zh_CN': '左键单击',
+        'en': 'Left click'
     },
     canvasHelpBatchSelectDesc: {
-        'zh_CN': '批量/单个选中书签（进入批量模式后左键单击也可以选中）',
-        'en': 'Batch/single selection of bookmarks (left click also selects under batch mode)'
+        'zh_CN': '进入批量模式，选中当前项',
+        'en': 'Enter batch mode and select this item'
+    },
+    canvasHelpBatchToggle: {
+        'zh_CN': '批量模式下逐项选中或取消',
+        'en': 'Toggle individual items in batch mode'
+    },
+    canvasHelpBatchRange: {
+        'zh_CN': '从上次点击的位置连续选择',
+        'en': 'Select a range from the last item clicked'
     },
     canvasHelpBatchSelectTooltip: {
-        'zh_CN': '1. shift+滚轮的横向滚动 可以 无视 永久栏目/临时栏目的垂直滚动捕获,用于多卡片区域的快速摆脱捕获, 比如shift + 滚轮横向滚动后松开 shift 转为垂直滚动画布\n2. 进入批量模式的时候鼠标左键单击也可以选中',
-        'en': '1. Shift+Wheel horizontal scrolling can bypass the vertical scroll capture of permanent/temporary columns, allowing fast exit from multi-card zones. E.g., release Shift after scrolling horizontally to resume vertical scrolling.\n2. Clicking the left mouse button in batch mode can also select elements'
+        'zh_CN': '按住 Shift 滚动可横向移动画布。松开 Shift 后，滚轮恢复纵向滚动。',
+        'en': 'Hold Shift to scroll the canvas horizontally. Release Shift to resume vertical scrolling.'
     },
     canvasHelpLeftClickSelectTitle: {
         'zh_CN': '左键框选',
@@ -2594,9 +2608,17 @@ const i18n = {
         'zh_CN': '鼠标指向画布空白处，确认移动到该位置',
         'en': 'Point at an empty canvas position to confirm the move'
     },
+    canvasHelpMoveMenu: {
+        'zh_CN': '右键栏目卡片',
+        'en': 'Right-click card'
+    },
+    canvasHelpMoveMore: {
+        'zh_CN': '更多操作',
+        'en': 'More actions'
+    },
     canvasHelpMoveDetails: {
-        'zh_CN': '也可通过右键菜单标记、确认或取消；关闭页面后待移动状态保留。支持永久栏目及副本、临时栏目、空白栏目和卡片组；卡片组连同组内元素移动，连接线不作为移动对象。快捷键固定，文本编辑时不会触发。',
-        'en': 'You can also mark, confirm, or cancel from the context menu. A pending move remains after closing the page. Permanent sections and copies, temporary sections, blank cards, and card groups are supported; groups move with their contents. Lines cannot be moved this way. These shortcuts are fixed and do not run while editing text.'
+        'zh_CN': '选择「移动剪切」，再右键画布空白处确认移动',
+        'en': 'Choose “Cut for move”, then right-click blank canvas and select “Move here”.'
     },
     canvasHelpBatchOperationsTitle: {
         'zh_CN': '批量/选中操作（批量模式）',
@@ -2607,12 +2629,12 @@ const i18n = {
         'en': 'Select all bookmark/folder items in the card under the cursor'
     },
     canvasHelpBatchOperationsX: {
-        'zh_CN': '剪切已选项目',
-        'en': 'Cut selected items'
+        'zh_CN': '批量剪切已选书签和文件夹',
+        'en': 'Cut selected bookmarks and folders'
     },
     canvasHelpBatchOperationsC: {
-        'zh_CN': '复制已选项目',
-        'en': 'Copy selected items'
+        'zh_CN': '批量复制已选书签和文件夹',
+        'en': 'Copy selected bookmarks and folders'
     },
     canvasHelpBatchOperationsV: {
         'zh_CN': '粘贴到光标所在位置',
@@ -3597,16 +3619,6 @@ function applyLanguage() {
     if (canvasHelpBatchSelectModifier1) canvasHelpBatchSelectModifier1.textContent = batchModifier;
     const canvasHelpBatchSelectModifier2 = document.getElementById('canvasHelpBatchSelectModifier2');
     if (canvasHelpBatchSelectModifier2) canvasHelpBatchSelectModifier2.textContent = batchModifier;
-
-    const canvasHelpBatchSelectClick1 = document.getElementById('canvasHelpBatchSelectClick1');
-    if (canvasHelpBatchSelectClick1) canvasHelpBatchSelectClick1.textContent = i18n.canvasHelpBatchSelectClick[currentLang];
-    const canvasHelpBatchSelectClick2 = document.getElementById('canvasHelpBatchSelectClick2');
-    if (canvasHelpBatchSelectClick2) canvasHelpBatchSelectClick2.textContent = i18n.canvasHelpBatchSelectClick[currentLang];
-
-    const canvasHelpBatchSelectDesc1 = document.getElementById('canvasHelpBatchSelectDesc1');
-    if (canvasHelpBatchSelectDesc1) canvasHelpBatchSelectDesc1.textContent = i18n.canvasHelpBatchSelectDesc[currentLang];
-    const canvasHelpBatchSelectDesc2 = document.getElementById('canvasHelpBatchSelectDesc2');
-    if (canvasHelpBatchSelectDesc2) canvasHelpBatchSelectDesc2.textContent = i18n.canvasHelpBatchSelectDesc[currentLang];
 
     const batchSelectHelpText1 = document.getElementById('batchSelectHelpText1');
     if (batchSelectHelpText1) batchSelectHelpText1.innerHTML = i18n.canvasHelpBatchSelectTooltip[currentLang].replace(/\n/g, '<br>');

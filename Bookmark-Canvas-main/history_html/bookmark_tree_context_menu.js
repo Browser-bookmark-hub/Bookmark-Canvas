@@ -4855,15 +4855,18 @@ function getBatchHelpHtml(lang) {
 
 <div class="batch-help-card" id="batch-help-card-copy-cut">
   <div class="batch-help-card-title"><span class="batch-help-badge">3</span>复制 / 复制链接 / 剪切</div>
-  <div class="batch-help-line">复制/剪切会写入剪贴板；可在目标文件夹上<strong>右键</strong>选择“粘贴”，也可用 <strong>Ctrl / Command + V</strong> 按光标位置粘贴。</div>
+  <div class="batch-help-line">复制/剪切会写入剪贴板；可在目标文件夹上<strong>右键</strong>选择“粘贴”，也可用 <strong>Option / Alt + V</strong> 按光标位置粘贴。</div>
   <div class="batch-help-line"><strong>复制链接</strong>：全量递归复制所选书签及文件夹内全部书签，自动采用 <code>&lt;details&gt;</code> 路径分块折叠（专为大模型读取与排版收起优化，空目录自动剔除）。</div>
   <div class="batch-help-line">文件夹会按结构复制/剪切（包含子文件夹）。</div>
   <div class="batch-help-shortcuts" aria-label="通用快捷键">
     <div class="batch-help-shortcuts-title">通用快捷键（批量模式）</div>
-    <div class="batch-help-shortcut-row"><span class="batch-help-shortcut-keys"><kbd>Ctrl</kbd><span>/</span><kbd>Command</kbd><span>+</span><kbd>A</kbd></span><span>选中光标所在栏目中的全部书签/文件夹</span></div>
-    <div class="batch-help-shortcut-row"><span class="batch-help-shortcut-keys"><kbd>Ctrl</kbd><span>/</span><kbd>Command</kbd><span>+</span><kbd>X</kbd></span><span>剪切已选项目</span></div>
-    <div class="batch-help-shortcut-row"><span class="batch-help-shortcut-keys"><kbd>Ctrl</kbd><span>/</span><kbd>Command</kbd><span>+</span><kbd>C</kbd></span><span>复制已选项目</span></div>
-    <div class="batch-help-shortcut-row"><span class="batch-help-shortcut-keys"><kbd>Ctrl</kbd><span>/</span><kbd>Command</kbd><span>+</span><kbd>V</kbd></span><span class="batch-help-shortcut-action">粘贴到光标所在位置<button class="batch-help-pointer-info-btn" type="button" data-batch-help-pointer-info aria-expanded="false" aria-controls="batch-help-pointer-info" title="查看光标落点说明"><i class="fas fa-info-circle"></i></button></span></div>
+    <div class="batch-help-shortcut-row"><span class="batch-help-shortcut-keys"><kbd>Option</kbd><span>/</span><kbd>Alt</kbd><span>+</span><kbd>左键单击</kbd></span><span>进入批量模式，选中当前项</span></div>
+    <div class="batch-help-shortcut-row"><span class="batch-help-shortcut-keys"><kbd>左键单击</kbd></span><span>批量模式下逐项选中或取消</span></div>
+    <div class="batch-help-shortcut-row"><span class="batch-help-shortcut-keys"><kbd>Shift</kbd><span>+</span><kbd>左键单击</kbd></span><span>从上次点击的位置连续选择</span></div>
+    <div class="batch-help-shortcut-row"><span class="batch-help-shortcut-keys"><kbd>Option</kbd><span>/</span><kbd>Alt</kbd><span>+</span><kbd>A</kbd></span><span>选中光标所在栏目中的全部书签/文件夹</span></div>
+    <div class="batch-help-shortcut-row"><span class="batch-help-shortcut-keys"><kbd>Option</kbd><span>/</span><kbd>Alt</kbd><span>+</span><kbd>X</kbd></span><span>批量剪切已选书签和文件夹</span></div>
+    <div class="batch-help-shortcut-row"><span class="batch-help-shortcut-keys"><kbd>Option</kbd><span>/</span><kbd>Alt</kbd><span>+</span><kbd>C</kbd></span><span>批量复制已选书签和文件夹</span></div>
+    <div class="batch-help-shortcut-row"><span class="batch-help-shortcut-keys"><kbd>Option</kbd><span>/</span><kbd>Alt</kbd><span>+</span><kbd>V</kbd></span><span class="batch-help-shortcut-action">粘贴到光标所在位置<button class="batch-help-pointer-info-btn" type="button" data-batch-help-pointer-info aria-expanded="false" aria-controls="batch-help-pointer-info" title="查看光标落点说明"><i class="fas fa-info-circle"></i></button></span></div>
     <div class="batch-help-pointer-info" id="batch-help-pointer-info" hidden>
       <div class="batch-help-pointer-info-title">光标落点</div>
       <ul><li>文件夹：粘贴到文件夹内；书签：粘贴在同级位置下方。</li><li>临时栏目空白：粘贴到该栏目根部；永久栏目空白：粘贴到浏览器书签栏根部。</li><li>画布空白：在光标处新建“粘贴”临时栏目后落地。</li><li>仅画布内的书签/文件夹剪贴板会被接管；文本仍使用浏览器原生粘贴。</li></ul>
@@ -4902,15 +4905,18 @@ function getBatchHelpHtml(lang) {
 
 <div class="batch-help-card" id="batch-help-card-copy-cut">
   <div class="batch-help-card-title"><span class="batch-help-badge">3</span>Copy / Copy Links / Cut</div>
-  <div class="batch-help-line">Copy/Cut writes into clipboard; <strong>right-click</strong> the target folder and Paste, or use <strong>Ctrl / Command + V</strong> to paste at the cursor location.</div>
+  <div class="batch-help-line">Copy/Cut writes into clipboard; <strong>right-click</strong> the target folder and Paste, or use <strong>Option / Alt + V</strong> to paste at the cursor location.</div>
   <div class="batch-help-line"><strong>Copy Links</strong>: Copies all bookmarks recursively with <code>&lt;details&gt;</code> collapsible path blocks (optimized for AI models and Markdown readers, empty folders pruned).</div>
   <div class="batch-help-line">Folders preserve structure (recursive).</div>
   <div class="batch-help-shortcuts" aria-label="General shortcuts">
     <div class="batch-help-shortcuts-title">General Shortcuts (Batch Mode)</div>
-    <div class="batch-help-shortcut-row"><span class="batch-help-shortcut-keys"><kbd>Ctrl</kbd><span>/</span><kbd>Command</kbd><span>+</span><kbd>A</kbd></span><span>Select all bookmark/folder items in the card under the cursor</span></div>
-    <div class="batch-help-shortcut-row"><span class="batch-help-shortcut-keys"><kbd>Ctrl</kbd><span>/</span><kbd>Command</kbd><span>+</span><kbd>X</kbd></span><span>Cut selected items</span></div>
-    <div class="batch-help-shortcut-row"><span class="batch-help-shortcut-keys"><kbd>Ctrl</kbd><span>/</span><kbd>Command</kbd><span>+</span><kbd>C</kbd></span><span>Copy selected items</span></div>
-    <div class="batch-help-shortcut-row"><span class="batch-help-shortcut-keys"><kbd>Ctrl</kbd><span>/</span><kbd>Command</kbd><span>+</span><kbd>V</kbd></span><span class="batch-help-shortcut-action">Paste at the cursor location<button class="batch-help-pointer-info-btn" type="button" data-batch-help-pointer-info aria-expanded="false" aria-controls="batch-help-pointer-info" title="Show cursor placement rules"><i class="fas fa-info-circle"></i></button></span></div>
+    <div class="batch-help-shortcut-row"><span class="batch-help-shortcut-keys"><kbd>Option</kbd><span>/</span><kbd>Alt</kbd><span>+</span><kbd>Left click</kbd></span><span>Enter batch mode and select this item</span></div>
+    <div class="batch-help-shortcut-row"><span class="batch-help-shortcut-keys"><kbd>Left click</kbd></span><span>Toggle individual items in batch mode</span></div>
+    <div class="batch-help-shortcut-row"><span class="batch-help-shortcut-keys"><kbd>Shift</kbd><span>+</span><kbd>Left click</kbd></span><span>Select a range from the last item clicked</span></div>
+    <div class="batch-help-shortcut-row"><span class="batch-help-shortcut-keys"><kbd>Option</kbd><span>/</span><kbd>Alt</kbd><span>+</span><kbd>A</kbd></span><span>Select all bookmark/folder items in the card under the cursor</span></div>
+    <div class="batch-help-shortcut-row"><span class="batch-help-shortcut-keys"><kbd>Option</kbd><span>/</span><kbd>Alt</kbd><span>+</span><kbd>X</kbd></span><span>Cut selected bookmarks and folders</span></div>
+    <div class="batch-help-shortcut-row"><span class="batch-help-shortcut-keys"><kbd>Option</kbd><span>/</span><kbd>Alt</kbd><span>+</span><kbd>C</kbd></span><span>Copy selected bookmarks and folders</span></div>
+    <div class="batch-help-shortcut-row"><span class="batch-help-shortcut-keys"><kbd>Option</kbd><span>/</span><kbd>Alt</kbd><span>+</span><kbd>V</kbd></span><span class="batch-help-shortcut-action">Paste at the cursor location<button class="batch-help-pointer-info-btn" type="button" data-batch-help-pointer-info aria-expanded="false" aria-controls="batch-help-pointer-info" title="Show cursor placement rules"><i class="fas fa-info-circle"></i></button></span></div>
     <div class="batch-help-pointer-info" id="batch-help-pointer-info" hidden>
       <div class="batch-help-pointer-info-title">Cursor placement</div>
       <ul><li>Folder: paste inside it. Bookmark: paste below it at the same level.</li><li>Blank temp card: paste at its root. Blank permanent card: paste at the browser Bookmarks Bar root.</li><li>Blank canvas: creates a new “Paste” temp card at the cursor, then pastes there.</li><li>Only structured bookmark/folder clipboard content is handled here; text keeps native browser paste behavior.</li></ul>
@@ -7817,6 +7823,7 @@ function positionPrimaryContextMenu(event, node) {
 // 隐藏菜单
 function hideContextMenu() {
     if (contextMenu) {
+        clearCanvasCardMoreActionsFormatFloat(contextMenu);
         if (contextMenu.__cardMoreTrigger) {
             contextMenu.__cardMoreTrigger.setAttribute('aria-expanded', 'false');
             contextMenu.__cardMoreTrigger = null;
@@ -19289,13 +19296,10 @@ function initKeyboardShortcuts() {
             return;
         }
 
-        const hasCustomSelection = selectedNodes.size > 0;
-        const hasCommandModifier = e.ctrlKey || e.metaKey;
-        const key = String(e.key || '').toLowerCase();
-
-        // Cmd/Ctrl + A selects only the bookmark/folder nodes in the card
-        // currently under the pointer, never every card on the canvas.
-        if (hasCommandModifier && key === 'a' && selectMode) {
+        if (e.isComposing || !e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+        // macOS Option 组合可能产生 å、ç 等字符，按物理键识别。
+        const key = e.code || ('Key' + String(e.key || '').toUpperCase());
+        if (key === 'KeyA' && selectMode) {
             const pointerContext = getKeyboardCanvasPointerContext();
             if (!pointerContext || !pointerContext.sectionElement) return;
             e.preventDefault();
@@ -19303,21 +19307,19 @@ function initKeyboardShortcuts() {
             return;
         }
 
-        if (!hasCommandModifier || e.altKey || e.shiftKey) return;
-
-        if (key === 'c' && hasCustomSelection) {
+        if (key === 'KeyC' && selectMode && selectedNodes.size > 0) {
             e.preventDefault();
             copySelected();
             return;
         }
 
-        if (key === 'x' && hasCustomSelection) {
+        if (key === 'KeyX' && selectMode && selectedNodes.size > 0) {
             e.preventDefault();
             cutSelected();
             return;
         }
 
-        if (key === 'v') {
+        if (key === 'KeyV') {
             // A text clipboard keeps its native paste behavior; only structured
             // bookmark/folder clipboard content is pasted through the canvas.
             const pointerContext = getKeyboardCanvasPointerContext();
@@ -21823,6 +21825,161 @@ function __handleBookmarkTreeObjectMenuAction(action, target, options = {}) {
     }
 }
 
+function getCanvasMenuRectOverlapArea(a, b) {
+    if (!a || !b) return 0;
+    const width = Math.min(a.right, b.right) - Math.max(a.left, b.left);
+    const height = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+    return width > 0 && height > 0 ? width * height : 0;
+}
+
+function getCanvasCardMoreActionsOwner(button, target) {
+    return (button && button.closest
+        ? button.closest('.md-canvas-node, .temp-canvas-node, .permanent-bookmark-section')
+        : null) || (target && target.sectionElement) || null;
+}
+
+function getCanvasCardMoreActionsFormatPopover(button, target) {
+    const owner = getCanvasCardMoreActionsOwner(button, target);
+    if (!owner || !owner.querySelector) return null;
+    const pop = owner.querySelector('.md-format-popover.open');
+    if (!pop || !pop.isConnected) return null;
+    const rect = pop.getBoundingClientRect();
+    return rect.width > 0 && rect.height > 0 ? pop : null;
+}
+
+function clearCanvasCardMoreActionsFormatFloat(menu) {
+    if (!menu || !menu.hasAttribute) return;
+    menu.removeAttribute('data-float-above-format');
+    menu.__floatAnchorEl = null;
+    menu.__repositionFloatingPopover = null;
+    if (typeof window.__setCanvasPopoverTopLayer === 'function') {
+        window.__setCanvasPopoverTopLayer(menu, false);
+    }
+    menu.style.zIndex = '';
+    menu.style.pointerEvents = '';
+    menu.style.animation = '';
+}
+
+function positionCanvasCardMoreActionsMenu(menu, button, target) {
+    if (!menu || !button) return null;
+    const triggerRect = button.getBoundingClientRect();
+    const width = menu.offsetWidth || menu.getBoundingClientRect().width;
+    const height = menu.offsetHeight || menu.getBoundingClientRect().height;
+    if (!width || !height) return null;
+    const margin = 8;
+    const gap = 8;
+    const visualViewport = window.visualViewport;
+    const viewportLeft = visualViewport?.offsetLeft || 0;
+    const viewportTop = visualViewport?.offsetTop || 0;
+    const viewportWidth = visualViewport?.width || window.innerWidth || document.documentElement.clientWidth || width;
+    const viewportHeight = visualViewport?.height || window.innerHeight || document.documentElement.clientHeight || height;
+    const formatPop = getCanvasCardMoreActionsFormatPopover(button, target);
+    const owner = getCanvasCardMoreActionsOwner(button, target);
+    const actionBar = button.closest ? button.closest('.md-node-toolbar, .temp-node-actions, .permanent-section-actions') : null;
+    const obstacleRects = [triggerRect];
+    const obstacleEls = new Set([actionBar, formatPop].filter(Boolean));
+    if (owner && owner.querySelectorAll) {
+        owner.querySelectorAll('.md-format-popover.open, .md-color-popover.open, .canvas-pin-popover.open, .permanent-section-tip-controls, .temp-node-description-controls').forEach(el => obstacleEls.add(el));
+    }
+    obstacleEls.forEach(el => {
+        if (!el || !el.getBoundingClientRect) return;
+        const rect = el.getBoundingClientRect();
+        if (rect.width <= 0 || rect.height <= 0) return;
+        const style = window.getComputedStyle ? window.getComputedStyle(el) : null;
+        if (style && (style.display === 'none' || style.visibility === 'hidden' || Number(style.opacity) === 0)) return;
+        obstacleRects.push(rect);
+    });
+    const minLeft = viewportLeft + margin;
+    const minTop = viewportTop + margin;
+    const maxLeft = Math.max(minLeft, viewportLeft + viewportWidth - width - margin);
+    const maxTop = Math.max(minTop, viewportTop + viewportHeight - height - margin);
+    const clampLeft = value => Math.max(minLeft, Math.min(value, maxLeft));
+    const clampTop = value => Math.max(minTop, Math.min(value, maxTop));
+    const candidates = [];
+    const addCandidate = (kind, left, top) => {
+        const clampedLeft = clampLeft(left);
+        const clampedTop = clampTop(top);
+        const rect = {
+            left: clampedLeft,
+            top: clampedTop,
+            right: clampedLeft + width,
+            bottom: clampedTop + height,
+            width,
+            height
+        };
+        const overlapArea = obstacleRects.reduce((sum, obstacle) => sum + getCanvasMenuRectOverlapArea(rect, obstacle), 0);
+        const horizontalGap = rect.right < triggerRect.left
+            ? triggerRect.left - rect.right
+            : (rect.left > triggerRect.right ? rect.left - triggerRect.right : 0);
+        const verticalGap = rect.bottom < triggerRect.top
+            ? triggerRect.top - rect.bottom
+            : (rect.top > triggerRect.bottom ? rect.top - triggerRect.bottom : 0);
+        candidates.push({
+            kind,
+            left: clampedLeft,
+            top: clampedTop,
+            rect,
+            overlapArea,
+            clampShiftX: Math.abs(clampedLeft - left),
+            clampShiftY: Math.abs(clampedTop - top),
+            distance: horizontalGap + verticalGap,
+            priority: kind === 'below' ? 0 : (kind === 'above' ? 1 : (kind.indexOf('below-obstacles') === 0 ? 2 : (kind.indexOf('above-obstacles') === 0 ? 3 : 4)))
+        });
+    };
+    const belowTop = triggerRect.bottom + gap;
+    const aboveTop = triggerRect.top - height - gap;
+    addCandidate('below', triggerRect.left, belowTop);
+    addCandidate('above', triggerRect.left, aboveTop);
+    const clampedPreferredLeft = clampLeft(triggerRect.left);
+    const horizontalObstacles = obstacleRects.filter(rect => rect.right > clampedPreferredLeft && rect.left < clampedPreferredLeft + width);
+    if (horizontalObstacles.length) {
+        const bottomEdge = Math.max(...horizontalObstacles.map(rect => rect.bottom));
+        const topEdge = Math.min(...horizontalObstacles.map(rect => rect.top));
+        addCandidate('below-obstacles', triggerRect.left, bottomEdge + gap);
+        addCandidate('above-obstacles', triggerRect.left, topEdge - height - gap);
+    }
+    const addSideCandidates = (verticalKind, top) => {
+        const clampedTop = clampTop(top);
+        const activeObstacles = obstacleRects.filter(rect => rect.bottom > clampedTop && rect.top < clampedTop + height);
+        if (!activeObstacles.length) return;
+        const rightEdge = Math.max(...activeObstacles.map(rect => rect.right));
+        const leftEdge = Math.min(...activeObstacles.map(rect => rect.left));
+        addCandidate(`side-right-${verticalKind}`, rightEdge + gap, top);
+        addCandidate(`side-left-${verticalKind}`, leftEdge - width - gap, top);
+    };
+    addSideCandidates('above', aboveTop);
+    addSideCandidates('below', belowTop);
+    const best = candidates.sort((a, b) =>
+        (a.overlapArea - b.overlapArea) ||
+        (a.clampShiftY - b.clampShiftY) ||
+        (a.distance - b.distance) ||
+        (a.priority - b.priority) ||
+        (a.clampShiftX - b.clampShiftX)
+    )[0];
+    if (!best) return null;
+    menu.style.left = best.left + 'px';
+    menu.style.top = best.top + 'px';
+    menu.style.transform = '';
+    return { formatPop, placement: best };
+}
+
+function configureCanvasCardMoreActionsPosition(menu, button, target) {
+    const result = positionCanvasCardMoreActionsMenu(menu, button, target);
+    if (!result || !result.formatPop) return false;
+    menu.setAttribute('data-float-above-format', '1');
+    menu.__floatAnchorEl = result.formatPop;
+    menu.__repositionFloatingPopover = () => {
+        if (menu.style.display === 'block' && button.isConnected) {
+            positionCanvasCardMoreActionsMenu(menu, button, target);
+        }
+    };
+    if (typeof window.__setCanvasPopoverTopLayer === 'function') {
+        window.__setCanvasPopoverTopLayer(menu, true);
+        positionCanvasCardMoreActionsMenu(menu, button, target);
+    }
+    return true;
+}
+
 function showCanvasCardMoreActions(button, target) {
     if (!button || !target) return;
     const menu = document.getElementById('bookmark-context-menu');
@@ -21991,6 +22148,7 @@ function showBookmarkTreeObjectContextMenu(e, target) {
     const menuRect = menu.getBoundingClientRect();
     menu.style.left = Math.max(8, Math.min(e.clientX, window.innerWidth - menuRect.width - 8)) + 'px';
     menu.style.top = Math.max(8, Math.min(e.clientY, window.innerHeight - menuRect.height - 8)) + 'px';
+    if (e.menuTrigger) configureCanvasCardMoreActionsPosition(menu, e.menuTrigger, target);
     menu.__cardMoreTrigger = e.menuTrigger || null;
     if (e.menuTrigger) {
         e.menuTrigger.setAttribute('aria-expanded', 'true');

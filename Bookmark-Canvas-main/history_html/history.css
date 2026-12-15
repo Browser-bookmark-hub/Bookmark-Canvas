@@ -4,21 +4,26 @@
     --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
 
     /* Light Theme */
-    --bg-primary: #ffffff;
-    --bg-secondary: #fafafa;
-    --bg-tertiary: #f5f5f7;
-    --bg-elevated: #ffffff;
+    --bg-primary: #fafaf8;
+    --bg-secondary: #f4f4f1;
+    --bg-tertiary: #ecedea;
+    --bg-elevated: #f8f8f5;
 
-    --text-primary: #18181b;
-    --text-secondary: #52525b;
-    --text-tertiary: #8a8d91;
+    --text-primary: #141515;
+    --text-secondary: #343635;
+    --text-tertiary: #575b59;
 
-    --border-color: #e4e4e7;
-    --border-hover: #d4d4d8;
-    --border-color-light: rgba(0, 0, 0, 0.18);
-    --search-candidate-divider: rgba(0, 0, 0, 0.18);
+    /* 细分隔线、控件轮廓、面板外框依次加深。 */
+    --border-color: #656963;
+    --border-control: #353835;
+    --border-strong: #191b19;
+    --border-hover: var(--text-primary);
+    --border-color-light: #82867f;
+    --search-candidate-divider: var(--border-color);
+    --batch-divider: var(--border-color);
 
     --accent-primary: #1877f2;
+    --accent-text: #085bb8;
     --accent-hover: #166fe5;
     --accent-light: #e7f3ff;
     --link-color: #1877f2;
@@ -60,11 +65,10 @@
 
     /* Canvas appearance */
     --permanent-section-color: #10b981;
-    --permanent-section-color-dark: #059669;
     --permanent-section-color-rgb: 16, 185, 129;
     --appearance-edge-color-preview: #999999;
-    --canvas-tip-bg: #ffffff;
-    --canvas-tip-border: #e4e4e7;
+    --canvas-tip-bg: var(--bg-tertiary);
+    --canvas-tip-border: var(--border-strong);
     --canvas-tip-blur: 0px;
 }
 
@@ -79,11 +83,15 @@
     --text-tertiary: #8a8d91;
 
     --border-color: #3a3b3c;
+    --border-control: var(--border-color);
+    --border-strong: var(--border-color);
     --border-hover: #4e4f50;
     --border-color-light: rgba(255, 255, 255, 0.22);
     --search-candidate-divider: rgba(255, 255, 255, 0.22);
+    --batch-divider: rgba(var(--border-color-rgb, 200, 200, 200), 0.3);
 
     --accent-primary: #2d88ff;
+    --accent-text: var(--accent-primary);
     --accent-hover: #4d9eff;
     --accent-light: #1a3a5f;
     --link-color: #4d9eff;
@@ -112,6 +120,19 @@
     --git-modified-bg: #431407;
     --git-moved: #60a5fa;
     --git-moved-bg: #172554;
+}
+
+/* 只在浅色浮层内降低底色亮度，保留画布和其他菜单的配色。 */
+:root:not([data-theme="dark"]) :is(
+    .search-results-panel, .search-mode-menu, .canvas-search-title-settings, .canvas-search-filter-popover,
+    .settings-menu, .settings-theme-panel, .settings-view-sync-panel, .floating-tools-mode-panel,
+    .appearance-settings-modal, .quick-add-menu, .tag-popover, .tag-popover-sub-panel,
+    .canvas-zoom-indicator, .canvas-floating-tools-panel
+) {
+    --bg-primary: #f2f4f6;
+    --bg-elevated: #eff1f2;
+    --bg-secondary: #e9edf0;
+    --bg-tertiary: #dfe5ea;
 }
 
 @keyframes pulse-green {
@@ -331,7 +352,7 @@ html.layout-preload-active.layout-preload-header-dock-bottom:not(.layout-preload
     order: 2;
     position: relative;
     top: auto;
-    border-top: 1px solid var(--border-color);
+    border-top: 1px solid var(--border-strong);
     border-bottom: none;
     box-shadow: 0 -1px 2px rgba(0, 0, 0, 0.08);
 }
@@ -591,7 +612,7 @@ option {
 /* ==================== 头部导航 ==================== */
 .history-header {
     background: var(--bg-elevated);
-    border-bottom: 1px solid var(--border-color);
+    border-bottom: 1px solid var(--border-strong);
     /* Keep a consistent rhythm: header height == collapsed sidebar width */
     height: var(--header-height);
     min-height: var(--header-height);
@@ -1168,7 +1189,7 @@ body.header-dock-bottom:not(.header-compact) .history-header {
     order: 2;
     position: relative;
     top: auto;
-    border-top: 1px solid var(--border-color);
+    border-top: 1px solid var(--border-strong);
     border-bottom: none;
     box-shadow: 0 -1px 2px rgba(0, 0, 0, 0.08);
 }
@@ -1499,7 +1520,7 @@ html.side-panel-mode .search-mode-trigger.mode-color-green {
     display: flex;
     align-items: center;
     background: var(--bg-secondary);
-    border: 1px solid var(--border-color);
+    border: 1px solid var(--border-control);
     border-radius: 20px;
     width: 100%;
     max-width: min(var(--search-container-width), 100%);
@@ -1775,7 +1796,7 @@ html.side-panel-mode .search-mode-trigger.mode-color-green {
     width: auto;
     min-width: 0;
     background: var(--bg-elevated);
-    border: 1px solid var(--border-color);
+    border: 1px solid var(--border-strong);
     border-radius: 8px;
     box-shadow: var(--shadow-lg);
     z-index: 210;
@@ -1952,7 +1973,7 @@ body.header-dock-bottom:not(.header-compact) .search-mode-menu {
     box-sizing: border-box;
     max-width: 100%;
     overflow: hidden;
-    border: 1px solid var(--border-color);
+    border: 1px solid var(--border-control);
     border-radius: 8px;
     background: var(--bg-secondary);
     flex: 0 0 auto;
@@ -1962,7 +1983,7 @@ body.header-dock-bottom:not(.header-compact) .search-mode-menu {
     min-width: 52px;
     padding: 0 8px;
     border: 0;
-    border-right: 1px solid var(--border-color);
+    border-right: 1px solid var(--border-control);
     background: transparent;
     color: var(--text-secondary);
     font: inherit;
@@ -2001,7 +2022,7 @@ body.header-dock-bottom:not(.header-compact) .search-mode-menu {
     height: 36px;
     padding: 0;
     box-sizing: border-box;
-    border: 1px solid var(--border-color);
+    border: 1px solid var(--border-control);
     border-radius: 8px;
     background: var(--bg-secondary);
     color: var(--text-primary);
@@ -2123,7 +2144,7 @@ html:not(.side-panel-mode) body.header-compact.header-dock-bottom.canvas-node-ma
     right: 68px;
     min-width: 280px;
     background: var(--bg-elevated);
-    border: 1px solid var(--border-color);
+    border: 1px solid var(--border-strong);
     border-radius: 10px;
     box-shadow: var(--shadow-lg);
     padding: 8px;
@@ -2243,7 +2264,7 @@ body.header-dock-bottom:not(.header-compact) .quick-add-menu {
     display: flex;
     align-items: center;
     justify-content: center;
-    background: #ffffff;
+    background: var(--bg-elevated);
     border: 1px solid var(--border-color, rgba(0, 0, 0, 0.2));
     color: var(--text-secondary, #64748b);
     box-shadow: 0 1px 3px rgba(0, 0, 0, 0.18);
@@ -2517,7 +2538,7 @@ body.header-dock-bottom:not(.header-compact) .quick-add-menu {
     z-index: 220;
     width: min(300px, calc(100vw - 24px));
     background: var(--bg-elevated);
-    border: 1px solid var(--border-color);
+    border: 1px solid var(--border-strong);
     border-radius: 10px;
     box-shadow: 0 10px 28px rgba(0, 0, 0, 0.18);
     overflow: visible;
@@ -2533,7 +2554,7 @@ body.header-dock-bottom:not(.header-compact) .quick-add-menu {
     justify-content: space-between;
     gap: 8px;
     padding: 7px 10px;
-    border-bottom: 1px solid var(--border-color);
+    border-bottom: 1px solid var(--border-control);
 }
 
 .fullscreen-history-panel-title {
@@ -2590,7 +2611,7 @@ body.header-dock-bottom:not(.header-compact) .quick-add-menu {
 }
 
 .fullscreen-history-settings-panel {
-    border-bottom: 1px solid var(--border-color);
+    border-bottom: 1px solid var(--border-strong);
     background: var(--bg-secondary, rgba(0, 0, 0, 0.08));
     padding: 8px 12px;
     overflow: visible;
@@ -2805,7 +2826,7 @@ body.header-dock-bottom:not(.header-compact) .quick-add-menu {
 .fullscreen-history-limit-input {
     width: 64px;
     height: 28px;
-    border: 1px solid var(--border-color);
+    border: 1px solid var(--border-control);
     border-radius: 6px;
     background: var(--bg-primary);
     color: var(--text-primary);
@@ -2834,7 +2855,7 @@ body.header-dock-bottom:not(.header-compact) .quick-add-menu {
     right: 24px;
     min-width: 260px;
     background: var(--bg-elevated);
-    border: 1px solid var(--border-color);
+    border: 1px solid var(--border-strong);
     border-radius: 10px;
     box-shadow: var(--shadow-lg);
     padding: 6px;
@@ -2881,7 +2902,7 @@ body.header-dock-bottom:not(.header-compact) .settings-menu {
     transform: translateX(-50%);
     width: min(240px, calc(100vw - 24px));
     padding: 8px;
-    border: 1px solid var(--border-color);
+    border: 1px solid var(--border-strong);
     border-radius: 10px;
     background: var(--bg-elevated);
     box-shadow: var(--shadow-lg);
@@ -2933,7 +2954,7 @@ body.header-dock-bottom:not(.header-compact) .settings-theme-panel {
     transform: translateX(-50%);
     width: min(288px, calc(100vw - 24px));
     padding: 8px;
-    border: 1px solid var(--border-color);
+    border: 1px solid var(--border-strong);
     border-radius: 10px;
     background: var(--bg-elevated);
     box-shadow: var(--shadow-lg);
@@ -2990,7 +3011,7 @@ body.header-dock-bottom:not(.header-compact) .settings-view-sync-panel {
 
 .settings-view-sync-action {
     background: var(--bg-secondary);
-    border: 1px solid var(--border-color);
+    border: 1px solid var(--border-control);
     border-radius: 8px;
     padding: 7px 9px;
 }
@@ -3008,7 +3029,7 @@ body.header-dock-bottom:not(.header-compact) .settings-view-sync-panel {
     display: flex;
     justify-content: center;
     padding: 6px;
-    border: 1px solid var(--border-color);
+    border: 1px solid var(--border-strong);
     border-radius: 10px;
     background: var(--bg-elevated);
     box-shadow: var(--shadow-lg);
@@ -3028,7 +3049,7 @@ body.header-dock-bottom:not(.header-compact) .floating-tools-mode-panel {
     display: inline-flex;
     align-items: stretch;
     width: 192px;
-    border: 1px solid var(--border-color);
+    border: 1px solid var(--border-control);
     border-radius: 8px;
     overflow: hidden;
     background: var(--bg-secondary);
@@ -3052,7 +3073,7 @@ body.header-dock-bottom:not(.header-compact) .floating-tools-mode-panel {
 }
 
 .floating-tools-mode-btn+.floating-tools-mode-btn {
-    border-left: 1px solid var(--border-color);
+    border-left: 1px solid var(--border-control);
 }
 
 .floating-tools-mode-btn:hover {
@@ -3086,7 +3107,7 @@ body.header-dock-bottom:not(.header-compact) .floating-tools-mode-panel {
 
 .settings-menu-divider {
     height: 1px;
-    background: var(--border-color);
+    background: var(--border-control);
     margin: 6px 4px;
 }
 
@@ -3252,8 +3273,9 @@ button *,
     top: calc(100% + 8px);
     left: 50%;
     transform: translateX(-50%);
-    background: rgba(0, 0, 0, 0.9);
-    color: white;
+    background: var(--bg-elevated);
+    border: 1px solid var(--border-color);
+    color: var(--text-primary);
     padding: 6px 10px;
     border-radius: 6px;
     font-size: 12px;
@@ -3285,14 +3307,14 @@ body.header-dock-bottom:not(.header-compact) .toggle-btn .btn-tooltip {
     left: 50%;
     transform: translateX(-50%);
     border: 5px solid transparent;
-    border-bottom-color: rgba(0, 0, 0, 0.9);
+    border-bottom-color: var(--border-color);
 }
 
 body.header-dock-bottom:not(.header-compact) .btn-tooltip::before {
     bottom: auto;
     top: 100%;
     border-bottom-color: transparent;
-    border-top-color: rgba(0, 0, 0, 0.9);
+    border-top-color: var(--border-color);
 }
 
 #helpToggle .btn-tooltip {
@@ -4568,7 +4590,7 @@ body.header-dock-bottom:not(.header-compact) .btn-tooltip::before {
     bottom: 0;
     left: 50%;
     width: 1px;
-    background: var(--border-color);
+    background: var(--border-strong);
     transform: translateX(-0.5px);
     opacity: 0.95;
     transition: opacity 0.12s ease, background 0.12s ease;
@@ -4725,6 +4747,14 @@ body.sidebar-resizing * {
     background: transparent;
     overflow: visible;
     position: relative;
+}
+
+.canvas-dir-folder::details-content {
+    content-visibility: visible;
+}
+
+.canvas-dir-folder:not([open])>:not(summary):not(.canvas-dir-folder-delete-wrap) {
+    display: none !important;
 }
 
 .canvas-dir-folder>summary {
@@ -4889,6 +4919,11 @@ body.sidebar-resizing * {
     font-size: 10px;
 }
 
+/* 目录标题和计数沿用所在行的颜色并压深，覆盖计数的内联色，图标保留原色。 */
+:root:not([data-theme="dark"]) .canvas-directory-tree :is(.canvas-dir-title, .canvas-dir-count) {
+    color: color-mix(in srgb, currentColor, var(--text-primary)) !important;
+}
+
 .canvas-dir-count {
     margin-left: 6px;
     min-width: 0;
@@ -4904,6 +4939,7 @@ body.sidebar-resizing * {
 }
 
 .canvas-dir-children {
+    --directory-line: color-mix(in srgb, var(--border-control) 74%, transparent);
     display: flex;
     flex-direction: column;
     gap: 2px;
@@ -4912,7 +4948,7 @@ body.sidebar-resizing * {
     margin-left: var(--canvas-tree-toggle-center);
     margin-top: 2px;
     padding: 0 0 2px var(--canvas-tree-indent);
-    border-left: 1px solid color-mix(in srgb, var(--border-color) 74%, transparent);
+    border-left: 1px solid var(--directory-line);
     box-sizing: border-box;
     position: relative;
 }
@@ -5004,7 +5040,7 @@ body.sidebar-resizing * {
 .canvas-dir-item[data-node-colored="true"]>.canvas-dir-item-btn::before,
 .canvas-dir-folder>.canvas-dir-children>.canvas-dir-item[data-node-colored="true"]>.canvas-dir-item-btn::before,
 .canvas-dir-folder>.canvas-dir-children>.canvas-dir-folder>summary.canvas-dir-node-colored::before {
-    border-top-color: color-mix(in srgb, var(--border-color) 74%, transparent);
+    border-top-color: var(--directory-line);
 }
 
 .canvas-dir-item-btn.canvas-dir-no-icon,
@@ -5036,7 +5072,7 @@ body.sidebar-resizing * {
     left: calc(-1 * var(--canvas-tree-indent));
     top: 50%;
     width: var(--canvas-tree-indent);
-    border-top: 1px solid color-mix(in srgb, var(--border-color) 74%, transparent);
+    border-top: 1px solid var(--directory-line);
     transform: translateY(-0.5px);
     pointer-events: none;
 }
@@ -5111,11 +5147,23 @@ body.sidebar-resizing * {
     transition: opacity 0.14s ease;
 }
 
-.canvas-dir-folder>summary:hover>.canvas-dir-folder-delete-wrap,
+.canvas-dir-folder>.canvas-dir-folder-delete-wrap {
+    position: absolute;
+    right: 6px;
+    top: 4px;
+    z-index: 3;
+}
+
+.canvas-dir-pinned-folder>.canvas-dir-folder-delete-wrap {
+    top: 1px;
+}
+
+.canvas-dir-folder:has(>summary:hover)>.canvas-dir-folder-delete-wrap,
+.canvas-dir-folder:has(>summary:focus-visible)>.canvas-dir-folder-delete-wrap,
+.canvas-dir-folder>.canvas-dir-folder-delete-wrap:hover,
 .canvas-dir-item:hover>.canvas-dir-item-delete-wrap,
-.canvas-dir-folder-delete-wrap:has(:focus-visible),
+.canvas-dir-folder-delete-wrap:focus-within,
 .canvas-dir-folder-delete-wrap.is-open {
-    margin-left: 4px;
     gap: 3px;
     flex: 0 0 auto;
     width: auto;
@@ -5125,6 +5173,14 @@ body.sidebar-resizing * {
     background: transparent;
     border-radius: 6px;
     box-shadow: none;
+}
+
+/* 窄栏的操作按钮在浮层里，图标无需给行内按钮留位。 */
+.sidebar:not(.mini) .canvas-dir-folder:has(
+    > summary:is(:hover, :focus-visible),
+    > .canvas-dir-folder-delete-wrap:is(:hover, :focus-within, .is-open)
+) > summary[style*="--canvas-dir-action-space"] {
+    padding-right: var(--canvas-dir-action-space);
 }
 
 .canvas-dir-folder-delete-wrap.is-open {
@@ -5684,19 +5740,11 @@ body.sidebar-resizing * {
     align-items: center;
     justify-content: center;
     color: var(--text-tertiary, var(--text-secondary, #94a3b8));
-    opacity: 0;
-    pointer-events: none;
+    opacity: 1;
+    pointer-events: auto;
     margin-right: 4px;
     transition: opacity 0.15s ease, color 0.15s ease, background 0.15s ease, transform 0.15s ease;
     padding: 0;
-}
-
-.canvas-dir-pinned-folder > summary:hover .canvas-dir-pinned-copy-btn,
-.canvas-dir-pinned-folder > summary:has(:focus-visible) .canvas-dir-pinned-copy-btn,
-.canvas-dir-pinned-folder > summary:hover > .canvas-dir-folder-delete-wrap .canvas-dir-area-search-btn,
-.canvas-dir-pinned-folder > summary:has(:focus-visible) > .canvas-dir-folder-delete-wrap .canvas-dir-area-search-btn {
-    opacity: 1;
-    pointer-events: auto;
 }
 
 .canvas-dir-pinned-copy-btn:hover {
@@ -5952,12 +6000,12 @@ body.sidebar-resizing * {
 }
 
 .tree-item:hover {
-    background: var(--bg-secondary);
+    background: var(--canvas-tree-hover, var(--bg-secondary));
 }
 
 /* 文件夹整行可点击视觉反馈 */
 .tree-node:has(.tree-children) .tree-item:active {
-    background: var(--bg-tertiary);
+    background: var(--canvas-tree-active, var(--bg-tertiary));
     transform: scale(0.99);
 }
 
@@ -6179,6 +6227,11 @@ a.tree-label.tree-bookmark-link:hover {
     display: flex;
     flex-direction: column;
     box-shadow: var(--shadow-lg);
+}
+
+/* 外框不占用弹窗的内容宽度。 */
+:root:not([data-theme="dark"]) .modal-content {
+    outline: 1px solid var(--border-strong);
 }
 
 /* 外观设置与滚动缩放弹窗：采用现代化卡片式紧凑宽度 */
@@ -7267,10 +7320,10 @@ html.side-panel-mode .bookmark-add-secondary-actions .modal-btn {
 .bookmark-context-menu {
     position: relative;
     z-index: 10000;
-    background: var(--bg-elevated);
-    border: 1px solid var(--border-color);
+    background: #eeefe9;
+    border: 1px solid var(--border-control);
     border-radius: 8px;
-    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.15);
+    box-shadow: 0 3px 10px rgba(0, 0, 0, 0.1);
     min-width: 200px;
     max-width: 250px;
     padding: 6px;
@@ -7291,6 +7344,8 @@ html.side-panel-mode .bookmark-add-secondary-actions .modal-btn {
 }
 
 [data-theme="dark"] .bookmark-context-menu {
+    background: var(--bg-elevated);
+    border-color: var(--border-color);
     box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4);
 }
 
@@ -8495,6 +8550,25 @@ html.side-panel-mode .bookmark-add-secondary-actions .modal-btn {
     border-color: #f44336;
 }
 
+/* 浅色横向菜单的选择、删除按钮使用实色底，避免通用按钮底色覆盖白字和图标的背景。 */
+:root:not([data-theme="dark"]) .bookmark-context-menu.horizontal-layout .context-menu-item.color-blue {
+    background: #1565c0;
+    border-color: #104e95;
+}
+
+:root:not([data-theme="dark"]) .bookmark-context-menu.horizontal-layout .context-menu-item.color-blue:hover {
+    background: #104e95;
+}
+
+:root:not([data-theme="dark"]) .bookmark-context-menu.horizontal-layout .context-menu-item.color-red {
+    background: #c62828;
+    border-color: #a32020;
+}
+
+:root:not([data-theme="dark"]) .bookmark-context-menu.horizontal-layout .context-menu-item.color-red:hover {
+    background: #a32020;
+}
+
 .bookmark-context-menu[data-menu-scope="card-group-object"] .card-group-context-delete-box {
     border: 1px solid #d32f2f;
     border-radius: 8px;
@@ -8697,9 +8771,9 @@ html.side-panel-mode .bookmark-add-secondary-actions .modal-btn {
 .tree-item:hover .tree-item-hover-actions {
     opacity: 1;
     pointer-events: auto;
-    background: var(--bg-primary, #1e1e1e);
+    background: var(--canvas-tree-bg, var(--bg-primary, #1e1e1e));
     border-color: var(--border-color);
-    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.15);
+    box-shadow: var(--canvas-tree-action-shadow, 0 2px 8px rgba(0, 0, 0, 0.15));
 }
 
 .tree-item.dragging .tree-item-hover-actions {
@@ -8719,11 +8793,11 @@ html.side-panel-mode .bookmark-add-secondary-actions .modal-btn {
     height: 14px;
     flex: 0 0 auto;
     background: none;
-    opacity: 0.55 !important;
+    opacity: var(--canvas-tree-action-opacity, 0.55) !important;
     transition: opacity 0.12s ease, color 0.12s ease;
     cursor: pointer;
     border-radius: 2px;
-    color: var(--text-tertiary) !important;
+    color: var(--canvas-tree-action-color, var(--text-tertiary)) !important;
     font-size: 11px;
     line-height: 14px;
     text-align: center;
@@ -8993,7 +9067,7 @@ html.side-panel-mode .bookmark-add-secondary-actions .modal-btn {
     color: var(--accent-primary);
     font-size: 14px;
     padding: 4px 12px;
-    background: white;
+    background: var(--bg-elevated);
     border-radius: 16px;
     box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
 }
@@ -9009,7 +9083,7 @@ html.side-panel-mode .bookmark-add-secondary-actions .modal-btn {
     align-items: center;
     gap: 6px;
     padding: 8px 14px;
-    background: white;
+    background: var(--bg-secondary);
     border: 1px solid var(--border-color);
     border-radius: 6px;
     cursor: pointer;
@@ -10114,7 +10188,7 @@ html.side-panel-mode .bookmark-add-secondary-actions .modal-btn {
 .batch-action-panel.horizontal-batch-layout.tall-layout .batch-menu-group {
     flex-direction: column;
     /* 每个分组内部变为纵向 */
-    border-right: 1px solid rgba(var(--border-color-rgb, 200, 200, 200), 0.3);
+    border-right: 1px solid var(--batch-divider);
     /* 细边框 */
     padding-right: 12px;
     /* 纵向时稍大padding */
@@ -10166,7 +10240,7 @@ html.side-panel-mode .bookmark-add-secondary-actions .modal-btn {
     /* 移除下padding，避免额外空白 */
     margin: 0;
     /* 移除所有margin，避免额外空白 */
-    border-right: 1px solid rgba(var(--border-color-rgb, 200, 200, 200), 0.3);
+    border-right: 1px solid var(--batch-divider);
     /* 更细的分隔线 */
     align-items: stretch;
     /* 子元素拉伸填充 */

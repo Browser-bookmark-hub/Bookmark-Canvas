@@ -49,8 +49,8 @@
     pointer-events: none;
     z-index: 0;
     /* Keep the complete dot inside the tile while placing its center on the tile origin. */
-    background-image: radial-gradient(circle 1.25px at 1.25px 1.25px, #d0d7de 0 1.25px, transparent 1.25px);
-    background-size: calc(var(--canvas-scale) * var(--canvas-grid-point-spacing, 100px)) calc(var(--canvas-scale) * var(--canvas-grid-point-spacing, 100px));
+    background-image: radial-gradient(circle 1.25px at 1.25px 1.25px, #9b9e99 0 1.25px, transparent 1.25px);
+    background-size: calc(var(--canvas-scale) * var(--canvas-grid-point-spacing, 150px)) calc(var(--canvas-scale) * var(--canvas-grid-point-spacing, 150px));
     background-position: -1.25px -1.25px;
     transform: translate3d(0px, 0px, 0);
     will-change: transform;
@@ -175,7 +175,7 @@ html.side-panel-mode .canvas-scrollbar.vertical .scrollbar-track {
     align-items: center;
     gap: 8px;
     z-index: 15000;
-    color: #57606a;
+    color: var(--text-secondary);
     pointer-events: none;
     transition: opacity 0.2s ease;
     opacity: 0.75;
@@ -628,6 +628,7 @@ body.canvas-scrollbar-dragging * {
    由浏览器合成层（Compositor）直接吞掉指针检测，完全消除首帧样式重算开销。 */
 .canvas-workspace.is-zooming .canvas-content,
 .canvas-workspace.is-scrolling .canvas-content,
+.canvas-workspace.is-node-dragging .canvas-content,
 .canvas-workspace.space-pressed .canvas-content,
 .canvas-workspace.panning .canvas-content {
     pointer-events: none !important;
@@ -698,6 +699,7 @@ body.canvas-scrollbar-dragging * {
 }
 
 .canvas-workspace.panning #edge-toolbar,
+.canvas-workspace.is-node-dragging #edge-toolbar,
 .canvas-workspace.is-scrolling #edge-toolbar {
     display: none !important;
 }
@@ -815,14 +817,6 @@ body.canvas-scrollbar-dragging * {
     transition: none !important;
 }
 
-.canvas-workspace.canvas-zoom-performance .temp-canvas-node,
-.canvas-workspace.canvas-zoom-performance .permanent-bookmark-section,
-.canvas-workspace.canvas-zoom-performance .md-canvas-node,
-.canvas-workspace.canvas-zoom-performance .card-group-canvas-node {
-    box-shadow: none !important;
-    filter: none !important;
-}
-
 .canvas-workspace.canvas-zoom-performance .canvas-edge-hit-area {
     pointer-events: none !important;
 }
@@ -862,9 +856,9 @@ body.canvas-scrollbar-dragging * {
     min-width: 140px;
     max-width: 360px;
     border-radius: 8px;
-    border: 1px solid #c9d1d9;
-    background: #ffffff;
-    color: #111111;
+    border: 1px solid var(--border-control);
+    background: var(--bg-elevated);
+    color: var(--text-primary);
     box-shadow: 0 2px 8px rgba(0, 0, 0, 0.12);
     outline: none;
     pointer-events: auto;
@@ -1128,13 +1122,13 @@ body.canvas-scrollbar-dragging * {
 
 /* 空白栏目（默认蓝色） */
 .md-canvas-node .canvas-node-anchor::before {
-    background-color: rgba(9, 105, 218, 0.4);
-    border-color: rgba(9, 105, 218, 0.6);
+    background-color: color-mix(in srgb, var(--accent-primary) 40%, transparent);
+    border-color: color-mix(in srgb, var(--accent-primary) 60%, transparent);
 }
 
 .md-canvas-node .canvas-node-anchor:hover::before {
-    background-color: rgba(9, 105, 218, 0.6);
-    border-color: rgba(9, 105, 218, 0.85);
+    background-color: color-mix(in srgb, var(--accent-primary) 60%, transparent);
+    border-color: color-mix(in srgb, var(--accent-primary) 85%, transparent);
 }
 
 /* 空白栏目有自定义颜色时 */
@@ -1253,9 +1247,9 @@ body.canvas-scrollbar-dragging * {
     height: 26px;
     min-width: 26px;
     border-radius: 6px;
-    border: 1px solid rgba(9, 105, 218, 0.18);
-    background: rgba(255, 255, 255, 0.95);
-    color: #57606a;
+    border: 1px solid color-mix(in srgb, var(--accent-primary) 18%, var(--border-color));
+    background: var(--bg-elevated);
+    color: var(--text-secondary);
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -1278,7 +1272,7 @@ body.canvas-scrollbar-dragging * {
     --tree-children-indent: 12px;
     margin-left: var(--tree-toggle-center);
     padding-left: var(--tree-children-indent);
-    border-left: 1px solid var(--border-color);
+    border-left: 1px solid var(--border-control);
 }
 
 .temp-canvas-node .tree-children {
@@ -1287,7 +1281,7 @@ body.canvas-scrollbar-dragging * {
     --tree-children-indent: 12px;
     margin-left: var(--tree-toggle-center);
     padding-left: var(--tree-children-indent);
-    border-left: 1px solid var(--border-color);
+    border-left: 1px solid var(--border-control);
 }
 
 .permanent-section-body .tree-children>.tree-node,
@@ -1309,7 +1303,7 @@ body.canvas-scrollbar-dragging * {
     width: calc(var(--tree-children-indent) + var(--tree-toggle-center));
     height: 1px;
     transform: translateY(-50%);
-    background: var(--border-color);
+    background: var(--border-control);
     pointer-events: none;
 }
 
@@ -2000,11 +1994,6 @@ body.canvas-scrollbar-dragging * {
     font-size: inherit;
 }
 
-.temp-color-chain-key {
-    color: #f59e0b;
-    font-weight: 600;
-}
-
 /* 恢复默认按钮样式 */
 .perf-restore-btn {
     display: inline-flex;
@@ -2294,10 +2283,14 @@ body.canvas-scrollbar-dragging * {
     border-bottom: 1px solid var(--border-color, rgba(0, 0, 0, 0.08));
 }
 
+[data-theme="dark"] .modal-body {
+    --settings-divider-opacity: 0.25;
+}
+
 .appearance-settings-modal .modal-body > div[style*="height: 1px"],
 .shortcuts-settings-modal .modal-body > div[style*="height: 1px"] {
     margin: 10px 0;
-    opacity: 0.25;
+    opacity: var(--settings-divider-opacity, 1);
 }
 
 /* 外观设置弹窗：头部动作区与折叠卡片化分区 */
@@ -2332,7 +2325,7 @@ body.canvas-scrollbar-dragging * {
     font-size: 11.5px;
     padding: 3px 9px;
     border-radius: 5px;
-    border: 1px solid var(--border-color, rgba(0, 0, 0, 0.12));
+    border: 1px solid var(--border-control, rgba(0, 0, 0, 0.12));
     background: var(--bg-secondary, rgba(0, 0, 0, 0.04));
     color: var(--text-secondary, #555555);
     cursor: pointer;
@@ -2435,6 +2428,16 @@ body.canvas-scrollbar-dragging * {
     font-weight: 600;
     color: var(--text-primary, #222222);
     line-height: 1.2;
+}
+
+.appearance-section-divider {
+    height: 1px;
+    margin: 12px 0;
+    background: var(--border-color);
+}
+
+[data-theme="dark"] .appearance-section-divider {
+    opacity: 0.3;
 }
 
 .appearance-settings-modal .appearance-section-badge {
@@ -2785,7 +2788,7 @@ body.canvas-scrollbar-dragging * {
     width: 180px;
     min-width: 150px;
     padding: 4px 8px;
-    border: 1px solid var(--border-color);
+    border: 1px solid var(--border-control);
     border-radius: 6px;
     background: var(--bg-secondary);
     color: var(--text-primary);
@@ -2855,7 +2858,7 @@ body.canvas-scrollbar-dragging * {
     width: 24px;
     height: 24px;
     border-radius: 4px;
-    border: 1px solid var(--border-color);
+    border: 1px solid var(--border-control);
     padding: 0;
     flex: 0 0 24px;
     cursor: pointer;
@@ -2936,6 +2939,28 @@ body.canvas-scrollbar-dragging * {
     box-shadow: var(--shadow-sm);
 }
 
+.appearance-text-row {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.appearance-text-mode {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+}
+
+.appearance-text-mode .appearance-radio input:focus-visible+span {
+    outline: 2px solid var(--text-primary);
+    outline-offset: 2px;
+}
+
+:root:not([data-theme="dark"]) .appearance-text-mode input:checked+span {
+    color: var(--accent-text);
+}
+
 .appearance-size-inputs {
     display: inline-flex;
     align-items: center;
@@ -2949,7 +2974,7 @@ body.canvas-scrollbar-dragging * {
     width: 52px;
     height: 24px;
     padding: 2px 4px;
-    border: 1px solid var(--border-color);
+    border: 1px solid var(--border-control);
     border-radius: 4px;
     background: var(--bg-primary);
     color: var(--text-primary);
@@ -3676,7 +3701,7 @@ body.canvas-scrollbar-dragging * {
     font-weight: 500;
     cursor: pointer;
     transition: all 0.15s ease;
-    border: 1px solid rgba(0, 0, 0, 0.18);
+    border: 1px solid var(--border-control);
     opacity: 0.9;
 }
 
@@ -3899,7 +3924,7 @@ body.canvas-scrollbar-dragging * {
     --card-group-pill-scale-hard-max: 6;
     --card-group-corner-radius: 14px;
     --card-group-pill-radius: 4px;
-    --card-group-highlight-color: rgba(9, 105, 218, 0.9);
+    --card-group-highlight-color: color-mix(in srgb, var(--accent-primary) 90%, transparent);
     --card-group-anchor-color: var(--card-group-border);
     --card-group-pill-scale-effective: min(var(--canvas-scale-inv, 1), var(--card-group-pill-scale-max, 999));
 
@@ -4228,8 +4253,8 @@ body.canvas-scrollbar-dragging * {
     transform: translateX(-50%);
     gap: 8px;
     padding: 8px;
-    background: #ffffff;
-    border: 1px solid rgba(27, 31, 36, 0.25);
+    background: var(--bg-elevated);
+    border: 1px solid var(--border-strong);
     border-radius: 8px;
     box-shadow: 0 6px 18px rgba(15, 23, 42, 0.12);
     z-index: 10;
@@ -4476,7 +4501,7 @@ html.side-panel-mode .appearance-settings-modal .modal-body > div[style*="height
 html.side-panel-mode .other-settings-modal .modal-body > div[style*="height: 1px"],
 html.side-panel-mode .shortcuts-settings-modal .modal-body > div[style*="height: 1px"] {
     margin: 8px 0 !important;
-    opacity: 0.25 !important;
+    opacity: var(--settings-divider-opacity, 1) !important;
 }
 
 /* 侧边栏模式下外观设置头部动作区与折叠卡片微调 */
@@ -4798,6 +4823,29 @@ html.side-panel-mode .appearance-mode-toggle {
     flex: 0 0 auto !important;
 }
 
+html.side-panel-mode .appearance-text-mode {
+    gap: 3px;
+}
+
+/* 窄侧栏给色值和取色器留出空间，色块间距随可用宽度收缩。 */
+@media (max-width: 340px) {
+    html.side-panel-mode .appearance-color-chips {
+        min-width: 0;
+        gap: 0 !important;
+        justify-content: space-between;
+    }
+
+    html.side-panel-mode .appearance-color-chips .appearance-color-chip {
+        flex: 0 1 14px !important;
+        height: auto !important;
+        aspect-ratio: 1;
+    }
+
+    html.side-panel-mode .appearance-text-mode .appearance-radio span {
+        padding-inline: 5px !important;
+    }
+}
+
 html.side-panel-mode .appearance-radio {
     font-size: 11px !important;
 }
@@ -5067,10 +5115,10 @@ html.side-panel-mode .perf-tri-state button {
     gap: 3px;
     padding: 3px;
     border-radius: 6px;
-    background: rgba(255, 255, 255, 0.96);
+    background: color-mix(in srgb, var(--bg-elevated) 96%, transparent);
     backdrop-filter: blur(8px);
     -webkit-backdrop-filter: blur(8px);
-    border: 1px solid rgba(0, 0, 0, 0.12);
+    border: 1px solid color-mix(in srgb, var(--text-primary) 12%, transparent);
     box-shadow: 0 4px 14px rgba(0, 0, 0, 0.14), 0 1px 3px rgba(0, 0, 0, 0.08);
     user-select: none;
     pointer-events: auto;
@@ -5782,13 +5830,13 @@ html.side-panel-mode .perf-tri-state button {
     margin: 0;
     font-size: 13px;
     line-height: 1.5;
-    border: 1px solid rgba(15, 23, 42, 0.18);
+    border: 1px solid var(--border-control);
     white-space: normal;
 }
 
 .canvas-mermaid-lightbox-content table.pele-lightbox-cloned-table th,
 .canvas-mermaid-lightbox-content table.pele-lightbox-cloned-table td {
-    border: 1px solid rgba(15, 23, 42, 0.16);
+    border: 1px solid var(--border-color);
     padding: 7px 12px;
     text-align: left;
     vertical-align: top;

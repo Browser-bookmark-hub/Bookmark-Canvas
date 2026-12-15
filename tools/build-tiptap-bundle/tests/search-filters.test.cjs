@@ -561,14 +561,17 @@ test('card/description help does not activate conditions or request statistics',
 test('single view button always points to the other view', () => {
   const h = harness();
   try {
-    h.load(['renderCanvasSearchPanelViewToggleGroupHtml', 'getSearchPanelViewToggleLabels', 'syncSearchPanelViewToggleButtonsState']);
+    h.load(['renderCanvasSearchToolbarActions', 'getSearchPanelViewToggleLabels', 'syncSearchPanelViewToggleButtonsState']);
     const panel = h.window.document.getElementById('panel');
-    panel.innerHTML = h.context.renderCanvasSearchPanelViewToggleGroupHtml(false, true);
-    assert.equal(panel.querySelectorAll('button').length, 1);
-    assert.equal(panel.querySelector('button').dataset.viewMode, 'table');
+    panel.innerHTML = h.context.renderCanvasSearchToolbarActions(true);
+    const toggles = panel.querySelectorAll('.canvas-bookmark-view-toggle-btn');
+    assert.equal(toggles.length, 1);
+    const toggle = toggles[0];
+    assert.equal(toggle.dataset.viewMode, 'table');
+    assert.match(toggle.getAttribute('aria-label'), /表格/);
     h.context.syncSearchPanelViewToggleButtonsState(panel, 'table');
-    assert.equal(panel.querySelector('button').dataset.viewMode, 'grid');
-    assert.match(panel.querySelector('button').getAttribute('aria-label'), /网格/);
+    assert.equal(toggle.dataset.viewMode, 'grid');
+    assert.match(toggle.getAttribute('aria-label'), /网格/);
   } finally { h.close(); }
 });
 

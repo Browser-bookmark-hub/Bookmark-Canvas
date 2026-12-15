@@ -23,7 +23,7 @@ function getOverlayContainer() {
 
 const AI_GUIDE_TEMPLATE_URL = 'https://github.com/Browser-bookmark-hub/Bookmark-Canvas/tree/main/Bookmark-Canvas-main/history_html/transfer_AI_sync/AGENTS_template';
 const AI_GUIDE_PR_URL = 'https://github.com/Browser-bookmark-hub/Bookmark-Canvas/pulls';
-const AI_GUIDE_LINK_STYLE = 'color: #0969da; text-decoration: underline; text-underline-offset: 2px;';
+const AI_GUIDE_LINK_STYLE = 'color: var(--accent-text, var(--accent-primary)); text-decoration: underline; text-underline-offset: 2px;';
 
 function __buildAiGuideCollaborationHtml(isEn) {
     const label = isEn ? 'Docs collaboration: ' : '文档共建：';
@@ -598,8 +598,8 @@ function showImportModeConfirmDialog(options = {}) {
             : '相当于增量式导入：按快照包导入，并用分组框包裹（默认）。';
         const overwriteTitle = isEn ? 'Overwrite Import' : '覆盖导入';
         const overwriteDesc = isEn
-            ? 'Applies imported permanent bookmarks locally: incremental update below the threshold, full rebuild at or above it. Undo via <span id="importModeBackupJump" role="link" tabindex="0" style="color: #2563eb; text-decoration: underline; cursor: pointer;">Backup</span>.'
-            : '将导入包中的永久书签应用到本地：差异小于阈值时增量更新，达到阈值时全量重建。可通过<span id="importModeBackupJump" role="link" tabindex="0" style="color: #2563eb; text-decoration: underline; cursor: pointer;">「备份」</span>撤销。';
+            ? 'Applies imported permanent bookmarks locally: incremental update below the threshold, full rebuild at or above it. Restore the previous version from Backup.'
+            : '将导入包中的永久书签应用到本地：差异小于阈值时增量更新，达到阈值时全量重建。可通过「备份」撤销。';
 
         const confirmText = isEn ? 'Import' : '导入';
         const cancelText = isEn ? 'Cancel' : '取消';
@@ -611,10 +611,10 @@ function showImportModeConfirmDialog(options = {}) {
             <div class="import-dialog-content import-mode-dialog-content">
                 <div class="import-dialog-header">
                     <h3>${title}</h3>
-                    <button class="import-dialog-close" id="closeImportModeDialog" type="button"><i class="fas fa-times"></i></button>
+                    <button class="import-dialog-close" id="closeImportModeDialog" type="button" aria-label="${isEn ? 'Close' : '关闭'}"><i class="fas fa-times"></i></button>
                 </div>
                 <div class="import-dialog-body import-mode-dialog-body">
-                    ${sourceText ? `<div class="import-mode-source">${sourceText}</div>` : ''}
+                    ${sourceText ? '<div class="import-mode-source"></div>' : ''}
                     <div class="import-mode-options" id="importModeOptions">
                         <button type="button" class="import-mode-option ${defaultMode === 'permanent' ? 'is-selected' : ''}" data-mode="permanent">
                             <span class="import-mode-radio" aria-hidden="true"></span>
@@ -631,12 +631,13 @@ function showImportModeConfirmDialog(options = {}) {
                             </span>
                         </button>
                     </div>
+                    ${allowOverwrite ? `<button type="button" class="transfer-link" id="importModeBackupJump">${isEn ? 'Open Backup' : '查看备份'}</button>` : ''}
                     <div class="import-mode-overwrite-config" id="importModeOverwriteConfig" style="display:none; margin-top: 8px;">
                         <label style="display:flex; gap:8px; align-items:center; font-size: 12px;">
                             <span>${thresholdLabel}</span>
                             <input type="number" id="importModeThresholdInput" min="1" max="100000" step="1" style="width:80px;" />
                         </label>
-                        <div style="font-size: 11px; opacity: 0.7; margin-top: 4px;">${thresholdHint}</div>
+                        <div style="font-size: 11px; color: var(--text-secondary); margin-top: 4px;">${thresholdHint}</div>
                     </div>
                     <div class="import-mode-actions">
                         <div class="import-mode-actions-right">
@@ -650,6 +651,7 @@ function showImportModeConfirmDialog(options = {}) {
 
         getOverlayContainer().appendChild(dialog);
 
+        if (sourceText) dialog.querySelector('.import-mode-source').textContent = sourceText;
         let selectedMode = defaultMode;
         let currentThreshold = 500;
         const bridge = (typeof window !== 'undefined') ? window.CanvasProtocolBridge : null;
@@ -664,8 +666,6 @@ function showImportModeConfirmDialog(options = {}) {
         const refreshOverwriteVisibility = () => {
             if (overwriteConfig) overwriteConfig.style.display = (selectedMode === 'overwrite') ? '' : 'none';
         };
-        refreshOverwriteVisibility();
-
         const cleanup = (result) => {
             try { dialog.remove(); } catch (_) { }
             resolve(result);
@@ -679,13 +679,11 @@ function showImportModeConfirmDialog(options = {}) {
             if (!optionsWrap) return;
             optionsWrap.querySelectorAll('.import-mode-option').forEach((el) => {
                 const elMode = String(el && el.dataset ? el.dataset.mode : '').toLowerCase();
-                if (elMode === selectedMode) {
-                    el.classList.add('is-selected');
-                } else {
-                    el.classList.remove('is-selected');
-                }
+                el.classList.toggle('is-selected', elMode === selectedMode);
+                el.setAttribute('aria-pressed', String(elMode === selectedMode));
             });
         };
+        pickMode(defaultMode);
 
         const optionsWrap = document.getElementById('importModeOptions');
         if (optionsWrap) {
@@ -700,18 +698,9 @@ function showImportModeConfirmDialog(options = {}) {
             });
         }
 
-        const backupJumpLink = dialog.querySelector('#importModeBackupJump');
-        if (backupJumpLink) {
-            const openBackupDialog = (event) => {
-                event.preventDefault();
-                event.stopPropagation();
-                try { showBackupDialog(); } catch (err) { console.warn(err); }
-            };
-            backupJumpLink.addEventListener('click', openBackupDialog);
-            backupJumpLink.addEventListener('keydown', (event) => {
-                if (event.key === 'Enter' || event.key === ' ') openBackupDialog(event);
-            });
-        }
+        dialog.querySelector('#importModeBackupJump')?.addEventListener('click', async () => {
+            try { await showBackupDialog(); } catch (err) { console.warn(err); }
+        });
 
         const closeBtn = document.getElementById('closeImportModeDialog');
         if (closeBtn) {
@@ -2484,43 +2473,43 @@ function showImportDialog(options = {}) {
 
     const importInfoHtml = isEn
         ? `
-        <div style="font-weight: 600; margin-bottom: 6px; color: var(--accent-primary, #7c3aed); font-size: 13px;">Import Instructions</div>
+        <div style="font-weight: 600; margin-bottom: 6px; color: var(--transfer-accent); font-size: 13px;">Import Instructions</div>
         <div style="margin-bottom: 8px; line-height: 1.4;">
             <strong>Canvas Snapshot (ZIP / Folder)</strong><br>
-            Supports <span style="color: #f97316; font-weight: 600;">Overwrite Import</span> (apply permanent bookmarks incrementally below the selected threshold, or fully rebuild them at or above it, then restore the package layout) or <span style="color: #f97316; font-weight: 600;">Import as Package</span> (load as a grouped canvas section card).
+            Supports <span style="color: var(--transfer-warning); font-weight: 600;">Overwrite Import</span> (apply permanent bookmarks incrementally below the selected threshold, or fully rebuild them at or above it, then restore the package layout) or <span style="color: var(--transfer-warning); font-weight: 600;">Import as Package</span> (load as a grouped canvas section card).
         </div>
         <div style="margin-bottom: 8px; line-height: 1.4;">
             <strong>Bookmarks (HTML / JSON)</strong><br>
-            Import standard HTML browser bookmarks or exported section JSON files to create a new <span style="color: #f97316; font-weight: 600;">temporary section</span>.
+            Import standard HTML browser bookmarks or exported section JSON files to create a new <span style="color: var(--transfer-warning); font-weight: 600;">temporary section</span>.
         </div>
         <div style="border-top: 1px solid var(--border-color); padding-top: 6px; margin-top: 6px; font-size: 11px; opacity: 0.85; line-height: 1.4;">
             💡 <strong>Direct Drag Tip</strong>: Supports dragging any of the 4 single types directly into blank canvas areas — single ZIP / folder (generates a snapshot card group) or single HTML / JSON file (creates a temporary section), automatically placed at your mouse coordinates without disturbing existing bookmarks.
         </div>
         <div style="border-top: 1px solid var(--border-color); padding-top: 6px; margin-top: 6px; font-size: 11px; opacity: 0.85; line-height: 1.4;">
-            💡 <strong>Import Here Tip</strong>: You can right-click any blank canvas area and select <span style="color: #f97316; font-weight: 600;">"Import Here"</span> to import bookmark files at your mouse coordinates without disturbing your layout.
+            💡 <strong>Import Here Tip</strong>: You can right-click any blank canvas area and select <span style="color: var(--transfer-warning); font-weight: 600;">"Import Here"</span> to import bookmark files at your mouse coordinates without disturbing your layout.
         </div>
         <div style="border-top: 1px solid var(--border-color); padding-top: 6px; margin-top: 6px; font-size: 11px; opacity: 0.85; line-height: 1.4;">
-            💡 A safety backup is saved before local overwrite import and Git pull overwrite import. See <button type="button" id="importBackupJumpBtn" style="border: 0; background: transparent; padding: 0; color: #2563eb; text-decoration: underline; cursor: pointer; font: inherit;">Backup</button> for details.
+            💡 A safety backup is saved before local overwrite import and Git pull overwrite import. See <button type="button" id="importBackupJumpBtn" class="transfer-link">Backup</button> for details.
         </div>
         `
         : `
-        <div style="font-weight: 600; margin-bottom: 6px; color: var(--accent-primary, #7c3aed); font-size: 13px;">导入功能说明</div>
+        <div style="font-weight: 600; margin-bottom: 6px; color: var(--transfer-accent); font-size: 13px;">导入功能说明</div>
         <div style="margin-bottom: 8px; line-height: 1.4;">
             <strong>画布快照 (ZIP / 文件夹)</strong><br>
-            支持<span style="color: #f97316; font-weight: 600;">覆盖导入</span>（永久书签按所选阈值处理：小于阈值时增量更新，达到或超过阈值时全量重建，并恢复包内排版）或<span style="color: #f97316; font-weight: 600;">快照包导入</span>（导入为当前画布下的一个分组卡片）。
+            支持<span style="color: var(--transfer-warning); font-weight: 600;">覆盖导入</span>（永久书签按所选阈值处理：小于阈值时增量更新，达到或超过阈值时全量重建，并恢复包内排版）或<span style="color: var(--transfer-warning); font-weight: 600;">快照包导入</span>（导入为当前画布下的一个分组卡片）。
         </div>
         <div style="margin-bottom: 8px; line-height: 1.4;">
             <strong>书签文件 (HTML / JSON)</strong><br>
-            导入普通的 HTML 浏览器书签或导出的临时/永久栏目 JSON，导入后将创建为一块<span style="color: #f97316; font-weight: 600;">新的临时栏目</span>。
+            导入普通的 HTML 浏览器书签或导出的临时/永久栏目 JSON，导入后将创建为一块<span style="color: var(--transfer-warning); font-weight: 600;">新的临时栏目</span>。
         </div>
         <div style="border-top: 1px solid var(--border-color); padding-top: 6px; margin-top: 6px; font-size: 11px; opacity: 0.85; line-height: 1.4;">
             💡 <strong>直接拖入提示</strong>：支持单独将以下四种类型直接拖入画布空白处：单个 ZIP 压缩包 / 单个快照文件夹（生成快照卡片组）或单个 HTML / 单个 JSON 书签（新建临时栏目），自动在鼠标落点处创建，且不会破坏现有画布布局与书签。
         </div>
         <div style="border-top: 1px solid var(--border-color); padding-top: 6px; margin-top: 6px; font-size: 11px; opacity: 0.85; line-height: 1.4;">
-            💡 <strong>此位置导入提示</strong>：您也可以在画布空白处右键并选择<span style="color: #f97316; font-weight: 600;">「此位置导入」</span>，即可在鼠标指定的坐标处导入书签文件，以防意外破坏您当前的画布布局。
+            💡 <strong>此位置导入提示</strong>：您也可以在画布空白处右键并选择<span style="color: var(--transfer-warning); font-weight: 600;">「此位置导入」</span>，即可在鼠标指定的坐标处导入书签文件，以防意外破坏您当前的画布布局。
         </div>
         <div style="border-top: 1px solid var(--border-color); padding-top: 6px; margin-top: 6px; font-size: 11px; opacity: 0.85; line-height: 1.4;">
-            💡 本地「覆盖导入」与从 Git 拉取的「覆盖导入」前会做一次备份，作为安全备份。具体参考<button type="button" id="importBackupJumpBtn" style="border: 0; background: transparent; padding: 0; color: #2563eb; text-decoration: underline; cursor: pointer; font: inherit;">「备份」</button>位置。
+            💡 本地「覆盖导入」与从 Git 拉取的「覆盖导入」前会做一次备份，作为安全备份。具体参考<button type="button" id="importBackupJumpBtn" class="transfer-link">「备份」</button>位置。
         </div>
         `;
 
@@ -2529,13 +2518,13 @@ function showImportDialog(options = {}) {
             <div class="import-dialog-header">
                 <h3 style="display: flex; align-items: center; justify-content: flex-start; margin: 0; flex: 1; min-width: 0; gap: 5px; line-height: 1;">
                     <span style="white-space: nowrap; flex-shrink: 0; font-size: 15px; font-weight: 600; line-height: 1; color: var(--text-primary); display: inline-flex; align-items: center;">${titleText}</span>
-                    <button type="button" class="canvas-import-info-btn" id="importInfoBtn" style="background: none; border: none; padding: 0; margin: 0; cursor: pointer; color: var(--accent-primary, #7c3aed); display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; font-size: 13px; line-height: 1; transform: translateY(-0.5px); flex-shrink: 0;" title="${isEn ? 'View explanation' : '查看说明'}">
+                    <button type="button" class="canvas-import-info-btn" id="importInfoBtn" style="background: none; border: none; padding: 0; margin: 0; cursor: pointer; color: var(--transfer-accent); display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; font-size: 13px; line-height: 1; transform: translateY(-0.5px); flex-shrink: 0;" title="${isEn ? 'View explanation' : '查看说明'}">
                         <i class="fas fa-info-circle" style="font-size: 13px; line-height: 1; display: inline-block;"></i>
                     </button>
                     <span style="color: var(--text-secondary); opacity: 0.65; font-size: 12px; line-height: 1; display: inline-flex; align-items: center; justify-content: center; height: 16px; transform: translateY(-1.5px); flex-shrink: 0; user-select: none;">:</span>
-                    <span id="importDragHintBadge" style="display: inline-flex; align-items: center; justify-content: center; height: 20px; padding: 0 6px; font-size: 11px; line-height: 18px; color: var(--text-secondary); background: var(--bg-tertiary, #f8fafc); border: 1px solid var(--border-color, #cbd5e1); border-radius: 4px; box-sizing: border-box; white-space: nowrap; flex-shrink: 0; cursor: pointer;" title="${isEn ? 'The 4 types below all support direct drag into blank canvas individually (Folder / ZIP / HTML / JSON)' : '以下 4 种类型均支持单独直接拖入画布空白处（快照文件夹 / ZIP / HTML / JSON）'}">${isEn ? 'Individual drag supported' : '均支持单独拖入画布'}</span>
+                    <button type="button" id="importDragHintBadge" title="${isEn ? 'The 4 types below all support direct drag into blank canvas individually (Folder / ZIP / HTML / JSON)' : '以下 4 种类型均支持单独直接拖入画布空白处（快照文件夹 / ZIP / HTML / JSON）'}">${isEn ? 'Individual drag supported' : '均支持单独拖入画布'}</button>
                 </h3>
-                <button class="import-dialog-close" id="closeImportDialog" type="button"><i class="fas fa-times"></i></button>
+                <button class="import-dialog-close" id="closeImportDialog" type="button" aria-label="${isEn ? 'Close' : '关闭'}"><i class="fas fa-times"></i></button>
             </div>
             <!-- Popover -->
             <div id="importInfoPopover" style="display: none; position: absolute; left: 16px; top: 52px; right: 16px; max-height: calc(100% - 64px); overflow-y: auto; background: var(--bg-elevated, #ffffff); border: 1px solid var(--accent-primary, #7c3aed); border-radius: 8px; padding: 12px; box-shadow: var(--shadow-lg, 0 6px 16px rgba(0,0,0,0.15)); z-index: 1000; font-size: 12px; line-height: 1.5; color: var(--text-primary); text-align: left;">
@@ -2578,19 +2567,19 @@ function showImportDialog(options = {}) {
     const importInfoBtn = dialog.querySelector('#importInfoBtn');
     const importDragHintBadge = dialog.querySelector('#importDragHintBadge');
     const importInfoPopover = dialog.querySelector('#importInfoPopover');
-    const togglePopover = (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        if (importInfoPopover) {
-            const visible = importInfoPopover.style.display === 'block';
-            importInfoPopover.style.display = visible ? 'none' : 'block';
+    const setImportInfoVisible = (visible) => {
+        importInfoPopover.style.display = visible ? 'block' : 'none';
+        for (const button of [importInfoBtn, importDragHintBadge]) {
+            button.setAttribute('aria-expanded', String(visible));
         }
     };
-    if (importInfoBtn) {
-        importInfoBtn.addEventListener('click', togglePopover);
-    }
-    if (importDragHintBadge) {
-        importDragHintBadge.addEventListener('click', togglePopover);
+    for (const button of [importInfoBtn, importDragHintBadge]) {
+        button.setAttribute('aria-controls', importInfoPopover.id);
+        button.setAttribute('aria-expanded', 'false');
+        button.addEventListener('click', (event) => {
+            event.stopPropagation();
+            setImportInfoVisible(importInfoPopover.style.display !== 'block');
+        });
     }
 
     const importBackupJumpBtn = dialog.querySelector('#importBackupJumpBtn');
@@ -2614,7 +2603,7 @@ function showImportDialog(options = {}) {
             return;
         }
         if (importInfoPopover && importInfoPopover.style.display === 'block' && !e.target.closest('#importInfoPopover') && !e.target.closest('#importInfoBtn') && !e.target.closest('#importDragHintBadge')) {
-            importInfoPopover.style.display = 'none';
+            setImportInfoVisible(false);
         }
     });
 
@@ -4120,13 +4109,13 @@ function showExportModeDialog(options = {}) {
     const fullscreenHintPrefix = isEn ? 'Current card:' : '当前栏目：';
     const exportSelectionInfoHtml = isEn
         ? `
-        <div style="font-weight: 600; margin-bottom: 6px; color: var(--accent-primary, #7c3aed); font-size: 13px;">Export Instructions</div>
+        <div style="font-weight: 600; margin-bottom: 6px; color: var(--transfer-accent); font-size: 13px;">Export Instructions</div>
         <div style="margin-bottom: 8px; line-height: 1.4;">
-            This panel performs a global export of the <span style="color: #f97316; font-weight: 600;">Canvas Snapshot</span> (packaging all card columns, lines, groups, and layouts, suitable for full restores).
+            This panel performs a global export of the <span style="color: var(--transfer-warning); font-weight: 600;">Canvas Snapshot</span> (packaging all card columns, lines, groups, and layouts, suitable for full restores).
         </div>
         <div style="margin-bottom: 8px; line-height: 1.4;">
             <strong>Local / Individual Export:</strong><br>
-            You can also <span style="color: #f97316; font-weight: 600;">right-click directly on the canvas</span> elements to export them individually:
+            You can also <span style="color: var(--transfer-warning); font-weight: 600;">right-click directly on the canvas</span> elements to export them individually:
             <ul style="margin: 4px 0 0 14px; padding: 0; list-style-type: disc;">
                 <li>Permanent columns & copies</li>
                 <li>Temporary columns</li>
@@ -4135,13 +4124,13 @@ function showExportModeDialog(options = {}) {
         </div>
         `
         : `
-        <div style="font-weight: 600; margin-bottom: 6px; color: var(--accent-primary, #7c3aed); font-size: 13px;">导出功能说明</div>
+        <div style="font-weight: 600; margin-bottom: 6px; color: var(--transfer-accent); font-size: 13px;">导出功能说明</div>
         <div style="margin-bottom: 8px; line-height: 1.4;">
-            这里是全局导出<span style="color: #f97316; font-weight: 600;">「画布快照」</span>（打包全部卡片栏目、连接线、嵌套组及排版布局，适用于后续完整恢复）。
+            这里是全局导出<span style="color: var(--transfer-warning); font-weight: 600;">「画布快照」</span>（打包全部卡片栏目、连接线、嵌套组及排版布局，适用于后续完整恢复）。
         </div>
         <div style="margin-bottom: 8px; line-height: 1.4;">
             <strong>局部元素导出：</strong><br>
-            您也可以直接在<span style="color: #f97316; font-weight: 600;">画布上通过右键</span>以下元素来单独进行导出：
+            您也可以直接在<span style="color: var(--transfer-warning); font-weight: 600;">画布上通过右键</span>以下元素来单独进行导出：
             <ul style="margin: 4px 0 0 14px; padding: 0; list-style-type: disc;">
                 <li>永久栏目及其副本</li>
                 <li>临时栏目</li>
@@ -4187,8 +4176,8 @@ function showExportModeDialog(options = {}) {
                         </button>
                     </div>
                     <!-- Popover -->
-                    <div id="guideNameInfoPopover" style="display: none; position: absolute; left: 16px; bottom: 100%; right: 16px; margin-bottom: 8px; background: var(--bg-elevated, #ffffff); border: 1px solid var(--accent-primary, #7c3aed); border-radius: 8px; padding: 10px 12px; box-shadow: var(--shadow-lg, 0 6px 16px rgba(0,0,0,0.15)); z-index: 100; font-size: 12px; line-height: 1.5; color: var(--text-primary);">
-                        <div style="font-weight: 600; margin-bottom: 4px; color: var(--accent-primary, #7c3aed);">${isEn ? 'AI Guide Filename' : 'AI 指南文件说明'}</div>
+                    <div id="guideNameInfoPopover" class="export-info-popover" style="display: none;">
+                        <div style="font-weight: 600; margin-bottom: 4px; color: var(--transfer-accent);">${isEn ? 'AI Guide Filename' : 'AI 指南文件说明'}</div>
                         <div>
                             ${isEn 
                                 ? 'This file is used to provide constraints, introductions, and rules to guide AI behaviors when editing the exported package. The exports of nested Card Groups / Temporary Groups are also based on this selection.'
@@ -4208,11 +4197,11 @@ function showExportModeDialog(options = {}) {
                         <span class="canvas-export-guide-name-file">CLAUDE.md</span>
                         <span class="canvas-export-guide-name-tag">Claude Code</span>
                     </label>
-                    <label class="canvas-export-guide-name-row">
+                    <div class="canvas-export-guide-name-row">
                         <input type="radio" name="guideNameChoice" value="custom" id="guideNameCustom" ${guideNamePref.choice === 'custom' ? 'checked' : ''}>
-                        <span class="canvas-export-guide-name-file">${guideNameCustomLabel}</span>
-                        <input type="text" id="guideNameCustomInput" class="canvas-export-guide-name-input" placeholder="${guideNameCustomPlaceholder}" value="${__escAttr(guideNamePref.customName)}" ${guideNamePref.choice === 'custom' ? '' : 'disabled'}>
-                    </label>
+                        <label for="guideNameCustom" class="canvas-export-guide-name-file">${guideNameCustomLabel}</label>
+                        <input type="text" id="guideNameCustomInput" aria-label="${isEn ? 'Custom AI guide filename' : '自定义 AI 指南文件名'}" class="canvas-export-guide-name-input" placeholder="${guideNameCustomPlaceholder}" value="${__escAttr(guideNamePref.customName)}" ${guideNamePref.choice === 'custom' ? '' : 'disabled'}>
+                    </div>
                 </div>
     `;
 
@@ -4220,7 +4209,7 @@ function showExportModeDialog(options = {}) {
         <div class="import-dialog-content canvas-export-dialog-content" style="max-width: 430px; width: 90vw; position: relative;">
             <div class="import-dialog-header">
                 <h3>${dialogTitle}</h3>
-                <button class="import-dialog-close" id="closeExportModeDialog" type="button"><i class="fas fa-times"></i></button>
+                <button class="import-dialog-close" id="closeExportModeDialog" type="button" aria-label="${isEn ? 'Close' : '关闭'}"><i class="fas fa-times"></i></button>
             </div>
             <div class="import-dialog-body" style="padding: 16px;">
                 ${fullscreenTargetLabel ? `<div class="canvas-export-current-target">${fullscreenHintPrefix} ${fullscreenTargetLabel}</div>` : ''}
@@ -4233,7 +4222,7 @@ function showExportModeDialog(options = {}) {
                         </button>
                     </div>
                     <!-- Popover -->
-                    <div id="exportSelectionInfoPopover" style="display: none; position: absolute; left: 0; top: 100%; right: 0; margin-top: 4px; background: var(--bg-elevated, #ffffff); border: 1px solid var(--accent-primary, #7c3aed); border-radius: 8px; padding: 12px; box-shadow: var(--shadow-lg, 0 6px 16px rgba(0,0,0,0.15)); z-index: 1000; font-size: 12px; line-height: 1.5; color: var(--text-primary); text-align: left;">
+                    <div id="exportSelectionInfoPopover" class="export-info-popover" style="display: none;">
                         ${exportSelectionInfoHtml}
                     </div>
                 </div>
@@ -4241,20 +4230,20 @@ function showExportModeDialog(options = {}) {
                 <div class="import-options" style="gap: 12px;">
                     <button class="import-option-btn canvas-export-primary-option" id="exportModeA" style="padding: 14px 16px; display: flex; align-items: center;">
                         <div style="width: 32px; display: flex; justify-content: center; margin-right: 12px;">
-                            <i class="${isFullscreenTarget ? 'fas fa-code' : 'fab fa-markdown'}" style="font-size: ${isFullscreenTarget ? '20px' : '22px'}; color: #7c3aed;"></i>
+                            <i class="${isFullscreenTarget ? 'fas fa-code' : 'fab fa-markdown'}" style="font-size: ${isFullscreenTarget ? '20px' : '22px'}; color: var(--transfer-export);"></i>
                         </div>
                         <div class="canvas-export-option-text">
                             <div class="canvas-export-option-title">${modeATitle}</div>
                             <div class="canvas-export-option-hint">${modeAHint}</div>
                             ${modeAHint2 ? `<div class="canvas-export-option-subhint">${modeAHint2}</div>` : ''}
                         </div>
-                        <i class="fas fa-chevron-right" style="color: #ccc;"></i>
+                        <i class="fas fa-chevron-right" style="color: var(--text-secondary);"></i>
                     </button>
 
                     ${showModeBButton ? `
                     <button class="import-option-btn" id="exportModeB" style="padding: 14px 16px; display: flex; align-items: center;">
                         <div style="width: 32px; display: flex; justify-content: center; margin-right: 12px;">
-                            <i class="fas fa-database" style="font-size: 20px; color: #059669;"></i>
+                            <i class="fas fa-database" style="font-size: 20px; color: var(--transfer-success);"></i>
                         </div>
                         <div class="canvas-export-option-text">
                             <div class="canvas-export-option-title">${modeBTitle}</div>
@@ -4305,42 +4294,28 @@ function showExportModeDialog(options = {}) {
         r.addEventListener('change', () => { syncCustomEnabled(); persistGuideNamePref(); });
     });
     if (guideCustomInput) guideCustomInput.addEventListener('input', persistGuideNamePref);
-    // Popover Event Listeners
-    const infoBtn = dialog.querySelector('#guideNameInfoBtn');
-    const infoPopover = dialog.querySelector('#guideNameInfoPopover');
-
-    if (infoBtn && infoPopover) {
-        infoBtn.addEventListener('click', (e) => {
-            e.preventDefault();
-            e.stopPropagation();
-            const visible = infoPopover.style.display === 'block';
-            infoPopover.style.display = visible ? 'none' : 'block';
+    const infoPairs = [
+        ['guideNameInfoBtn', 'guideNameInfoPopover'],
+        ['exportSelectionInfoBtn', 'exportSelectionInfoPopover']
+    ].map(([button, panel]) => [dialog.querySelector('#' + button), dialog.querySelector('#' + panel)])
+        .filter(([button, panel]) => button && panel);
+    const showInfo = (active = null) => {
+        for (const [button, panel] of infoPairs) {
+            button.setAttribute('aria-expanded', String(panel === active));
+            panel.style.display = panel === active ? 'block' : 'none';
+        }
+    };
+    for (const [button, panel] of infoPairs) {
+        button.setAttribute('aria-controls', panel.id);
+        button.setAttribute('aria-expanded', 'false');
+        button.addEventListener('click', (event) => {
+            event.stopPropagation();
+            showInfo(panel.style.display === 'block' ? null : panel);
         });
     }
-
-    const exportSelectionInfoBtn = dialog.querySelector('#exportSelectionInfoBtn');
-    const exportSelectionInfoPopover = dialog.querySelector('#exportSelectionInfoPopover');
-    if (exportSelectionInfoBtn && exportSelectionInfoPopover) {
-        exportSelectionInfoBtn.addEventListener('click', (e) => {
-            e.preventDefault();
-            e.stopPropagation();
-            const visible = exportSelectionInfoPopover.style.display === 'block';
-            exportSelectionInfoPopover.style.display = visible ? 'none' : 'block';
-        });
-    }
-
-    dialog.addEventListener('click', (e) => {
-        if (!e || !e.target || typeof e.target.closest !== 'function') return;
-        if (e.target === dialog) {
-            dialog.remove();
-            return;
-        }
-        if (infoPopover && infoPopover.style.display === 'block' && !e.target.closest('#guideNameInfoPopover') && !e.target.closest('#guideNameInfoBtn')) {
-            infoPopover.style.display = 'none';
-        }
-        if (exportSelectionInfoPopover && exportSelectionInfoPopover.style.display === 'block' && !e.target.closest('#exportSelectionInfoPopover') && !e.target.closest('#exportSelectionInfoBtn')) {
-            exportSelectionInfoPopover.style.display = 'none';
-        }
+    dialog.addEventListener('click', (event) => {
+        if (event.target === dialog) dialog.remove();
+        else if (!event.target.closest('.export-info-popover')) showInfo();
     });
 
     const collectGuideNames = () => {
@@ -4864,19 +4839,9 @@ async function exportCanvasPackage(options = {}) {
 
     const promptVaultPrefixViaDialog = (defaultValue) => new Promise((resolve) => {
         const title = isEn ? 'Export: ".canvas" Internal Path' : '导出：「.canvas」内部路径';
-        const isDark = (() => {
-            try { return (document.documentElement.getAttribute('data-theme') || '') === 'dark'; } catch (_) { return false; }
-        })();
-        // Light mode: avoid pure yellow text (low contrast on white). Use a subtle highlight pill instead.
-        const hl = (t) => {
-            const style = isDark
-                ? 'color:#fde68a;background:rgba(245,158,11,0.18);border:1px solid rgba(245,158,11,0.35);padding:0 4px;border-radius:6px;font-weight:700;'
-                : 'color:#92400e;background:rgba(245,158,11,0.22);border:1px solid rgba(245,158,11,0.38);padding:0 4px;border-radius:6px;font-weight:700;';
-            return `<span style="${style}">${t}</span>`;
-        };
+        const hl = (text) => `<span class="transfer-highlight">${text}</span>`;
         const arrow = '<div style="margin:8px 0; line-height:1; display:flex; justify-content:center;"><i class="fas fa-arrow-down"></i></div>';
         const contentMaxWidthPx = isEn ? 660 : 620;
-        const exampleShiftPx = 14;
 
         const exampleFolderName = isEn
             ? `bookmark-canvas-${ymd} (example)/`
@@ -4899,18 +4864,12 @@ async function exportCanvasPackage(options = {}) {
             : `-若把它放在${hl('已有仓库的某个子文件夹')}下，请输入${hl('相对路径')}。`;
 
         const stepBExample = isEn
-            ? `<div style="position:relative;text-align:center;">
-  <span style="position:absolute;left:0;font-weight:600;">Put into:</span>
-  <span style="display:inline-block; transform: translateX(${exampleShiftPx}px);"><code>Personal/Bookmarks/...</code></span>
-</div>
-<div style="transform: translateX(${exampleShiftPx}px);">${arrow}</div>
-<div style="text-align:center;">Input: <code>Personal/Bookmarks/${defaultExportRoot}</code></div>`
-            : `<div style="position:relative;text-align:center;">
-  <span style="position:absolute;left:0;font-weight:600;">放入：</span>
-  <span style="display:inline-block; transform: translateX(${exampleShiftPx}px);"><code>个人/书签/...</code></span>
-</div>
-<div style="transform: translateX(${exampleShiftPx}px);">${arrow}</div>
-<div style="text-align:center;">输入框填：<code>个人/书签/${defaultExportRoot}</code> 即可</div>`;
+            ? `<div>Put into: <code>Personal/Bookmarks/...</code></div>
+${arrow}
+<div>Input: <code>Personal/Bookmarks/${defaultExportRoot}</code></div>`
+            : `<div>放入：<code>个人/书签/...</code></div>
+${arrow}
+<div>输入框填：<code>个人/书签/${defaultExportRoot}</code> 即可</div>`;
 
         const inputLabel = isEn
             ? 'Enter path'
@@ -4923,27 +4882,27 @@ async function exportCanvasPackage(options = {}) {
 		            <div class="import-dialog-content" style="width:max-content;max-width:min(92vw, ${contentMaxWidthPx}px);box-sizing:border-box;">
 			                <div class="import-dialog-header">
 			                    <h3>${title}</h3>
-			                    <button class="import-dialog-close" id="closeCanvasExportVaultPrefixDialog" type="button"><i class="fas fa-times"></i></button>
+			                    <button class="import-dialog-close" id="closeCanvasExportVaultPrefixDialog" type="button" aria-label="${isEn ? 'Close' : '关闭'}"><i class="fas fa-times"></i></button>
 			                </div>
 	                <div class="import-dialog-body" style="padding: 18px;">
-	                    <div style="margin: 0 0 6px; font-weight: 600;">${inputLabel}</div>
+	                    <label for="canvasExportVaultPrefixInput" style="display: block; margin: 0 0 6px; font-weight: 600;">${inputLabel}</label>
 	                    <div style="display:flex; gap:8px; align-items:center;">
-	                        <input id="canvasExportVaultPrefixInput" type="text" style="flex:1; padding: 9px 10px; border: 1px solid #d0d7de; border-radius: 8px;" />
+	                        <input id="canvasExportVaultPrefixInput" type="text" />
 	                        <button id="canvasExportVaultPrefixOk" class="import-option-btn" style="width:auto; padding: 9px 12px;">
 	                            ${isEn ? 'OK' : '确定'}
 	                        </button>
 	                    </div>
 
-                    <hr style="border:0;border-top:1px solid #e5e7eb;margin: 16px 0 12px;">
+                    <hr style="border:0;border-top:1px solid var(--border-color, #e5e7eb);margin: 16px 0 12px;">
 
                     <div style="margin-bottom: 10px; line-height: 1.6;">
                         <div style="margin-bottom: 8px;">${intro}</div>
                         <div style="margin: 6px 0 10px; font-weight: 600;">${stepTitle}</div>
-                        <div style="border-top:1px solid #e5e7eb;width:60%;margin: 6px 0 10px;"></div>
+                        <div style="border-top:1px solid var(--border-color, #e5e7eb);width:60%;margin: 6px 0 10px;"></div>
                         <div style="margin: 6px 0;">${stepA}</div>
 	                        <div style="margin: 10px 0 6px;">${stepB}</div>
 	                        <div style="margin: 6px 0 10px; text-align: center;">
-	                            <div style="display: inline-block; padding: 4px 8px; border: 1px solid #e5e7eb; border-radius: 10px; background: rgba(255, 255, 255, 0.04); line-height: 1.5; box-sizing: border-box; text-align: center; max-width: 100%;">
+	                            <div style="display: inline-block; padding: 4px 8px; border: 1px solid var(--border-color, #e5e7eb); border-radius: 10px; background: rgba(255, 255, 255, 0.04); line-height: 1.5; box-sizing: border-box; text-align: center; max-width: 100%;">
 	                                <div style="font-weight: 600; margin: 0 0 1px; text-align: left;">${isEn ? 'Example:' : '例如：'}</div>
 	                                <div style="text-align: center;">
 	                                    ${stepBExample}

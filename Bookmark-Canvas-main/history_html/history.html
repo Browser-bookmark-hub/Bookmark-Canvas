@@ -11,7 +11,7 @@
         body {
             margin: 0;
             min-height: 100%;
-            background: #ffffff;
+            background: var(--bg-tertiary, #ecedea);
         }
 
         html[data-theme="dark"],
@@ -683,7 +683,7 @@
                                                     <div class="canvas-help-section">
                                                         <div class="canvas-help-section-header">
                                                             <div class="canvas-help-section-header-left">
-                                                                <span class="canvas-help-section-title" id="canvasHelpBatchSelectTitleHelp">批量选择</span>
+                                                                <span class="canvas-help-section-title" id="canvasHelpBatchSelectTitleHelp">Shift 键操作</span>
                                                                 <button type="button" class="perf-help-btn" id="batchSelectHelpBtn2">
                                                                     <i class="fas fa-question-circle"></i>
                                                                 </button>
@@ -695,14 +695,6 @@
                                                                 <span id="canvasHelpShiftWheelText2">滚轮</span>
                                                             </span>
                                                             <span class="canvas-help-desc" id="canvasHelpShiftWheelDescText2">横向滚动</span>
-                                                        </div>
-                                                        <div class="canvas-help-row">
-                                                            <span class="canvas-help-key">
-                                                                <kbd class="canvas-shortcut-key">Shift</kbd> | 
-                                                                <kbd class="canvas-shortcut-key" id="canvasHelpBatchSelectModifier2">Option/Alt</kbd> + 
-                                                                <span id="canvasHelpBatchSelectClick2">左键（单击）</span>
-                                                            </span>
-                                                            <span class="canvas-help-desc" id="canvasHelpBatchSelectDesc2">批量/单个选中书签</span>
                                                         </div>
                                                     </div>
                                                     <div class="canvas-help-section">
@@ -728,14 +720,17 @@
                                                         <h3 class="canvas-help-section-title" style="margin-top: 0" data-i18n-key="canvasHelpMoveTitle">画布元素快速移动</h3>
                                                         <div class="canvas-help-row"><span class="canvas-help-key"><kbd class="canvas-shortcut-key">Alt</kbd> / <kbd class="canvas-shortcut-key">Option</kbd> + <kbd class="canvas-shortcut-key">Shift</kbd> + <kbd class="canvas-shortcut-key">X</kbd></span><span class="canvas-help-desc" data-i18n-key="canvasHelpMoveCut">鼠标指向卡片或卡片组，标记待移动</span></div>
                                                         <div class="canvas-help-row"><span class="canvas-help-key"><kbd class="canvas-shortcut-key">Alt</kbd> / <kbd class="canvas-shortcut-key">Option</kbd> + <kbd class="canvas-shortcut-key">Shift</kbd> + <kbd class="canvas-shortcut-key">V</kbd></span><span class="canvas-help-desc" data-i18n-key="canvasHelpMoveConfirm">鼠标指向画布空白处，确认移动到该位置</span></div>
-                                                        <div class="canvas-help-desc" data-i18n-key="canvasHelpMoveDetails">也可通过右键菜单标记、确认或取消；关闭页面后待移动状态保留。支持永久栏目及副本、临时栏目、空白栏目和卡片组；卡片组连同组内元素移动，连接线不作为移动对象。快捷键固定，文本编辑时不会触发。</div>
+                                                        <div class="canvas-help-row"><span class="canvas-help-key"><kbd class="canvas-shortcut-key" data-i18n-key="canvasHelpMoveMenu">右键栏目卡片</kbd> / <kbd class="canvas-shortcut-key" data-i18n-key="canvasHelpMoveMore">更多操作</kbd></span><span class="canvas-help-desc" data-i18n-key="canvasHelpMoveDetails">选择「移动剪切」，再右键画布空白处确认移动</span></div>
                                                     </div>
                                                     <div class="canvas-help-section canvas-help-batch-operations">
                                                         <div class="canvas-help-section-title" data-i18n-key="canvasHelpBatchOperationsTitle">批量/选中操作（批量模式）</div>
-                                                        <div class="canvas-help-row"><span class="canvas-help-key"><kbd class="canvas-shortcut-key">Ctrl</kbd> / <kbd class="canvas-shortcut-key">Command</kbd> + <kbd class="canvas-shortcut-key">A</kbd></span><span class="canvas-help-desc" data-i18n-key="canvasHelpBatchOperationsA">选中光标所在栏目中的全部书签/文件夹</span></div>
-                                                        <div class="canvas-help-row"><span class="canvas-help-key"><kbd class="canvas-shortcut-key">Ctrl</kbd> / <kbd class="canvas-shortcut-key">Command</kbd> + <kbd class="canvas-shortcut-key">X</kbd></span><span class="canvas-help-desc" data-i18n-key="canvasHelpBatchOperationsX">剪切已选项目</span></div>
-                                                        <div class="canvas-help-row"><span class="canvas-help-key"><kbd class="canvas-shortcut-key">Ctrl</kbd> / <kbd class="canvas-shortcut-key">Command</kbd> + <kbd class="canvas-shortcut-key">C</kbd></span><span class="canvas-help-desc" data-i18n-key="canvasHelpBatchOperationsC">复制已选项目</span></div>
-                                                        <div class="canvas-help-row"><span class="canvas-help-key"><kbd class="canvas-shortcut-key">Ctrl</kbd> / <kbd class="canvas-shortcut-key">Command</kbd> + <kbd class="canvas-shortcut-key">V</kbd></span><span class="canvas-help-pointer-action"><span data-i18n-key="canvasHelpBatchOperationsV">粘贴到光标所在位置</span><button class="canvas-help-pointer-info-btn" type="button" data-canvas-help-pointer-info aria-expanded="false" aria-controls="canvasHelpPointerInfoHelp" data-i18n-title="canvasHelpPointerInfoButton" title="查看光标落点说明" aria-label="查看光标落点说明"><i class="fas fa-info-circle" aria-hidden="true"></i></button></span></div>
+                                                        <div class="canvas-help-row"><span class="canvas-help-key"><kbd class="canvas-shortcut-key" id="canvasHelpBatchSelectModifier2">Option/Alt</kbd> + <span data-i18n-key="canvasHelpBatchSelectClick">左键单击</span></span><span class="canvas-help-desc" data-i18n-key="canvasHelpBatchSelectDesc">进入批量模式，选中当前项</span></div>
+                                                        <div class="canvas-help-row"><span class="canvas-help-key"><span data-i18n-key="canvasHelpBatchSelectClick">左键单击</span></span><span class="canvas-help-desc" data-i18n-key="canvasHelpBatchToggle">批量模式下逐项选中或取消</span></div>
+                                                        <div class="canvas-help-row"><span class="canvas-help-key"><kbd class="canvas-shortcut-key">Shift</kbd> + <span data-i18n-key="canvasHelpBatchSelectClick">左键单击</span></span><span class="canvas-help-desc" data-i18n-key="canvasHelpBatchRange">从上次点击的位置连续选择</span></div>
+                                                        <div class="canvas-help-row"><span class="canvas-help-key"><kbd class="canvas-shortcut-key">Option</kbd> / <kbd class="canvas-shortcut-key">Alt</kbd> + <kbd class="canvas-shortcut-key">A</kbd></span><span class="canvas-help-desc" data-i18n-key="canvasHelpBatchOperationsA">选中光标所在栏目中的全部书签/文件夹</span></div>
+                                                        <div class="canvas-help-row"><span class="canvas-help-key"><kbd class="canvas-shortcut-key">Option</kbd> / <kbd class="canvas-shortcut-key">Alt</kbd> + <kbd class="canvas-shortcut-key">X</kbd></span><span class="canvas-help-desc" data-i18n-key="canvasHelpBatchOperationsX">批量剪切已选书签和文件夹</span></div>
+                                                        <div class="canvas-help-row"><span class="canvas-help-key"><kbd class="canvas-shortcut-key">Option</kbd> / <kbd class="canvas-shortcut-key">Alt</kbd> + <kbd class="canvas-shortcut-key">C</kbd></span><span class="canvas-help-desc" data-i18n-key="canvasHelpBatchOperationsC">批量复制已选书签和文件夹</span></div>
+                                                        <div class="canvas-help-row"><span class="canvas-help-key"><kbd class="canvas-shortcut-key">Option</kbd> / <kbd class="canvas-shortcut-key">Alt</kbd> + <kbd class="canvas-shortcut-key">V</kbd></span><span class="canvas-help-pointer-action"><span data-i18n-key="canvasHelpBatchOperationsV">粘贴到光标所在位置</span><button class="canvas-help-pointer-info-btn" type="button" data-canvas-help-pointer-info aria-expanded="false" aria-controls="canvasHelpPointerInfoHelp" data-i18n-title="canvasHelpPointerInfoButton" title="查看光标落点说明" aria-label="查看光标落点说明"><i class="fas fa-info-circle" aria-hidden="true"></i></button></span></div>
                                                         <div class="canvas-help-pointer-info" id="canvasHelpPointerInfoHelp" hidden data-i18n-key="canvasHelpBatchOperationsPointer">文件夹内；书签同级位置下方；临时栏目根部；永久栏目书签栏根部；画布空白会新建“粘贴”临时栏目。文本保持浏览器原生粘贴。</div>
                                                     </div>
                                                     <div class="canvas-help-section">
@@ -1231,7 +1226,7 @@
                         <div class="canvas-help-section">
                             <div class="canvas-help-section-header">
                                 <div class="canvas-help-section-header-left">
-                                    <span class="canvas-help-section-title" id="canvasHelpBatchSelectTitle">批量选择</span>
+                                    <span class="canvas-help-section-title" id="canvasHelpBatchSelectTitle">Shift 键操作</span>
                                     <button type="button" class="perf-help-btn" id="batchSelectHelpBtn1">
                                         <i class="fas fa-question-circle"></i>
                                     </button>
@@ -1243,14 +1238,6 @@
                                     <span id="canvasHelpShiftWheelText1">滚轮</span>
                                 </span>
                                 <span class="canvas-help-desc" id="canvasHelpShiftWheelDescText1">横向滚动</span>
-                            </div>
-                            <div class="canvas-help-row">
-                                <span class="canvas-help-key">
-                                    <kbd class="canvas-shortcut-key">Shift</kbd> | 
-                                    <kbd class="canvas-shortcut-key" id="canvasHelpBatchSelectModifier1">Option/Alt</kbd> + 
-                                    <span id="canvasHelpBatchSelectClick1">左键（单击）</span>
-                                </span>
-                                <span class="canvas-help-desc" id="canvasHelpBatchSelectDesc1">批量/单个选中书签</span>
                             </div>
                         </div>
                         <div class="canvas-help-section">
@@ -1273,14 +1260,17 @@
                             <h3 class="canvas-help-section-title" style="margin-top: 0" data-i18n-key="canvasHelpMoveTitle">画布元素快速移动</h3>
                             <div class="canvas-help-row"><span class="canvas-help-key"><kbd class="canvas-shortcut-key">Alt</kbd> / <kbd class="canvas-shortcut-key">Option</kbd> + <kbd class="canvas-shortcut-key">Shift</kbd> + <kbd class="canvas-shortcut-key">X</kbd></span><span class="canvas-help-desc" data-i18n-key="canvasHelpMoveCut">鼠标指向卡片或卡片组，标记待移动</span></div>
                             <div class="canvas-help-row"><span class="canvas-help-key"><kbd class="canvas-shortcut-key">Alt</kbd> / <kbd class="canvas-shortcut-key">Option</kbd> + <kbd class="canvas-shortcut-key">Shift</kbd> + <kbd class="canvas-shortcut-key">V</kbd></span><span class="canvas-help-desc" data-i18n-key="canvasHelpMoveConfirm">鼠标指向画布空白处，确认移动到该位置</span></div>
-                            <div class="canvas-help-desc" data-i18n-key="canvasHelpMoveDetails">也可通过右键菜单标记、确认或取消；关闭页面后待移动状态保留。支持永久栏目及副本、临时栏目、空白栏目和卡片组；卡片组连同组内元素移动，连接线不作为移动对象。快捷键固定，文本编辑时不会触发。</div>
+                            <div class="canvas-help-row"><span class="canvas-help-key"><kbd class="canvas-shortcut-key" data-i18n-key="canvasHelpMoveMenu">右键栏目卡片</kbd> / <kbd class="canvas-shortcut-key" data-i18n-key="canvasHelpMoveMore">更多操作</kbd></span><span class="canvas-help-desc" data-i18n-key="canvasHelpMoveDetails">选择「移动剪切」，再右键画布空白处确认移动</span></div>
                         </div>
                         <div class="canvas-help-section canvas-help-batch-operations">
                             <div class="canvas-help-section-title" data-i18n-key="canvasHelpBatchOperationsTitle">批量/选中操作（批量模式）</div>
-                            <div class="canvas-help-row"><span class="canvas-help-key"><kbd class="canvas-shortcut-key">Ctrl</kbd> / <kbd class="canvas-shortcut-key">Command</kbd> + <kbd class="canvas-shortcut-key">A</kbd></span><span class="canvas-help-desc" data-i18n-key="canvasHelpBatchOperationsA">选中光标所在栏目中的全部书签/文件夹</span></div>
-                            <div class="canvas-help-row"><span class="canvas-help-key"><kbd class="canvas-shortcut-key">Ctrl</kbd> / <kbd class="canvas-shortcut-key">Command</kbd> + <kbd class="canvas-shortcut-key">X</kbd></span><span class="canvas-help-desc" data-i18n-key="canvasHelpBatchOperationsX">剪切已选项目</span></div>
-                            <div class="canvas-help-row"><span class="canvas-help-key"><kbd class="canvas-shortcut-key">Ctrl</kbd> / <kbd class="canvas-shortcut-key">Command</kbd> + <kbd class="canvas-shortcut-key">C</kbd></span><span class="canvas-help-desc" data-i18n-key="canvasHelpBatchOperationsC">复制已选项目</span></div>
-                            <div class="canvas-help-row"><span class="canvas-help-key"><kbd class="canvas-shortcut-key">Ctrl</kbd> / <kbd class="canvas-shortcut-key">Command</kbd> + <kbd class="canvas-shortcut-key">V</kbd></span><span class="canvas-help-pointer-action"><span data-i18n-key="canvasHelpBatchOperationsV">粘贴到光标所在位置</span><button class="canvas-help-pointer-info-btn" type="button" data-canvas-help-pointer-info aria-expanded="false" aria-controls="canvasHelpPointerInfoShortcuts" data-i18n-title="canvasHelpPointerInfoButton" title="查看光标落点说明" aria-label="查看光标落点说明"><i class="fas fa-info-circle" aria-hidden="true"></i></button></span></div>
+                            <div class="canvas-help-row"><span class="canvas-help-key"><kbd class="canvas-shortcut-key" id="canvasHelpBatchSelectModifier1">Option/Alt</kbd> + <span data-i18n-key="canvasHelpBatchSelectClick">左键单击</span></span><span class="canvas-help-desc" data-i18n-key="canvasHelpBatchSelectDesc">进入批量模式，选中当前项</span></div>
+                            <div class="canvas-help-row"><span class="canvas-help-key"><span data-i18n-key="canvasHelpBatchSelectClick">左键单击</span></span><span class="canvas-help-desc" data-i18n-key="canvasHelpBatchToggle">批量模式下逐项选中或取消</span></div>
+                            <div class="canvas-help-row"><span class="canvas-help-key"><kbd class="canvas-shortcut-key">Shift</kbd> + <span data-i18n-key="canvasHelpBatchSelectClick">左键单击</span></span><span class="canvas-help-desc" data-i18n-key="canvasHelpBatchRange">从上次点击的位置连续选择</span></div>
+                            <div class="canvas-help-row"><span class="canvas-help-key"><kbd class="canvas-shortcut-key">Option</kbd> / <kbd class="canvas-shortcut-key">Alt</kbd> + <kbd class="canvas-shortcut-key">A</kbd></span><span class="canvas-help-desc" data-i18n-key="canvasHelpBatchOperationsA">选中光标所在栏目中的全部书签/文件夹</span></div>
+                            <div class="canvas-help-row"><span class="canvas-help-key"><kbd class="canvas-shortcut-key">Option</kbd> / <kbd class="canvas-shortcut-key">Alt</kbd> + <kbd class="canvas-shortcut-key">X</kbd></span><span class="canvas-help-desc" data-i18n-key="canvasHelpBatchOperationsX">批量剪切已选书签和文件夹</span></div>
+                            <div class="canvas-help-row"><span class="canvas-help-key"><kbd class="canvas-shortcut-key">Option</kbd> / <kbd class="canvas-shortcut-key">Alt</kbd> + <kbd class="canvas-shortcut-key">C</kbd></span><span class="canvas-help-desc" data-i18n-key="canvasHelpBatchOperationsC">批量复制已选书签和文件夹</span></div>
+                            <div class="canvas-help-row"><span class="canvas-help-key"><kbd class="canvas-shortcut-key">Option</kbd> / <kbd class="canvas-shortcut-key">Alt</kbd> + <kbd class="canvas-shortcut-key">V</kbd></span><span class="canvas-help-pointer-action"><span data-i18n-key="canvasHelpBatchOperationsV">粘贴到光标所在位置</span><button class="canvas-help-pointer-info-btn" type="button" data-canvas-help-pointer-info aria-expanded="false" aria-controls="canvasHelpPointerInfoShortcuts" data-i18n-title="canvasHelpPointerInfoButton" title="查看光标落点说明" aria-label="查看光标落点说明"><i class="fas fa-info-circle" aria-hidden="true"></i></button></span></div>
                             <div class="canvas-help-pointer-info" id="canvasHelpPointerInfoShortcuts" hidden data-i18n-key="canvasHelpBatchOperationsPointer">文件夹内；书签同级位置下方；临时栏目根部；永久栏目书签栏根部；画布空白会新建“粘贴”临时栏目。文本保持浏览器原生粘贴。</div>
                         </div>
                         <div class="canvas-help-section">

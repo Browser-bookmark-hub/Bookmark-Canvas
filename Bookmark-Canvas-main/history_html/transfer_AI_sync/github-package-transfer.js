@@ -72,7 +72,7 @@
     }
 
     function buildAiGuideCollaborationHtml() {
-        const linkStyle = 'color: #0969da; text-decoration: underline; text-underline-offset: 2px;';
+        const linkStyle = 'color: var(--accent-text, var(--accent-primary)); text-decoration: underline; text-underline-offset: 2px;';
         const label = t('文档共建：', 'Docs collaboration: ');
         const templateText = t('默认指南模板', 'Default guide templates');
         const prText = t('PR', 'PRs');
@@ -101,7 +101,7 @@
             <div class="import-dialog-content github-path-help-content" style="width: min(92vw, 500px);">
                 <div class="import-dialog-header" style="padding-left: 14px; padding-right: 14px;">
                     <h3>${escapeHtml(t('AI 指南文件说明', 'AI Guide File'))}</h3>
-                    <button class="import-dialog-close" id="githubAiGuideHelpClose" type="button"><i class="fas fa-times"></i></button>
+                    <button class="import-dialog-close" id="githubAiGuideHelpClose" type="button" aria-label="${escapeHtml(t('关闭', 'Close'))}"><i class="fas fa-times"></i></button>
                 </div>
                 <div class="import-dialog-body github-confirm-body" style="font-size: 13px; line-height: 1.6; color: var(--text-primary);">
                     <div style="color: var(--text-secondary); line-height: 1.65; padding: 10px; border-radius: 6px; background: var(--bg-secondary, rgba(0, 0, 0, 0.03)); border: 1px dashed var(--border-color, rgba(0, 0, 0, 0.15)); text-align: left;">
@@ -470,7 +470,7 @@
             <div style="display: flex; align-items: flex-start; gap: 4px; margin-top: 2px;">
                 <span style="flex-shrink: 0; display: inline-flex; align-items: center; gap: 4px;">
                     <strong>${escapeHtml(t('描述', 'Description'))}</strong>
-                    <span class="github-config-info-trigger">?
+                    <span class="github-config-info-trigger" tabindex="0">?
                         <span class="github-config-info-tooltip is-zh" style="width: 170px;">${escapeHtml(t('描述过长时，此处仅展示前三行。', 'If the description is too long, only the first three lines are shown here.'))}</span>
                     </span>
                 </span><strong>:</strong>
@@ -481,7 +481,7 @@
             html += `<div><strong>${escapeHtml(t('说明', 'Note'))}:</strong> ${escapeHtml(last.message)}</div>`;
         }
         if (last.error) {
-            html += `<div><strong>${escapeHtml(t('错误', 'Error'))}:</strong> <span style="color: var(--tag-red, #cf222e);">${escapeHtml(last.error)}</span></div>`;
+            html += `<div><strong>${escapeHtml(t('错误', 'Error'))}:</strong> <span style="color: var(--transfer-danger);">${escapeHtml(last.error)}</span></div>`;
         }
         return html;
     }
@@ -512,7 +512,7 @@
             <div style="display: flex; align-items: flex-start; gap: 4px; margin-top: 2px;">
                 <span style="flex-shrink: 0; display: inline-flex; align-items: center; gap: 4px;">
                     <strong>${escapeHtml(t('描述', 'Description'))}</strong>
-                    <span class="github-config-info-trigger">?
+                    <span class="github-config-info-trigger" tabindex="0">?
                         <span class="github-config-info-tooltip is-zh" style="width: 170px;">${escapeHtml(t('描述过长时，此处仅展示前三行。', 'If the description is too long, only the first three lines are shown here.'))}</span>
                     </span>
                 </span><strong>:</strong>
@@ -617,36 +617,25 @@
         el.dataset.type = type;
     }
 
+    function highlightPath(value) {
+        return `<span class="transfer-highlight">${escapeHtml(value)}</span>`;
+    }
+
     function buildPathHelpTemplateHtml(config) {
         const basePath = normalizeRepoPath(config && config.basePath);
         const folderName = getPathLeaf(config && config.remoteRoot, getDefaultRemoteRoot());
-        const isDark = (() => {
-            try { return (document.documentElement.getAttribute('data-theme') || '') === 'dark'; } catch (_) { return false; }
-        })();
-        const hl = (value) => {
-            const style = isDark
-                ? 'color:#fde68a;background:rgba(245,158,11,0.18);border:1px solid rgba(245,158,11,0.35);padding:0 4px;border-radius:6px;font-weight:700;'
-                : 'color:#92400e;background:rgba(245,158,11,0.22);border:1px solid rgba(245,158,11,0.38);padding:0 4px;border-radius:6px;font-weight:700;';
-            return `<span style="${style}">${escapeHtml(value)}</span>`;
-        };
-        const hlGray = (value) => {
-            const style = isDark
-                ? 'color:#8b949e;background:rgba(240,246,252,0.1);border:1px solid #3a3b3c;padding:0 4px;border-radius:6px;font-family:monospace;font-weight:700;'
-                : 'color:#57606a;background:rgba(175,184,193,0.2);border:1px solid #d0d7de;padding:0 4px;border-radius:6px;font-family:monospace;font-weight:700;';
-            return `<span style="${style}">${escapeHtml(value)}</span>`;
-        };
-        const arrow = '<div style="margin:8px 0; line-height:1; display:flex; justify-content:center;"><i class="fas fa-arrow-down"></i></div>';
-        
+        const hlGray = (value) => `<span class="transfer-prefix">${escapeHtml(value)}</span>`;
+
         let pathRelationHtml = '';
         if (basePath) {
             pathRelationHtml = isEn()
-                ? `<div style="margin: 10px 0; padding: 10px; background: rgba(255, 255, 255, 0.03); border: 1px dashed rgba(229, 231, 235, 0.2); border-radius: 8px;">
+                ? `<div style="margin: 10px 0; padding: 10px; background: var(--bg-secondary); border: 1px dashed var(--border-color); border-radius: 8px;">
                      <div style="font-weight: 600; margin-bottom: 4px; color: var(--text-primary);">Fixed Prefix UI Explanation:</div>
-                     <div style="line-height: 1.5;">The gray prefix ${hlGray(basePath + '/')} in front of the input field is your configured ${hl('Base Path')}.</div>
+                     <div style="line-height: 1.5;">The gray prefix ${hlGray(basePath + '/')} in front of the input field is your configured ${highlightPath('Base Path')}.</div>
                    </div>`
-                : `<div style="margin: 10px 0; padding: 10px; background: rgba(255, 255, 255, 0.03); border: 1px dashed rgba(229, 231, 235, 0.2); border-radius: 8px;">
+                : `<div style="margin: 10px 0; padding: 10px; background: var(--bg-secondary); border: 1px dashed var(--border-color); border-radius: 8px;">
                      <div style="font-weight: 600; margin-bottom: 4px; color: var(--text-primary);">固定前缀 UI 说明：</div>
-                     <div style="line-height: 1.5;">输入框前方的灰色前缀 ${hlGray(basePath + '/')} 是您配置的 ${hl('Base Path')}（仓库基础路径）。</div>
+                     <div style="line-height: 1.5;">输入框前方的灰色前缀 ${hlGray(basePath + '/')} 是您配置的 ${highlightPath('Base Path')}（仓库基础路径）。</div>
                    </div>`;
         }
 
@@ -654,10 +643,10 @@
         
         const mainDesc = isEn()
             ? `<div style="margin-top: 12px; line-height: 1.6;">
-                 Please ensure that you use ${hl('「Open folder as vault」')} in Obsidian to open the folder cloned (pulled) from GitHub: ${hl(repoName)}.
+                 Please ensure that you use ${highlightPath('「Open folder as vault」')} in Obsidian to open the folder cloned (pulled) from GitHub: ${highlightPath(repoName)}.
                </div>`
             : `<div style="margin-top: 12px; line-height: 1.6;">
-                 请确保在 Obsidian 中使用 ${hl('「打开本地仓库」')} 打开您从 GitHub 克隆（拉取）到本地的 ${hl(repoName)} 文件夹（即Repo名字的文件夹）。
+                 请确保在 Obsidian 中使用 ${highlightPath('「打开本地仓库」')} 打开您从 GitHub 克隆（拉取）到本地的 ${highlightPath(repoName)} 文件夹（即Repo名字的文件夹）。
                </div>`;
 
                 return `
@@ -681,11 +670,11 @@
             <div class="import-dialog-content github-path-help-content">
                 <div class="import-dialog-header" style="padding-left: 14px; padding-right: 14px;">
                     <h3>${escapeHtml(t('推送：「.canvas」内部路径', 'Push: ".canvas" Internal Path'))}</h3>
-                    <button class="import-dialog-close" id="githubPathHelpClose" type="button"><i class="fas fa-times"></i></button>
+                    <button class="import-dialog-close" id="githubPathHelpClose" type="button" aria-label="${escapeHtml(t('关闭', 'Close'))}"><i class="fas fa-times"></i></button>
                 </div>
                 <div class="import-dialog-body github-confirm-body">
                     <div class="github-path-detail-editor">
-                        <div class="github-path-detail-label">${escapeHtml(t('请输入路径', 'Enter path'))}</div>
+                        <label class="github-path-detail-label" for="githubPathHelpInput">${escapeHtml(t('请输入路径', 'Enter path'))}</label>
                         <div class="github-path-detail-input-row">
                             <div class="github-path-input-wrapper">
                                 ${config.basePath ? `<span class="github-path-prefix" title="${escapeHtml(config.basePath)}/">${escapeHtml(config.basePath)}/</span>` : ''}
@@ -760,7 +749,7 @@
             <div class="import-dialog-content github-path-help-content" style="width: min(92vw, 540px);">
                 <div class="import-dialog-header" style="padding-left: 14px; padding-right: 14px;">
                     <h3>${escapeHtml(t('拉取数据包方式说明', 'Pull Package Method Explanation'))}</h3>
-                    <button class="import-dialog-close" id="githubPullMethodHelpClose" type="button"><i class="fas fa-times"></i></button>
+                    <button class="import-dialog-close" id="githubPullMethodHelpClose" type="button" aria-label="${escapeHtml(t('关闭', 'Close'))}"><i class="fas fa-times"></i></button>
                 </div>
                 <div class="import-dialog-body github-confirm-body" style="font-size: 13px; line-height: 1.6; color: var(--text-primary);">
                     <div style="display: flex; flex-direction: column; gap: 12px; text-align: left;">
@@ -768,26 +757,26 @@
                         <table style="width: 100%; border-collapse: collapse; margin-bottom: 4px; font-size: 12px; border: 1px solid var(--border-color, rgba(0,0,0,0.15)); border-radius: 6px; overflow: hidden;">
                             <thead>
                                 <tr style="background: var(--bg-secondary, rgba(0, 0, 0, 0.04)); border-bottom: 2px solid var(--border-color, rgba(0,0,0,0.15));">
-                                    <th style="padding: 8px; text-align: left; font-weight: bold; width: 100px;">${escapeHtml(t('拉取方式', 'Method'))}</th>
-                                    <th style="padding: 8px; text-align: left; font-weight: bold; width: 130px;">${escapeHtml(t('特点', 'Characteristics'))}</th>
+                                    <th style="padding: 8px; text-align: left; font-weight: bold; width: 22%;">${escapeHtml(t('拉取方式', 'Method'))}</th>
+                                    <th style="padding: 8px; text-align: left; font-weight: bold; width: 30%;">${escapeHtml(t('特点', 'Characteristics'))}</th>
                                     <th style="padding: 8px; text-align: left; font-weight: bold;">${escapeHtml(t('适用场景', 'Best Scenario'))}</th>
                                 </tr>
                             </thead>
                             <tbody>
                                 <tr style="border-bottom: 1px solid var(--border-color, rgba(0,0,0,0.08));">
-                                    <td style="padding: 8px; font-weight: bold; color: var(--accent-primary, #0969da);">${escapeHtml(t('自动', 'Auto'))}</td>
-                                    <td style="padding: 8px; color: var(--text-primary); font-weight: 600;">${t('自动<span style="color: #2da44e;">判断</span>', 'Automatically <span style="color: #2da44e;">chooses</span>')}</td>
-                                    <td style="padding: 8px; color: var(--text-secondary);">${t('仓库里有非本项目的<span style="color: #bc4c00;">其他文件夹</span>时用定点拉取；否则用整仓压缩包。Tree 清单截断时保守使用定点拉取。', 'Uses Targeted Pull when the repo contains <span style="color: #bc4c00;">other folders</span> outside this project; otherwise uses Full Repo ZIPball. Uses Targeted Pull conservatively when the Tree listing is truncated.')}</td>
+                                    <td style="padding: 8px; font-weight: bold; color: var(--transfer-accent);">${escapeHtml(t('自动', 'Auto'))}</td>
+                                    <td style="padding: 8px; color: var(--text-primary); font-weight: 600;">${t('自动<span style="color: var(--transfer-success);">判断</span>', 'Automatically <span style="color: var(--transfer-success);">chooses</span>')}</td>
+                                    <td style="padding: 8px; color: var(--text-secondary);">${t('仓库里有非本项目的<span style="color: var(--transfer-warning);">其他文件夹</span>时用定点拉取；否则用整仓压缩包。Tree 清单截断时保守使用定点拉取。', 'Uses Targeted Pull when the repo contains <span style="color: var(--transfer-warning);">other folders</span> outside this project; otherwise uses Full Repo ZIPball. Uses Targeted Pull conservatively when the Tree listing is truncated.')}</td>
                                 </tr>
                                 <tr style="border-bottom: 1px solid var(--border-color, rgba(0,0,0,0.08));">
-                                    <td style="padding: 8px; font-weight: bold; color: var(--accent-primary, #0969da);">${escapeHtml(t('整仓压缩包法', 'Full Repo ZIP'))}</td>
-                                    <td style="padding: 8px; color: var(--text-primary); font-weight: 600;">${t('速度<span style="color: #2da44e;">快</span>，但需<span style="color: #bc4c00;">过滤</span>', 'Speed is <span style="color: #2da44e;">fast</span>, but needs <span style="color: #bc4c00;">filtering</span>')}</td>
-                                    <td style="padding: 8px; color: var(--text-secondary);">${t('永久/临时栏目卡片<span style="color: #0969da; font-weight: bold;">多</span>，仓库其他文件<span style="color: #2da44e; font-weight: bold;">少</span>', 'Canvas cards count is <span style="color: #0969da; font-weight: bold;">high</span>, other files in repo are <span style="color: #2da44e; font-weight: bold;">few</span>')}</td>
+                                    <td style="padding: 8px; font-weight: bold; color: var(--transfer-accent);">${escapeHtml(t('整仓压缩包法', 'Full Repo ZIP'))}</td>
+                                    <td style="padding: 8px; color: var(--text-primary); font-weight: 600;">${t('速度<span style="color: var(--transfer-success);">快</span>，但需<span style="color: var(--transfer-warning);">过滤</span>', 'Speed is <span style="color: var(--transfer-success);">fast</span>, but needs <span style="color: var(--transfer-warning);">filtering</span>')}</td>
+                                    <td style="padding: 8px; color: var(--text-secondary);">${t('永久/临时栏目卡片<span style="color: var(--transfer-accent); font-weight: bold;">多</span>，仓库其他文件<span style="color: var(--transfer-success); font-weight: bold;">少</span>', 'Canvas cards count is <span style="color: var(--transfer-accent); font-weight: bold;">high</span>, other files in repo are <span style="color: var(--transfer-success); font-weight: bold;">few</span>')}</td>
                                 </tr>
                                 <tr>
-                                    <td style="padding: 8px; font-weight: bold; color: var(--accent-primary, #0969da);">${escapeHtml(t('定点拉取法', 'Targeted Pull'))}</td>
-                                    <td style="padding: 8px; color: var(--text-primary); font-weight: 600;">${t('速度<span style="color: #bc4c00;">一般</span>，但<span style="color: #2da44e;">精准</span>', 'Speed is <span style="color: #bc4c00;">moderate</span>, but <span style="color: #2da44e;">precise</span>')}</td>
-                                    <td style="padding: 8px; color: var(--text-secondary);">${t('永久/临时栏目卡片<span style="color: #2da44e; font-weight: bold;">少</span>，仓库其他文件<span style="color: #cf222e; font-weight: bold;">多</span>', 'Canvas cards count is <span style="color: #2da44e; font-weight: bold;">low</span>, other files in repo are <span style="color: #cf222e; font-weight: bold;">many</span>')}</td>
+                                    <td style="padding: 8px; font-weight: bold; color: var(--transfer-accent);">${escapeHtml(t('定点拉取法', 'Targeted Pull'))}</td>
+                                    <td style="padding: 8px; color: var(--text-primary); font-weight: 600;">${t('速度<span style="color: var(--transfer-warning);">一般</span>，但<span style="color: var(--transfer-success);">精准</span>', 'Speed is <span style="color: var(--transfer-warning);">moderate</span>, but <span style="color: var(--transfer-success);">precise</span>')}</td>
+                                    <td style="padding: 8px; color: var(--text-secondary);">${t('永久/临时栏目卡片<span style="color: var(--transfer-success); font-weight: bold;">少</span>，仓库其他文件<span style="color: var(--transfer-danger); font-weight: bold;">多</span>', 'Canvas cards count is <span style="color: var(--transfer-success); font-weight: bold;">low</span>, other files in repo are <span style="color: var(--transfer-danger); font-weight: bold;">many</span>')}</td>
                                 </tr>
                             </tbody>
                         </table>
@@ -797,15 +786,15 @@
                             <div style="font-size: 12px; color: var(--text-secondary); line-height: 1.5; padding: 10px; border-radius: 6px; background: var(--bg-secondary, rgba(0, 0, 0, 0.03)); border: 1px dashed var(--border-color, rgba(0, 0, 0, 0.15));">
                                 <span>「${t('GitHub 官方的 /zipball 接口设计非常简单，它只接受 owner（所有者）、repo（仓库）和 branch（分支/引用），<strong>无法指定路径的文件或文件夹进行压缩</strong>。', 'GitHub\'s /zipball API is simple and only accepts owner, repo, and branch, and <strong>cannot specify paths of files or folders to compress</strong>.')}」</span>
                                 <div style="margin-top: 6px;">
-                                    <a href="https://github.com/orgs/community/discussions/178419" target="_blank" rel="noopener noreferrer" style="color: var(--accent-primary, #0969da); text-decoration: underline; word-break: break-all;">https://github.com/orgs/community/discussions/178419</a>
+                                    <a href="https://github.com/orgs/community/discussions/178419" target="_blank" rel="noopener noreferrer" style="color: var(--transfer-accent); text-decoration: underline; word-break: break-all;">https://github.com/orgs/community/discussions/178419</a>
                                 </div>
                             </div>
                         </div>
 
                         <div>
                             <strong style="font-size: 13px; display: block; margin-bottom: 4px;">${escapeHtml(t('建议：', 'Recommendation:'))}</strong>
-                            <div style="font-size: 12px; color: var(--text-secondary); line-height: 1.5; padding: 8px 10px; border-radius: 6px; background: rgba(9, 105, 218, 0.06); border: 1px solid rgba(9, 105, 218, 0.15);">
-                                <span>${t('默认选「自动」，仍建议用一个<span style="color: #2da44e; font-weight: bold;">干净的仓库</span>存放。', 'Defaults to "Auto". A <span style="color: #2da44e; font-weight: bold;">clean repository</span> is still recommended.')}</span>
+                            <div style="font-size: 12px; color: var(--text-secondary); line-height: 1.5; padding: 8px 10px; border-radius: 6px; background: color-mix(in srgb, var(--accent-primary) 6%, transparent); border: 1px solid color-mix(in srgb, var(--accent-primary) 15%, transparent);">
+                                <span>${t('默认选「自动」，仍建议用一个<span style="color: var(--transfer-success); font-weight: bold;">干净的仓库</span>存放。', 'Defaults to "Auto". A <span style="color: var(--transfer-success); font-weight: bold;">clean repository</span> is still recommended.')}</span>
                             </div>
                         </div>
 
@@ -850,37 +839,26 @@
         const targetPath = getRemoteRootPath(config) || getDefaultRemoteRoot();
         const targetFolderLeaf = getPathLeaf(targetPath);
         
-        const isDark = (() => {
-            try { return (document.documentElement.getAttribute('data-theme') || '') === 'dark'; } catch (_) { return false; }
-        })();
-
-        const hl = (value) => {
-            const style = isDark
-                ? 'color:#fde68a;background:rgba(245,158,11,0.18);border:1px solid rgba(245,158,11,0.35);padding:0 4px;border-radius:6px;font-weight:700;'
-                : 'color:#92400e;background:rgba(245,158,11,0.22);border:1px solid rgba(245,158,11,0.38);padding:0 4px;border-radius:6px;font-weight:700;';
-            return `<span style="${style}">${escapeHtml(value)}</span>`;
-        };
-
         const dialog = document.createElement('div');
         dialog.className = 'import-dialog github-path-help-dialog';
         dialog.innerHTML = `
             <div class="import-dialog-content github-path-help-content" style="width: min(92vw, 500px);">
                 <div class="import-dialog-header" style="padding-left: 14px; padding-right: 14px;">
                     <h3>${escapeHtml(t('安全警示', 'Safety Warning'))}</h3>
-                    <button class="import-dialog-close" id="githubWarningClose" type="button"><i class="fas fa-times"></i></button>
+                    <button class="import-dialog-close" id="githubWarningClose" type="button" aria-label="${escapeHtml(t('关闭', 'Close'))}"><i class="fas fa-times"></i></button>
                 </div>
                 <div class="import-dialog-body github-confirm-body" style="font-size: 13px; line-height: 1.6; color: var(--text-primary);">
                     <div style="line-height: 1.6; padding: 12px; border-radius: 6px; background: rgba(239, 68, 68, 0.08); border: 1px solid rgba(239, 68, 68, 0.25); color: var(--text-primary); text-align: left; word-break: break-all;">
 ${isEn()
-    ? `<strong style="font-size: 14px; display: block; margin-bottom: 8px; color: var(--tag-red, #cf222e);">⚠️ Warning (Important):</strong>
-       <div style="margin-bottom: 6px;">1. .canvas files are prohibited from containing any external <span style="color: var(--tag-red, #cf222e); font-weight: bold;">file node cards</span> (such as .mp4, .mp3, .png, .pdf, etc.).</div>
-       <div>2. <span style="color: var(--tag-red, #cf222e); font-weight: bold;">Pushing will automatically clean up the remote directory.</span> Do NOT store any unrelated files (e.g. personal notes, media files) inside the sync directory ${hl(targetPath)} (the ${hl(targetFolderLeaf)} folder), otherwise they will be <strong style="color: var(--tag-red, #cf222e);">completely deleted</strong>!</div>`
-    : `<strong style="font-size: 14px; display: block; margin-bottom: 8px; color: var(--tag-red, #cf222e);">⚠️ 安全警示 (切记)：</strong>
-       <div style="margin-bottom: 6px;">1. .canvas画布文件中禁止接入任何外部 <span style="color: var(--tag-red, #cf222e); font-weight: bold;">file 节点卡片</span>（如.mp4、.mp3、.png、.pdf等）。</div>
-       <div>2. <span style="color: var(--tag-red, #cf222e); font-weight: bold;">推送时同步机制会清理远端目录。</span>请勿在同步目录 ${hl(targetPath)}（即 ${hl(targetFolderLeaf)} 文件夹）下存放任何无关文件（如个人笔记、多媒体等），否则它们将被<strong style="color: var(--tag-red, #cf222e);">彻底删除</strong>！</div>`}
+    ? `<strong style="font-size: 14px; display: block; margin-bottom: 8px; color: var(--transfer-danger);">⚠️ Warning (Important):</strong>
+       <div style="margin-bottom: 6px;">1. .canvas files are prohibited from containing any external <span style="color: var(--transfer-danger); font-weight: bold;">file node cards</span> (such as .mp4, .mp3, .png, .pdf, etc.).</div>
+       <div>2. <span style="color: var(--transfer-danger); font-weight: bold;">Pushing will automatically clean up the remote directory.</span> Do NOT store any unrelated files (e.g. personal notes, media files) inside the sync directory ${highlightPath(targetPath)} (the ${highlightPath(targetFolderLeaf)} folder), otherwise they will be <strong style="color: var(--transfer-danger);">completely deleted</strong>!</div>`
+    : `<strong style="font-size: 14px; display: block; margin-bottom: 8px; color: var(--transfer-danger);">⚠️ 安全警示 (切记)：</strong>
+       <div style="margin-bottom: 6px;">1. .canvas画布文件中禁止接入任何外部 <span style="color: var(--transfer-danger); font-weight: bold;">file 节点卡片</span>（如.mp4、.mp3、.png、.pdf等）。</div>
+       <div>2. <span style="color: var(--transfer-danger); font-weight: bold;">推送时同步机制会清理远端目录。</span>请勿在同步目录 ${highlightPath(targetPath)}（即 ${highlightPath(targetFolderLeaf)} 文件夹）下存放任何无关文件（如个人笔记、多媒体等），否则它们将被<strong style="color: var(--transfer-danger);">彻底删除</strong>！</div>`}
                     </div>
                     <div style="display: flex; justify-content: flex-end; margin-top: 16px;">
-                        <button id="githubWarningOk" type="button" class="import-mode-btn github-danger-btn" style="min-width: 80px;">${escapeHtml(t('关闭', 'Close'))}</button>
+                        <button id="githubWarningOk" type="button" class="import-mode-btn import-mode-btn-cancel" style="min-width: 80px;">${escapeHtml(t('关闭', 'Close'))}</button>
                     </div>
                 </div>
             </div>
@@ -921,23 +899,10 @@ ${isEn()
         dialog.className = 'import-dialog github-config-dialog';
         dialog.id = 'githubTransferConfigDialog';
         dialog.innerHTML = `
-            <style>
-                .inferred-path-tooltip {
-                    left: 0 !important;
-                    transform: translateY(4px) !important;
-                    width: max-content !important;
-                    max-width: none !important;
-                    white-space: nowrap !important;
-                }
-                .github-config-info-trigger:hover .inferred-path-tooltip {
-                    opacity: 1 !important;
-                    transform: translateY(0) !important;
-                }
-            </style>
             <div class="import-dialog-content github-config-content">
                 <div class="import-dialog-header">
                     <h3>${escapeHtml(title)}</h3>
-                    <button class="import-dialog-close" id="githubConfigClose" type="button"><i class="fas fa-times"></i></button>
+                    <button class="import-dialog-close" id="githubConfigClose" type="button" aria-label="${escapeHtml(t('关闭', 'Close'))}"><i class="fas fa-times"></i></button>
                 </div>
                 <div class="import-dialog-body github-config-body">
                     <div class="github-config-section">
@@ -969,17 +934,17 @@ ${isEn()
                         </label>
                         <div class="github-config-actions">
                             <button id="githubConfigGuideBtn" type="button" class="import-option-btn github-config-secondary">${escapeHtml(t('Token 说明', 'Token Guide'))}</button>
-                            <button id="githubConfigTestBtn" type="button" class="import-option-btn github-config-secondary" style="border: 1px solid var(--accent-primary, #0969da) !important; color: var(--accent-primary, #0969da) !important;">${escapeHtml(t('测试连接', 'Test'))}</button>
+                            <button id="githubConfigTestBtn" type="button" class="import-option-btn github-config-secondary" style="border: 1px solid var(--accent-primary, #0969da) !important; color: var(--transfer-accent) !important;">${escapeHtml(t('测试连接', 'Test'))}</button>
                         </div>
                     </div>
-                    <div id="githubConfigStatus" class="github-config-status" data-type="info">${escapeHtml(t('修改后会自动保存。', 'Changes are saved automatically.'))}</div>
+                    <div id="githubConfigStatus" role="status" class="github-config-status" data-type="info">${escapeHtml(t('修改后会自动保存。', 'Changes are saved automatically.'))}</div>
 
                     <div class="github-config-subsection">
                         <div class="github-config-subtitle">${escapeHtml(t('2.1、推送', '2.1 Push'))}</div>
                         <div class="github-config-inline">
                             <div style="grid-column: 1 / -1; display: flex; flex-direction: column; gap: 6px; margin-bottom: 4px;">
                                 <span style="font-size: 12px; font-weight: 600; color: var(--text-primary);">${escapeHtml(t('2.1.1、推送提交模式', '2.1.1 Push Commit Mode'))}</span>
-                                <div style="display: flex; align-items: center; gap: 16px; margin-top: 2px;">
+                                <div style="display: flex; align-items: center; gap: 16px; margin-top: 2px; flex-wrap: wrap;">
                                     <label style="display: inline-flex; align-items: center; gap: 6px; cursor: pointer; font-size: 12px; color: var(--text-primary); user-select: none; font-weight: normal;">
                                         <input type="radio" name="githubPushMode" value="prompt" ${config.confirmCommitDetails !== false ? 'checked' : ''} style="margin: 0; cursor: pointer; accent-color: var(--accent-primary);">
                                         <span>${escapeHtml(t('推送前弹出面板 (手动输入)', 'Pop up panel before push (Manual input)'))}</span>
@@ -999,7 +964,7 @@ ${isEn()
                                     <span>${escapeHtml(t('描述模板', 'Commit Description Template'))}</span>
                                     <textarea id="githubConfigCommitDescTemplate" rows="2" style="resize: vertical; min-height: 40px; font-family: inherit; font-size: 12px;" placeholder="e.g. Updated: {updated} files, Deleted: {deleted} files">${escapeHtml(config.commitDescTemplate)}</textarea>
                                 </label>
-                                <div style="font-size: 11px; color: var(--text-secondary); opacity: 0.8; line-height: 1.4;">
+                                <div style="font-size: 11px; color: var(--text-secondary); line-height: 1.4;">
                                     ${escapeHtml(t('支持占位符：{time} (时间), {path} (路径), {updated} (更新数), {deleted} (删除数), {branch} (分支)', 'Supported placeholders: {time} (time), {path} (path), {updated} (updated files), {deleted} (deleted files), {branch} (branch)'))}
                                 </div>
                             </div>
@@ -1007,19 +972,19 @@ ${isEn()
                             <div class="github-config-guide-container" style="grid-column: 1 / -1; display: flex; flex-direction: column; gap: 6px; margin-top: 4px;">
                                 <span style="font-size: 12px; font-weight: 700; color: var(--text-primary); display: inline-flex; align-items: center; gap: 4px; user-select: none;">
                                     ${escapeHtml(t('2.1.2、AI 指南文件名', '2.1.2 AI Guide Filename'))}
-                                    <span class="github-config-info-trigger" id="githubAiGuideHelpBtn" style="cursor: pointer;">?</span>
+                                    <button type="button" class="github-config-info-trigger" id="githubAiGuideHelpBtn" aria-label="${escapeHtml(t('AI 指南说明', 'AI guide help'))}">?</button>
                                 </span>
                                 <div class="github-config-guide-rows" style="display: flex; flex-direction: column; gap: 8px;">
                                     <div class="github-config-guide-row-1" style="display: flex; align-items: center; gap: 16px;">
                                         <label class="github-config-guide-option" style="display: inline-flex; align-items: center; gap: 6px; cursor: pointer; font-weight: normal; font-size: 12px; color: var(--text-primary);">
                                             <input type="radio" name="githubPushGuideChoice" value="agents" id="githubPushGuideAgents" ${config.pushGuideChoice === 'agents' ? 'checked' : ''} style="margin: 0; cursor: pointer; accent-color: var(--accent-primary);">
                                             <span style="font-weight: 600;">AGENTS.md</span>
-                                            <span style="font-size: 11px; color: var(--text-secondary); opacity: 0.8;">codex</span>
+                                            <span style="font-size: 11px; color: var(--text-secondary);">codex</span>
                                         </label>
                                         <label class="github-config-guide-option" style="display: inline-flex; align-items: center; gap: 6px; cursor: pointer; font-weight: normal; font-size: 12px; color: var(--text-primary);">
                                             <input type="radio" name="githubPushGuideChoice" value="claude" id="githubPushGuideClaude" ${config.pushGuideChoice === 'claude' ? 'checked' : ''} style="margin: 0; cursor: pointer; accent-color: var(--accent-primary);">
                                             <span style="font-weight: 600;">CLAUDE.md</span>
-                                            <span style="font-size: 11px; color: var(--text-secondary); opacity: 0.8;">Claude Code</span>
+                                            <span style="font-size: 11px; color: var(--text-secondary);">Claude Code</span>
                                         </label>
                                     </div>
                                     <div class="github-config-guide-row-2" style="display: grid; grid-template-columns: minmax(0, var(--github-config-control-width)) auto; gap: 6px; align-items: center; width: fit-content; max-width: 100%;">
@@ -1028,16 +993,16 @@ ${isEn()
                                                 <input type="radio" name="githubPushGuideChoice" value="custom" id="githubPushGuideCustom" ${config.pushGuideChoice === 'custom' ? 'checked' : ''} style="margin: 0; cursor: pointer; accent-color: var(--accent-primary);">
                                                 <span style="font-weight: 600;">${escapeHtml(t('自定义', 'Custom'))}</span>
                                             </label>
-                                            <input type="text" id="githubPushGuideCustomInput" class="github-config-guide-input" placeholder="${escapeHtml(t('例如 GUIDE.md', 'e.g. GUIDE.md'))}" value="${escapeHtml(config.pushGuideCustomName)}" ${config.pushGuideChoice === 'custom' ? '' : 'disabled'} style="flex: 1; min-width: 0;">
+                                            <input type="text" id="githubPushGuideCustomInput" aria-label="${escapeHtml(t('自定义 AI 指南文件名', 'Custom AI guide filename'))}" class="github-config-guide-input" placeholder="${escapeHtml(t('例如 GUIDE.md', 'e.g. GUIDE.md'))}" value="${escapeHtml(config.pushGuideCustomName)}" ${config.pushGuideChoice === 'custom' ? '' : 'disabled'} style="flex: 1; min-width: 0;">
                                         </div>
-                                        <button type="button" class="import-option-btn github-path-detail-btn" style="visibility: hidden; pointer-events: none; border: 1px solid var(--accent-primary, #0969da) !important; color: var(--accent-primary, #0969da) !important; margin: 0;">${escapeHtml(t('详情', 'Details'))}</button>
+                                        <button type="button" class="import-option-btn github-path-detail-btn" style="visibility: hidden; pointer-events: none; border: 1px solid var(--accent-primary, #0969da) !important; color: var(--transfer-accent) !important; margin: 0;">${escapeHtml(t('详情', 'Details'))}</button>
                                     </div>
                                 </div>
                             </div>
                             <div class="github-config-divider-micro"></div>
-                            <label class="github-config-field github-config-remote-field">
+                            <div class="github-config-field github-config-remote-field">
                                 <span style="display: inline-flex; align-items: center; gap: 8px; user-select: none;">
-                                    <span>${escapeHtml(t('2.1.3、「.canvas」内部路径', '2.1.3 ".canvas" Internal Path'))}</span>
+                                    <label for="githubConfigRemoteRoot">${escapeHtml(t('2.1.3、「.canvas」内部路径', '2.1.3 ".canvas" Internal Path'))}</label>
                                     <button id="githubPathWarningBtn" type="button" class="import-option-btn github-path-detail-btn github-path-warning-btn" style="margin: 0; min-height: 20px !important; height: 20px; font-size: 11px !important; padding: 0 6px !important; border-radius: 5px !important;">⚠️ ${escapeHtml(t('警示', 'Warning'))}</button>
                                 </span>
                                 <div class="github-path-input-row">
@@ -1045,9 +1010,9 @@ ${isEn()
                                         ${config.basePath ? `<span class="github-path-prefix" title="${escapeHtml(config.basePath)}/">${escapeHtml(config.basePath)}/</span>` : ''}
                                         <input id="githubConfigRemoteRoot" type="text" autocomplete="off" value="${escapeHtml(config.remoteRoot)}" placeholder="${escapeHtml(getDefaultRemoteRoot())}">
                                     </div>
-                                    <button id="githubPathHelpBtn" type="button" class="import-option-btn github-path-detail-btn" style="border: 1px solid var(--accent-primary, #0969da) !important; color: var(--accent-primary, #0969da) !important;">${escapeHtml(t('详情', 'Details'))}</button>
+                                    <button id="githubPathHelpBtn" type="button" class="import-option-btn github-path-detail-btn" style="border: 1px solid var(--accent-primary, #0969da) !important; color: var(--transfer-accent) !important;">${escapeHtml(t('详情', 'Details'))}</button>
                                 </div>
-                            </label>
+                            </div>
                         </div>
                     </div>
 
@@ -1057,7 +1022,7 @@ ${isEn()
                             <div class="github-config-pull-method-row" style="grid-column: 1 / -1; display: flex; flex-direction: column; gap: 6px; margin-top: 4px;">
                                 <span style="font-size: 12px; font-weight: 700; color: var(--text-primary); display: inline-flex; align-items: center; gap: 4px; user-select: none;">
                                     ${escapeHtml(t('2.2.1、拉取数据包方式', '2.2.1 Pull Package Method'))}
-                                    <span class="github-config-info-trigger" id="githubPullMethodHelpBtn" style="cursor: pointer;">?</span>
+                                    <button type="button" class="github-config-info-trigger" id="githubPullMethodHelpBtn" aria-label="${escapeHtml(t('拉取方式说明', 'Pull method help'))}">?</button>
                                 </span>
                                 <div style="display: flex; align-items: center; gap: 16px; margin-top: 2px; flex-wrap: wrap;">
                                     <label style="display: inline-flex; align-items: center; gap: 6px; cursor: pointer; font-weight: normal; font-size: 12px; color: var(--text-primary); margin: 0;">
@@ -1087,7 +1052,7 @@ ${isEn()
                                 <label class="github-config-field github-config-threshold-field">
                                     <span style="display: inline-flex; align-items: center; gap: 4px; white-space: nowrap;">
                                         ${escapeHtml(t('差异阈值', 'Diff Threshold'))}
-                                        <span class="github-config-info-trigger">?
+                                        <span class="github-config-info-trigger" tabindex="0">?
                                             <span class="github-config-info-tooltip ${isEn() ? 'is-en' : 'is-zh'}">${t('差异条目达到或超过阈值时全量重建，<br>否则按增量更新。', 'At or above the threshold, rebuild all writable roots; otherwise update incrementally.')}</span>
                                         </span>
                                     </span>
@@ -1098,7 +1063,7 @@ ${isEn()
                             <div class="github-config-inferred-row" style="grid-column: 1 / -1; display: flex; align-items: center; gap: 10px; width: var(--github-config-control-width); max-width: 100%; margin-top: 8px;">
                                 <span style="font-size: 12px; font-weight: 600; white-space: nowrap; flex-shrink: 0; color: var(--text-primary); display: inline-flex; align-items: center; gap: 4px;">
                                     ${escapeHtml(t('2.2.3、拉取路径', '2.2.3 Pull Path'))}
-                                    <span class="github-config-info-trigger">?
+                                    <span class="github-config-info-trigger" tabindex="0">?
                                         <span class="github-config-info-tooltip inferred-path-tooltip ${isEn() ? 'is-en' : 'is-zh'}">${t('根据「.canvas」内部路径计算。', 'Calculated from the \".canvas\" internal path.')}</span>
                                     </span>
                                 </span>
@@ -1433,13 +1398,13 @@ ${isEn()
             <div class="import-dialog-content github-confirm-content">
                 <div class="import-dialog-header">
                     <h3>${escapeHtml(title)}</h3>
-                    <button class="import-dialog-close" id="githubConfirmClose" type="button"><i class="fas fa-times"></i></button>
+                    <button class="import-dialog-close" id="githubConfirmClose" type="button" aria-label="${escapeHtml(t('关闭', 'Close'))}"><i class="fas fa-times"></i></button>
                 </div>
                 <div class="import-dialog-body github-confirm-body">
                     <div class="github-confirm-message">${messageHtml}</div>
                     <div class="github-confirm-actions">
                         ${showCancel ? `<button id="githubConfirmCancel" type="button" class="import-mode-btn import-mode-btn-cancel">${escapeHtml(cancelText)}</button>` : ''}
-                        <button id="githubConfirmOk" type="button" class="import-mode-btn${danger ? ' github-danger-btn' : ''}">${escapeHtml(confirmText)}</button>
+                        <button id="githubConfirmOk" type="button" class="import-mode-btn ${danger ? 'import-mode-btn-danger' : 'import-mode-btn-confirm'}">${escapeHtml(confirmText)}</button>
                     </div>
                 </div>
             </div>
@@ -1499,8 +1464,8 @@ ${isEn()
                     </div>
                     <div class="github-progress-title">${escapeHtml(title)}</div>
                     <div class="github-progress-text">${escapeHtml(t('正在初始化...', 'Initializing...'))}</div>
-                    <div class="github-progress-bar-container">
-                        <div class="github-progress-bar" style="width: 0%"></div>
+                    <div class="github-progress-bar-container" role="progressbar" aria-label="${escapeHtml(title)}" aria-valuenow="0">
+                        <div class="github-progress-bar" style="transform: scaleX(0)"></div>
                     </div>
                     <div class="github-progress-percentage">0%</div>
                     <div class="github-progress-actions" style="margin-top: 16px; display: flex; justify-content: center; width: 100%;">
@@ -1523,18 +1488,23 @@ ${isEn()
         activeProgressDialog = dialog;
     }
 
-    function updateProgress(percent, text) {
-        if (!activeProgressDialog) return;
+    function renderProgress(percent, text) {
         const bar = activeProgressDialog.querySelector('.github-progress-bar');
         const textEl = activeProgressDialog.querySelector('.github-progress-text');
         const pctEl = activeProgressDialog.querySelector('.github-progress-percentage');
-        
-        const clamped = Math.max(0, Math.min(100, percent));
-        if (bar) bar.style.width = `${clamped}%`;
-        if (pctEl) pctEl.textContent = `${clamped}%`;
-        if (text) {
-            if (textEl) textEl.textContent = text;
+        const clamped = Math.max(0, Math.min(100, Number(percent) || 0));
+        const label = `${clamped}%`;
+        if (bar && bar.parentElement.getAttribute('aria-valuenow') !== String(clamped)) {
+            bar.style.transform = `scaleX(${clamped / 100})`;
+            bar.parentElement.setAttribute('aria-valuenow', String(clamped));
         }
+        if (pctEl && pctEl.textContent !== label) pctEl.textContent = label;
+        if (textEl && text && textEl.textContent !== text) textEl.textContent = text;
+    }
+
+    function updateProgress(percent, text) {
+        if (!activeProgressDialog) return;
+        renderProgress(percent, text);
 
         const isZipballRequest = percent === 15 && text === t('正在获取远端 ZIP 压缩包...', 'Requesting remote ZIP archive...');
         if (percent === 15 || percent === 85) {
@@ -1566,7 +1536,7 @@ ${isEn()
         } else {
             clearProgressStuckTimers();
             const titleEl = activeProgressDialog.querySelector('.github-progress-title');
-            if (titleEl && originalProgressTitle) {
+            if (titleEl && originalProgressTitle && titleEl.textContent !== originalProgressTitle) {
                 titleEl.textContent = originalProgressTitle;
             }
         }
@@ -1574,17 +1544,11 @@ ${isEn()
 
     function setProgressDialogStatus({ title, text, percent = 100, hideCancel = false, success = false, spinner = false } = {}) {
         if (!activeProgressDialog) return;
-        const bar = activeProgressDialog.querySelector('.github-progress-bar');
-        const textEl = activeProgressDialog.querySelector('.github-progress-text');
-        const pctEl = activeProgressDialog.querySelector('.github-progress-percentage');
+        renderProgress(percent, text);
         const titleEl = activeProgressDialog.querySelector('.github-progress-title');
         const cancelBtn = activeProgressDialog.querySelector('#githubProgressCancel');
         const iconContainer = activeProgressDialog.querySelector('.github-progress-icon-container');
-        const clamped = Math.max(0, Math.min(100, Number(percent) || 0));
-        if (bar) bar.style.width = `${clamped}%`;
-        if (pctEl) pctEl.textContent = `${clamped}%`;
-        if (titleEl && title) titleEl.textContent = title;
-        if (textEl && text) textEl.textContent = text;
+        if (titleEl && title && titleEl.textContent !== title) titleEl.textContent = title;
         if (cancelBtn && hideCancel) cancelBtn.style.display = 'none';
         if (iconContainer && success) {
             iconContainer.innerHTML = `<span class="github-progress-success-icon"><i class="fas fa-check-circle"></i></span>`;
@@ -1642,20 +1606,19 @@ ${isEn()
 
         if (!activeProgressDialog) return Promise.resolve();
         const dialog = activeProgressDialog;
-        activeProgressDialog = null;
-
-        const cancelBtn = dialog.querySelector('#githubProgressCancel');
-        if (cancelBtn) {
-            cancelBtn.style.display = 'none';
-        }
-
         if (isSuccess) {
-            updateProgress(100, t('同步完成！', 'Sync complete!'));
-            const iconContainer = dialog.querySelector('.github-progress-icon-container');
-            if (iconContainer) {
-                iconContainer.innerHTML = `<span class="github-progress-success-icon"><i class="fas fa-check-circle"></i></span>`;
-            }
+            setProgressDialogStatus({
+                title: originalProgressTitle,
+                text: t('同步完成！', 'Sync complete!'),
+                percent: 100,
+                success: true,
+                hideCancel: true
+            });
+        } else {
+            const cancelBtn = dialog.querySelector('#githubProgressCancel');
+            if (cancelBtn) cancelBtn.style.display = 'none';
         }
+        activeProgressDialog = null;
 
         return new Promise((resolve) => {
             setTimeout(() => {
@@ -1977,24 +1940,19 @@ ${isEn()
             <div class="import-dialog-content github-confirm-content" style="width: min(94vw, 480px);">
                 <div class="import-dialog-header">
                     <h3>${escapeHtml(t('推送确认 & 提交信息', 'Push Confirm & Commit Details'))}</h3>
-                    <button class="import-dialog-close" id="githubPushDetailsClose" type="button"><i class="fas fa-times"></i></button>
+                    <button class="import-dialog-close" id="githubPushDetailsClose" type="button" aria-label="${escapeHtml(t('关闭', 'Close'))}"><i class="fas fa-times"></i></button>
                 </div>
-                <div class="import-dialog-body github-confirm-body" style="display: flex; flex-direction: column; gap: 12px;">
-                    <!-- Push Summary Card -->
-                    <div style="padding: 10px; border-radius: 6px; background: var(--bg-secondary, rgba(0, 0, 0, 0.03)); border: 1px solid var(--border-color, rgba(0, 0, 0, 0.1)); font-size: 12px; line-height: 1.6;">
-                        <div style="display: flex; justify-content: space-between;">
-                            <span><strong>${escapeHtml(t('目标分支', 'Branch'))}:</strong></span>
-                            <span><code>${escapeHtml(branch)}</code></span>
-                        </div>
-                        <div style="display: flex; justify-content: space-between; margin-top: 4px;">
-                            <span><strong>${escapeHtml(t('远端路径', 'Remote Path'))}:</strong></span>
-                            <span><code>${escapeHtml(rootPath || getDefaultRemoteRoot())}</code></span>
-                        </div>
-                        <div style="display: flex; justify-content: space-between; margin-top: 4px; border-top: 1px solid var(--border-color, rgba(0, 0, 0, 0.08)); padding-top: 4px;">
-                            <span><strong>${escapeHtml(t('待推送变更', 'Pending Changes'))}:</strong></span>
+                <div class="import-dialog-body github-confirm-body">
+                    <div class="github-push-summary">
+                        <strong>${escapeHtml(t('目标分支', 'Branch'))}</strong>
+                        <code>${escapeHtml(branch)}</code>
+                        <strong>${escapeHtml(t('远端路径', 'Remote Path'))}</strong>
+                        <code>${escapeHtml(rootPath || getDefaultRemoteRoot())}</code>
+                        <div class="github-push-changes">
+                            <strong>${escapeHtml(t('待推送变更', 'Pending Changes'))}</strong>
                             <span>
-                                <span style="color: var(--accent-primary, #0969da); font-weight: bold;">${updatedCount}</span> ${escapeHtml(t('个更新', 'updated'))} · 
-                                <span style="color: var(--tag-red, #cf222e); font-weight: bold;">${deletedCount}</span> ${escapeHtml(t('个删除', 'deleted'))}
+                                <strong class="github-push-updated">${updatedCount}</strong> ${escapeHtml(t('个更新', 'updated'))} ·
+                                <strong class="github-push-deleted">${deletedCount}</strong> ${escapeHtml(t('个删除', 'deleted'))}
                             </span>
                         </div>
                     </div>
@@ -2002,14 +1960,14 @@ ${isEn()
                     <!-- Input Fields -->
                     <div style="display: flex; flex-direction: column; gap: 8px;">
                         <label style="display: flex; flex-direction: column; gap: 4px; font-size: 12px; font-weight: 600;">
-                            <span style="color: var(--accent-primary, #0969da);">${escapeHtml(t('提交信息 (Commit Message)', 'Commit Message'))}</span>
+                            <span style="color: var(--transfer-accent);">${escapeHtml(t('提交信息 (Commit Message)', 'Commit Message'))}</span>
                             <input id="githubPushCommitMsgInput" type="text" autocomplete="off" 
                                 class="github-config-guide-input"
                                 value="" 
                                 placeholder="${escapeHtml(resolvedMsg)}">
                         </label>
                         <label style="display: flex; flex-direction: column; gap: 4px; font-size: 12px; font-weight: 600;">
-                            <span style="color: var(--accent-primary, #0969da);">${escapeHtml(t('描述 (Commit Description)', 'Commit Description'))}</span>
+                            <span style="color: var(--transfer-accent);">${escapeHtml(t('描述 (Commit Description)', 'Commit Description'))}</span>
                             <textarea id="githubPushCommitDescInput" rows="4" 
                                 class="github-config-guide-input"
                                 placeholder="${escapeHtml(t('请输入描述（可选）...', 'Enter description (optional)...'))}"
@@ -2017,7 +1975,7 @@ ${isEn()
                         </label>
                     </div>
 
-                    <div class="github-confirm-actions" style="margin-top: 8px;">
+                    <div class="github-confirm-actions">
                         <button id="githubPushDetailsCancel" type="button" class="import-mode-btn import-mode-btn-cancel">${escapeHtml(t('取消', 'Cancel'))}</button>
                         <button id="githubPushDetailsConfirm" type="button" class="import-mode-btn import-mode-btn-confirm">${escapeHtml(t('推送', 'Push'))}</button>
                     </div>
@@ -2875,7 +2833,7 @@ ${isEn()
             <div class="import-dialog-content github-confirm-content" style="max-width: 780px;">
                 <div class="import-dialog-header">
                     <h3>${escapeHtml(t('选择拉取', 'Selective Pull'))}</h3>
-                    <button class="import-dialog-close" id="githubSelectivePullClose" type="button"><i class="fas fa-times"></i></button>
+                    <button class="import-dialog-close" id="githubSelectivePullClose" type="button" aria-label="${escapeHtml(t('关闭', 'Close'))}"><i class="fas fa-times"></i></button>
                 </div>
                 <div class="import-dialog-body github-confirm-body">
                     <div class="github-confirm-message github-pull-mode-message">
@@ -2894,7 +2852,7 @@ ${isEn()
                         </div>
                         <label style="display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-secondary);">
                             <span>${escapeHtml(t('排序', 'Sort'))}</span>
-                            <select id="githubSelectiveSort" style="height: 28px; border: 1px solid var(--border-color); border-radius: 6px; background: var(--bg-secondary); color: var(--text-primary);">
+                            <select id="githubSelectiveSort" style="min-width: 0; height: 28px; border: 1px solid var(--transfer-border); border-radius: 6px; background: var(--bg-secondary); color: var(--text-primary);">
                                 <option value="commit-desc">${escapeHtml(t('提交时间：新到旧', 'Commit time: newest first'))}</option>
                                 <option value="commit-asc">${escapeHtml(t('提交时间：旧到新', 'Commit time: oldest first'))}</option>
                                 <option value="name-asc">${escapeHtml(t('名字：A 到 Z', 'Name: A to Z'))}</option>
@@ -2925,73 +2883,80 @@ ${isEn()
                 try { dialog.remove(); } catch (_) { }
                 resolve(value);
             };
-            const sortedItems = () => {
-                const list = items.slice();
-                list.sort((a, b) => {
-                    const an = getSelectivePullSortName(a);
-                    const bn = getSelectivePullSortName(b);
-                    const at = Date.parse(a.commitDate || '') || 0;
-                    const bt = Date.parse(b.commitDate || '') || 0;
-                    if (sortMode === 'commit-asc') return (at - bt) || an.localeCompare(bn, undefined, { numeric: true });
-                    if (sortMode === 'name-asc') return an.localeCompare(bn, undefined, { numeric: true }) || (bt - at);
-                    if (sortMode === 'name-desc') return bn.localeCompare(an, undefined, { numeric: true }) || (bt - at);
-                    return (bt - at) || an.localeCompare(bn, undefined, { numeric: true });
-                });
-                return list;
-            };
+            const collator = new Intl.Collator(undefined, { numeric: true });
+            const rows = items.map((item) => ({
+                item,
+                displayName: getSelectivePullSortName(item),
+                time: Date.parse(item.commitDate || '') || 0
+            }));
             const updateConfirmState = () => {
-                if (confirmBtn) confirmBtn.disabled = selectedIds.size === 0;
+                confirmBtn.disabled = selectedIds.size === 0;
             };
-            const renderList = () => {
-                if (!listEl) return;
-                listEl.innerHTML = sortedItems().map((item, index) => {
-                    const checked = selectedIds.has(item.id) ? ' checked' : '';
-                    const dateText = formatGithubDateTime(item.commitDate) || t('无提交时间', 'No commit time');
-                    const msgText = item.commitMessage || item.commitError || t('无 commit 名字', 'No commit name');
-                    const displayName = getSelectivePullSortName(item);
-                    return `
-                        <label class="github-selective-pull-row" style="display: grid; grid-template-columns: auto auto minmax(0, 1fr); column-gap: 4px; row-gap: 0; align-items: center; padding: 9px 10px; border-bottom: 1px solid var(--border-color); cursor: pointer;">
-                            <input type="checkbox" data-id="${escapeHtml(item.id)}"${checked} style="margin: 0;">
-                            <span style="font-size: 12px; color: var(--text-secondary); line-height: 16px; min-width: 18px; text-align: left;">${index + 1}.</span>
-                            <span style="min-width: 0; display: flex; flex-direction: column; gap: 4px;">
-                                <span style="display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px; align-items: baseline; min-width: 0;">
-                                    <strong style="font-size: 13px; color: var(--text-primary); word-break: break-word;">${escapeHtml(displayName)}</strong>
-                                    <span style="font-size: 11px; color: var(--accent-primary); white-space: nowrap; text-align: right;">${escapeHtml(getSelectivePullTypeLabel(item))}</span>
-                                </span>
-                                <span style="font-size: 11px; color: var(--text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;"><strong>${escapeHtml(t('提交时间', 'Commit time'))}:</strong> ${escapeHtml(dateText)}</span>
-                                <span style="font-size: 11px; color: var(--text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;"><strong>${escapeHtml(t('提交信息', 'Commit message'))}:</strong> ${escapeHtml(msgText)}</span>
+            const sortedRows = () => rows.slice().sort((a, b) => {
+                if (sortMode === 'name-asc') return collator.compare(a.displayName, b.displayName) || b.time - a.time;
+                if (sortMode === 'name-desc') return collator.compare(b.displayName, a.displayName) || b.time - a.time;
+                const delta = sortMode === 'commit-asc' ? a.time - b.time : b.time - a.time;
+                return delta || collator.compare(a.displayName, b.displayName);
+            });
+            // Build each row once. Sorting moves nodes, while bulk changes only touch checkboxes.
+            const initialRows = sortedRows();
+            listEl.innerHTML = initialRows.map(({ item, displayName }, index) => {
+                const dateText = formatGithubDateTime(item.commitDate) || t('无提交时间', 'No commit time');
+                const msgText = item.commitMessage || item.commitError || t('无 commit 名字', 'No commit name');
+                return `
+                    <label class="github-selective-pull-row">
+                        <input type="checkbox" data-id="${escapeHtml(item.id)}">
+                        <span class="github-selective-index">${index + 1}.</span>
+                        <span style="min-width: 0; display: flex; flex-direction: column; gap: 4px;">
+                            <span style="display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px; align-items: baseline; min-width: 0;">
+                                <strong style="font-size: 13px; color: var(--text-primary); word-break: break-word;">${escapeHtml(displayName)}</strong>
+                                <span style="font-size: 11px; color: var(--transfer-accent); white-space: nowrap; text-align: right;">${escapeHtml(getSelectivePullTypeLabel(item))}</span>
                             </span>
-                        </label>
-                    `;
-                }).join('');
-                listEl.querySelectorAll('input[type="checkbox"][data-id]').forEach((input) => {
-                    input.addEventListener('change', () => {
-                        const id = String(input.getAttribute('data-id') || '').trim();
-                        if (!id) return;
-                        if (input.checked) selectedIds.add(id);
-                        else selectedIds.delete(id);
-                        updateConfirmState();
-                    });
+                            <span style="font-size: 11px; color: var(--text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;"><strong>${escapeHtml(t('提交时间', 'Commit time'))}:</strong> ${escapeHtml(dateText)}</span>
+                            <span style="font-size: 11px; color: var(--text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;"><strong>${escapeHtml(t('提交信息', 'Commit message'))}:</strong> ${escapeHtml(msgText)}</span>
+                        </span>
+                    </label>
+                `;
+            }).join('');
+            initialRows.forEach((row, index) => {
+                row.element = listEl.children[index];
+                row.input = row.element.querySelector('input');
+                row.number = row.element.querySelector('.github-selective-index');
+            });
+            const sortRows = () => {
+                const fragment = document.createDocumentFragment();
+                sortedRows().forEach(({ element, number }, index) => {
+                    number.textContent = `${index + 1}.`;
+                    fragment.appendChild(element);
                 });
+                listEl.appendChild(fragment);
+            };
+            const selectAll = (checked) => {
+                selectedIds.clear();
+                for (const { item, input } of rows) {
+                    if (checked) selectedIds.add(item.id);
+                    if (input.checked !== checked) input.checked = checked;
+                }
                 updateConfirmState();
             };
+            listEl.addEventListener('change', (event) => {
+                const input = event.target;
+                if (!input.matches('input[type="checkbox"][data-id]')) return;
+                if (input.checked) selectedIds.add(input.dataset.id);
+                else selectedIds.delete(input.dataset.id);
+                updateConfirmState();
+            });
             if (closeBtn) closeBtn.addEventListener('click', () => cleanup(null));
             if (cancelBtn) cancelBtn.addEventListener('click', () => cleanup(null));
             if (confirmBtn) confirmBtn.addEventListener('click', () => {
                 if (!selectedIds.size) return;
                 cleanup(items.filter((item) => selectedIds.has(item.id)));
             });
-            if (allBtn) allBtn.addEventListener('click', () => {
-                items.forEach((item) => selectedIds.add(item.id));
-                renderList();
-            });
-            if (noneBtn) noneBtn.addEventListener('click', () => {
-                selectedIds.clear();
-                renderList();
-            });
+            allBtn.addEventListener('click', () => selectAll(true));
+            noneBtn.addEventListener('click', () => selectAll(false));
             if (sortSelect) sortSelect.addEventListener('change', () => {
                 sortMode = String(sortSelect.value || 'commit-desc');
-                renderList();
+                sortRows();
             });
             dialog.addEventListener('click', (event) => {
                 if (event.target === dialog) cleanup(null);
@@ -3002,7 +2967,7 @@ ${isEn()
                     cleanup(null);
                 }
             });
-            renderList();
+            updateConfirmState();
         });
     }
 
@@ -3092,7 +3057,7 @@ ${isEn()
                 <div style="display: flex; align-items: flex-start; gap: 4px; margin-top: 2px;">
                     <span style="flex-shrink: 0; display: inline-flex; align-items: center; gap: 4px;">
                         <strong>${escapeHtml(t('描述', 'Description'))}</strong>
-                        <span class="github-config-info-trigger">?
+                        <span class="github-config-info-trigger" tabindex="0">?
                             <span class="github-config-info-tooltip is-zh" style="width: 170px;">${escapeHtml(t('描述过长时，此处仅展示前三行。', 'If the description is too long, only the first three lines are shown here.'))}</span>
                         </span>
                     </span><strong>:</strong>
@@ -3102,7 +3067,7 @@ ${isEn()
 
             commitInfoHtml = `
                 <div class="github-commit-info-card" style="margin-top: 10px; padding: 10px; border-radius: 6px; background: var(--bg-secondary, rgba(0, 0, 0, 0.03)); border: 1px dashed var(--border-color, rgba(0, 0, 0, 0.15)); font-size: 12px; line-height: 1.6; text-align: left;">
-                    <div style="font-weight: bold; margin-bottom: 6px; color: var(--accent-primary, #7c3aed); display: flex; align-items: center; gap: 6px;">
+                    <div style="font-weight: bold; margin-bottom: 6px; color: var(--transfer-accent); display: flex; align-items: center; gap: 6px;">
                         <i class="fas fa-history"></i> ${escapeHtml(t('远端最新提交', 'Latest Cloud Commit'))}
                     </div>
                     <div style="display: flex; flex-direction: column; gap: 4px;">
@@ -3125,34 +3090,19 @@ ${isEn()
         const dialog = document.createElement('div');
         dialog.className = 'import-dialog github-pull-mode-dialog';
         dialog.innerHTML = `
-            <style>
-                .github-pull-overwrite-threshold-input {
-                    width: 52px;
-                    height: 24px;
-                    padding: 0 4px;
-                    text-align: center;
-                    appearance: textfield;
-                    -moz-appearance: textfield;
-                }
-                .github-pull-overwrite-threshold-input::-webkit-inner-spin-button,
-                .github-pull-overwrite-threshold-input::-webkit-outer-spin-button {
-                    margin: 0;
-                    -webkit-appearance: none;
-                }
-            </style>
             <div class="import-dialog-content github-confirm-content">
                 <div class="import-dialog-header">
                     <h3>${escapeHtml(t('选择拉取方式', 'Choose Pull Mode'))}</h3>
-                    <button class="import-dialog-close" id="githubPullModeClose" type="button"><i class="fas fa-times"></i></button>
+                    <button class="import-dialog-close" id="githubPullModeClose" type="button" aria-label="${escapeHtml(t('关闭', 'Close'))}"><i class="fas fa-times"></i></button>
                 </div>
                 <div class="import-dialog-body github-confirm-body">
                     <div class="github-confirm-message github-pull-mode-message">
                         ${pullMessageHtml}
                     </div>
                     <div class="github-pull-method-choice" style="margin: 12px 0 0; padding: 10px; border-radius: 6px; background: var(--bg-secondary, rgba(0, 0, 0, 0.03)); border: 1px solid var(--border-color, rgba(0, 0, 0, 0.12)); text-align: left;">
-                        <span style="font-size: 12px; font-weight: 700; color: var(--accent-primary, #7c3aed); display: inline-flex; align-items: center; gap: 4px; user-select: none;">
+                        <span style="font-size: 12px; font-weight: 700; color: var(--transfer-accent); display: inline-flex; align-items: center; gap: 4px; user-select: none;">
                             ${escapeHtml(t('拉取数据包方式:', 'Pull Package Method:'))}
-                            <span class="github-config-info-trigger" id="githubPullModeMethodHelp" style="cursor: pointer;">?</span>
+                            <button type="button" class="github-config-info-trigger" id="githubPullModeMethodHelp" aria-label="${escapeHtml(t('拉取方式说明', 'Pull method help'))}">?</button>
                         </span>
                         <div style="display: flex; align-items: center; gap: 16px; margin-top: 7px; flex-wrap: wrap;">
                             <label style="display: inline-flex; align-items: center; gap: 6px; cursor: pointer; font-weight: normal; font-size: 12px; color: var(--text-primary); margin: 0;">
@@ -3169,7 +3119,7 @@ ${isEn()
                             </label>
                         </div>
                     </div>
-                    <div style="font-size: 12px; font-weight: 700; color: var(--accent-primary, #7c3aed); margin-top: 14px;">${escapeHtml(t('导入方式:', 'Import Method:'))}</div>
+                    <div style="font-size: 12px; font-weight: 700; color: var(--transfer-accent); margin-top: 14px;">${escapeHtml(t('导入方式:', 'Import Method:'))}</div>
                     <div class="github-pull-mode-actions" style="margin-top: 6px;">
                         <button id="githubPullSnapshot" type="button" class="import-mode-option github-pull-mode-option${defaultMode === 'snapshot' ? ' is-selected' : ''}">
                             <span class="import-mode-radio" aria-hidden="true"></span>
@@ -3178,25 +3128,25 @@ ${isEn()
                                 <span class="import-mode-option-desc">${escapeHtml(t('相当于增量式导入：按快照包导入，并用分组框包裹（默认）。', 'Equivalent to incremental-style import: load as a snapshot package and wrap it in a group frame. (Default)'))}</span>
                             </span>
                         </button>
-                        <div id="githubPullOverwrite" class="import-mode-option github-pull-mode-option${defaultMode === 'overwrite' ? ' is-selected' : ''}" role="button" tabindex="0">
+                        <button type="button" id="githubPullOverwrite" class="import-mode-option github-pull-mode-option${defaultMode === 'overwrite' ? ' is-selected' : ''}">
                             <span class="import-mode-radio" aria-hidden="true"></span>
                             <span class="import-mode-option-main">
                                 <span class="import-mode-option-title">${escapeHtml(t('覆盖拉取', 'Overwrite Pull'))}</span>
                                 <span class="import-mode-option-desc">${escapeHtml(t('将远端永久书签应用到本地。', 'Apply remote permanent bookmarks locally.'))}</span>
-                                <span id="githubPullOverwriteThresholdConfig" style="display: none; margin-top: 4px;">
-                                    <label style="display: inline-flex; align-items: center; gap: 6px; font-size: 11px; color: var(--text-primary);">
-                                        <span style="display: inline-flex; align-items: center; gap: 4px; white-space: nowrap;">
-                                            ${escapeHtml(t('差异阈值', 'Diff Threshold'))}
-                                            <span class="github-config-info-trigger">
-                                                ?
-                                                <span class="github-config-info-tooltip ${isEn() ? 'is-en' : 'is-zh'}">${t('差异条目达到或超过阈值时全量重建，<br>否则按增量更新。', 'At or above the threshold, rebuild all writable roots; otherwise update incrementally.')}</span>
-                                            </span>
-                                        </span>
-                                        <input id="githubPullOverwriteThreshold" class="github-pull-overwrite-threshold-input" type="number" min="1" max="100000" step="1" value="${escapeHtml(config.overwriteThreshold)}">
-                                    </label>
-                                </span>
                             </span>
-                        </div>
+                        </button>
+                        <span id="githubPullOverwriteThresholdConfig" style="display: none; margin-top: 4px;">
+                            <label style="display: inline-flex; align-items: center; gap: 6px; font-size: 11px; color: var(--text-primary);">
+                                <span style="display: inline-flex; align-items: center; gap: 4px; white-space: nowrap;">
+                                    ${escapeHtml(t('差异阈值', 'Diff Threshold'))}
+                                    <span class="github-config-info-trigger" tabindex="0">
+                                        ?
+                                        <span class="github-config-info-tooltip ${isEn() ? 'is-en' : 'is-zh'}">${t('差异条目达到或超过阈值时全量重建，<br>否则按增量更新。', 'At or above the threshold, rebuild all writable roots; otherwise update incrementally.')}</span>
+                                    </span>
+                                </span>
+                                <input id="githubPullOverwriteThreshold" class="github-pull-overwrite-threshold-input" type="number" min="1" max="100000" step="1" value="${escapeHtml(config.overwriteThreshold)}">
+                            </label>
+                        </span>
                         <button id="githubPullSelective" type="button" class="import-mode-option github-pull-mode-option${defaultMode === 'selective' ? ' is-selected' : ''}">
                             <span class="import-mode-radio" aria-hidden="true"></span>
                             <span class="import-mode-option-main">
@@ -3234,23 +3184,16 @@ ${isEn()
             let configSavePromise = Promise.resolve();
             const setSelectedMode = (mode) => {
                 selectedMode = mode === 'overwrite' || mode === 'selective' ? mode : 'snapshot';
-                if (snapshotBtn) snapshotBtn.classList.toggle('is-selected', selectedMode === 'snapshot');
-                if (overwriteBtn) overwriteBtn.classList.toggle('is-selected', selectedMode === 'overwrite');
-                if (selectiveBtn) selectiveBtn.classList.toggle('is-selected', selectedMode === 'selective');
+                for (const [button, value] of [[snapshotBtn, 'snapshot'], [overwriteBtn, 'overwrite'], [selectiveBtn, 'selective']]) {
+                    button.classList.toggle('is-selected', selectedMode === value);
+                    button.setAttribute('aria-pressed', String(selectedMode === value));
+                }
                 if (overwriteThresholdConfig) overwriteThresholdConfig.style.display = selectedMode === 'overwrite' ? '' : 'none';
             };
             setSelectedMode(defaultMode);
             if (closeBtn) closeBtn.addEventListener('click', () => cleanup(null));
             if (snapshotBtn) snapshotBtn.addEventListener('click', () => setSelectedMode('snapshot'));
             if (overwriteBtn) overwriteBtn.addEventListener('click', () => setSelectedMode('overwrite'));
-            if (overwriteBtn) overwriteBtn.addEventListener('keydown', (event) => {
-                if (event.target !== overwriteBtn) return;
-                if (event.key === 'Enter' || event.key === ' ') {
-                    event.preventDefault();
-                    event.stopPropagation();
-                    setSelectedMode('overwrite');
-                }
-            });
             if (selectiveBtn) selectiveBtn.addEventListener('click', () => setSelectedMode('selective'));
             if (pullMethodHelpBtn) {
                 pullMethodHelpBtn.addEventListener('click', async (event) => {
@@ -3299,7 +3242,7 @@ ${isEn()
                 if (event.key === 'Escape') {
                     event.preventDefault();
                     cleanup(null);
-                } else if (event.key === 'Enter') {
+                } else if (event.key === 'Enter' && !event.target.closest('button, [tabindex]') && !event.isComposing) {
                     event.preventDefault();
                     if (selectedMode === 'overwrite' && overwriteThresholdInput) {
                         await saveSelectedOverwriteThreshold(overwriteThresholdInput.value);

@@ -1727,10 +1727,9 @@ function registerSectionCtrlOverlay(element) {
     overlay.dataset.sectionType = isPermanentSection
         ? 'permanent-section'
         : (element.classList.contains('md-canvas-node') ? 'md-node' : 'temp-node');
-    const isOverlayActive = !element.classList.contains('canvas-info-lightbox-card') && !__isNodeMaximized(element) && (
-        !!(CanvasState.sectionCtrlMode && CanvasState.sectionCtrlMode.active) ||
-        (typeof clickToClearModeActive !== 'undefined' && clickToClearModeActive)
-    );
+    // 只有批量清除需要同时显示所有蒙版。修饰键模式由画布统一控制。
+    const isOverlayActive = !element.classList.contains('canvas-info-lightbox-card') && !__isNodeMaximized(element) &&
+        typeof clickToClearModeActive !== 'undefined' && clickToClearModeActive;
     overlay.classList.toggle('active', isOverlayActive);
 
     if (CanvasState.sectionCtrlMode && CanvasState.sectionCtrlMode.resize && CanvasState.sectionCtrlMode.resize.element === element) {
@@ -2060,10 +2059,10 @@ function setSectionCtrlModeActive(active) {
     const wasActive = !!(CanvasState.sectionCtrlMode && CanvasState.sectionCtrlMode.active);
     if (wasActive === active) return;
     CanvasState.sectionCtrlMode.active = active;
+    document.getElementById('canvasContent')?.classList.toggle('section-ctrl-mode', active);
     if (!active) {
         endCtrlResize(false);
     }
-    refreshSectionCtrlOverlays();
 }
 
 function startSectionDrag(element, event, options = {}) {
@@ -2356,6 +2355,33 @@ function handleCtrlOverlayMouseDown(e) {
 const TEMP_SECTION_DEFAULT_WIDTH = 525;
 const TEMP_SECTION_DEFAULT_HEIGHT = 380;
 const TEMP_SECTION_DEFAULT_COLOR = '#2563eb';
+// 栏目共用快捷色。外观设置额外保留金色，不改变其他卡片和 Obsidian 的预设。
+const SECTION_COLOR_PRESETS = [
+    { hex: '#62656a', zh: '灰色', en: 'Gray' },
+    { hex: TEMP_SECTION_DEFAULT_COLOR, zh: '蓝色', en: 'Blue' },
+    { hex: '#c53641', zh: '红色', en: 'Red' },
+    { hex: '#e9973f', zh: '橙色', en: 'Orange' },
+    { hex: '#fbbc04', zh: '金色', en: 'Gold', settingsOnly: true },
+    { hex: '#e0de71', zh: '黄色', en: 'Yellow' },
+    { hex: '#44cf6e', zh: '绿色', en: 'Green' },
+    { hex: '#53dfdd', zh: '青色', en: 'Cyan' },
+    { hex: '#8052d4', zh: '紫色', en: 'Purple' }
+];
+
+function buildSectionColorChips(lang, forSettings) {
+    const attrs = forSettings
+        ? 'class="md-color-chip appearance-color-chip"'
+        : 'class="md-color-chip" data-action="md-color-custom"';
+    return SECTION_COLOR_PRESETS.filter(color => forSettings || !color.settingsOnly)
+        .map(color => `<span ${attrs} data-color="${color.hex}" style="background:${color.hex}" title="${color[lang]}"></span>`)
+        .join('');
+}
+
+const TEMP_SECTION_COLOR_CHIPS = {
+    zh: buildSectionColorChips('zh', false),
+    en: buildSectionColorChips('en', false)
+};
+
 // 空白栏目默认尺寸（产品自定义）
 const MD_NODE_DEFAULT_WIDTH = 500;
 const MD_NODE_DEFAULT_HEIGHT = 500;
@@ -2386,6 +2412,7 @@ const DEFAULT_CANVAS_APPEARANCE_SETTINGS = {
         cardGroup: '#888888',
         edge: '#999999'
     },
+    sectionTextModes: { permanent: 'auto', temp: 'auto', specialTemp: 'auto' },
     names: {
         temp: { mode: 'timestamp' },
         edge: { mode: 'blank' }
@@ -2601,7 +2628,7 @@ function __logCanvasWinInput(tag, payload = null, options = {}) {
 }
 const TEMP_COLOR_LOCKED_SVG = '<svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path fill="currentColor" d="M12 2a4 4 0 0 0-4 4v3H7a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7a2 2 0 0 0-2-2h-1V6a4 4 0 0 0-4-4zm-2 7V6a2 2 0 1 1 4 0v3h-4z"/></svg>';
 const TEMP_COLOR_UNLOCKED_SVG = '<svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path fill="currentColor" d="M17 9h-1V7a4 4 0 0 0-7.4-2.2 1 1 0 1 0 1.7 1A2 2 0 0 1 14 7v2H7a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7a2 2 0 0 0-2-2zm0 9H7v-7h10v7z"/></svg>';
-const CANVAS_GRID_POINT_SPACING_DEFAULT = 100;
+const CANVAS_GRID_POINT_SPACING_DEFAULT = 150;
 const CANVAS_GRID_POINT_SPACING_MIN = 20;
 const CANVAS_GRID_POINT_SPACING_MAX = 500;
 // Must match .canvas-grid-layer's negative inset in canvas_obsidian_style.css.
@@ -3041,6 +3068,14 @@ function normalizeCanvasAppearanceSettings(input) {
     out.colors.cardGroup = __normalizeAppearanceColor(colors.cardGroup, colors.mdNode || out.colors.mdNode);
     out.colors.edge = __normalizeAppearanceColor(colors.edge, out.colors.edge);
 
+    for (const type of ['permanent', 'temp', 'specialTemp']) {
+        const mode = input.sectionTextModes?.[type];
+        if (mode === 'white' || mode === 'black') out.sectionTextModes[type] = mode;
+    }
+
+    // 旧设置中两类临时栏目共用字色，首次拆分时沿用原来的选择。
+    if (input.sectionTextModes?.specialTemp == null) out.sectionTextModes.specialTemp = out.sectionTextModes.temp;
+
     const names = input.names || {};
     const tempNames = names.temp || {};
     const edgeNames = names.edge || {};
@@ -3332,8 +3367,7 @@ function loadCanvasAppearanceSettings() {
         const raw = localStorage.getItem(CANVAS_APPEARANCE_SETTINGS_KEY);
         if (raw) saved = JSON.parse(raw);
     } catch (_) { }
-    CanvasState.appearanceSettings = normalizeCanvasAppearanceSettings(saved);
-    applyCanvasAppearanceSettings(CanvasState.appearanceSettings, { applyPermanentSize: false });
+    applyCanvasAppearanceSettings(normalizeCanvasAppearanceSettings(saved), { applyPermanentSize: false });
 }
 
 function loadCanvasOtherSettings() {
@@ -3515,13 +3549,16 @@ function __getDefaultTempColorLockedState() {
 
 function __applyTempColorLockButtonState(lockBtn, section) {
     if (!lockBtn || !section) return;
-    const locked = __isTempSectionColorLocked(section);
+    const enabled = isTempColorFollowEnabled();
+    const locked = !enabled || __isTempSectionColorLocked(section);
+    lockBtn.disabled = !enabled;
     const isEn = typeof currentLang !== 'undefined' && (currentLang === 'en' || currentLang === 'en_US' || currentLang === 'en-GB' || String(currentLang).toLowerCase().startsWith('en'));
     const lockLabel = isEn ? 'Lock color' : '锁定颜色';
     const unlockLabel = isEn ? 'Unlock color' : '解除锁定';
     lockBtn.classList.toggle('locked', locked);
     lockBtn.innerHTML = locked ? TEMP_COLOR_LOCKED_SVG : TEMP_COLOR_UNLOCKED_SVG;
-    lockBtn.title = locked ? unlockLabel : lockLabel;
+    lockBtn.title = enabled ? (locked ? unlockLabel : lockLabel)
+        : (isEn ? 'Color following is off in Appearance' : '外观设置中已关闭临时栏目颜色跟随');
     lockBtn.setAttribute('aria-label', lockBtn.title);
     lockBtn.setAttribute('aria-pressed', locked ? 'true' : 'false');
 }
@@ -3551,6 +3588,14 @@ function __resetAllTempSectionColorsToDefault() {
     );
 }
 
+function __setTempColorFollowEnabled(modal, enabled) {
+    const settings = getCanvasOtherSettings();
+    settings.tempColorFollow = enabled;
+    __updateOtherTempColorFollowLock(modal, enabled);
+    __applyGlobalTempColorFollowSetting(enabled);
+    saveSharedState(CANVAS_OTHER_SETTINGS_KEY, settings);
+}
+
 function __applyGlobalTempColorFollowSetting(enabled) {
     const lockAll = !enabled;
     if (!Array.isArray(CanvasState.tempSections)) return;
@@ -3562,8 +3607,8 @@ function __applyGlobalTempColorFollowSetting(enabled) {
             changed = true;
         }
     });
+    __syncTempColorFollowLocksInDom();
     if (changed) {
-        __syncTempColorFollowLocksInDom();
         try { saveCanvasNodeUiState(); } catch (_) { }
     }
 }
@@ -3572,6 +3617,12 @@ function __updateOtherTempColorFollowLock(modal, enabled) {
     const target = modal ? modal.querySelector('#otherTempColorFollowLock') : document.getElementById('otherTempColorFollowLock');
     if (!target) return;
     const isOn = !!enabled;
+    for (const id of ['otherTempColorUnlockSync', 'otherTempColorAutoLockAfterSplit']) {
+        const input = modal?.querySelector('#' + id);
+        if (!input) continue;
+        input.disabled = !isOn;
+        input.closest('.appearance-row')?.classList.toggle('is-disabled', !isOn);
+    }
     target.classList.toggle('is-enabled', isOn);
     target.innerHTML = isOn ? '<i class="fas fa-unlock"></i>' : '<i class="fas fa-lock"></i>';
 }
@@ -3982,30 +4033,42 @@ function __setCssVar(name, value) {
     } catch (_) { }
 }
 
-function applyPermanentSectionColorVars(color) {
+function buildSectionPalettes(color, mode, rgb = hexToRgb(color)) {
+    const fixedColor = mode === 'white' ? '#ffffff' : mode === 'black' ? '#000000' : null;
+    const headerTextColor = fixedColor || pickHighestContrastTextColor(color);
+    const isWhite = headerTextColor === '#ffffff';
+    let textShadow = isWhite ? '0 1px 3px rgba(0, 0, 0, 0.4)' : 'none';
+    let buttonColor = color;
+    // 手动字色与底色接近时，只补文字描边、调整按钮底色，保留用户选定的字色和栏目底色。
+    if (fixedColor && calculateHexContrastRatio(color, fixedColor) < 3.1) {
+        const outline = isWhite ? 'rgba(0, 0, 0, 0.8)' : 'rgba(255, 255, 255, 0.9)';
+        textShadow = `0 0 2px ${outline}, 0 0 3px ${outline}`;
+        buttonColor = isWhite ? darkenHexColor(color, 0.45) : lightenHexColor(color, 0.4);
+    }
+    const preferLightening = rgb && calculateRelativeLuminance(rgb) < 0.45;
+    return {
+        headerTextColor,
+        textShadow,
+        primary: buildAdaptivePalette(buttonColor, preferLightening, headerTextColor),
+        danger: sectionDangerPalettes[headerTextColor]
+    };
+}
+
+function applyPermanentSectionColorVars(color, textMode) {
     const hex = __normalizeAppearanceColor(color, '#10b981');
     const rgb = hexToRgb(hex) || { r: 16, g: 185, b: 129 };
-    const dark = darkenHexColor(hex, 0.18);
     __setCssVar('--permanent-section-color', hex);
-    __setCssVar('--permanent-section-color-dark', dark);
     __setCssVar('--permanent-section-color-rgb', `${rgb.r}, ${rgb.g}, ${rgb.b}`);
 
-    const luminance = rgb ? calculateRelativeLuminance(rgb) : 0.5;
-    const headerTextColor = pickHighestContrastTextColor(hex);
-    const isDarkText = headerTextColor === '#0f172a';
+    const { headerTextColor, textShadow, primary: palette, danger: dangerPalette } = buildSectionPalettes(hex, textMode, rgb);
+    const isDarkText = headerTextColor !== '#ffffff';
     const badgeBg = isDarkText ? 'rgba(0, 0, 0, 0.08)' : 'rgba(255, 255, 255, 0.18)';
     const badgeBorder = isDarkText ? 'rgba(0, 0, 0, 0.16)' : 'rgba(255, 255, 255, 0.28)';
-    const textShadow = isDarkText ? 'none' : '0 1px 3px rgba(0, 0, 0, 0.4)';
 
     __setCssVar('--permanent-header-text-color', headerTextColor);
     __setCssVar('--permanent-header-badge-bg', badgeBg);
     __setCssVar('--permanent-header-badge-border', badgeBorder);
     __setCssVar('--permanent-header-text-shadow', textShadow);
-
-    // Compute button palette for permanent section
-    const preferLightening = luminance < 0.45;
-    const palette = buildAdaptivePalette(hex, preferLightening);
-    const dangerPalette = buildAdaptivePalette('#ef4444', preferLightening);
 
     __setCssVar('--permanent-action-bg', palette.base);
     __setCssVar('--permanent-action-hover-bg', palette.hover);
@@ -4027,8 +4090,20 @@ function applyPermanentSectionColorVars(color) {
 
 function applyCanvasAppearanceSettings(settings, options = {}) {
     if (!settings) return;
+    const previousModes = CanvasState.appearanceSettings?.sectionTextModes || DEFAULT_CANVAS_APPEARANCE_SETTINGS.sectionTextModes;
+    CanvasState.appearanceSettings = settings;
     const edgePreviewColor = __normalizeAppearanceColor(settings.colors && settings.colors.edge, '#999999');
-    applyPermanentSectionColorVars(settings.colors && settings.colors.permanent);
+    applyPermanentSectionColorVars(settings.colors && settings.colors.permanent, settings.sectionTextModes.permanent);
+    // 仅切换临时栏目文字模式时刷新已有卡片，不改写卡片颜色或重建书签树。
+    const tempChanged = previousModes.temp !== settings.sectionTextModes.temp;
+    const specialChanged = previousModes.specialTemp !== settings.sectionTextModes.specialTemp;
+    if (tempChanged || specialChanged) {
+        for (const section of CanvasState.tempSections) {
+            if (!(__isSpecialTempSection(section) ? specialChanged : tempChanged)) continue;
+            const node = section?.id && document.getElementById(section.id);
+            if (node) applyTempSectionColor(section, node);
+        }
+    }
     __setCssVar('--appearance-edge-color-preview', edgePreviewColor);
     if (options && options.applyPermanentSize) {
         applyPermanentSectionSizeFromAppearance(settings, { force: true });
@@ -4145,7 +4220,6 @@ _Tip: This card can be freely edited or deleted_
 ### Shift键操作
 
 - **\`Shift + 滚轮\`**：横向滚动（无视永久栏目/临时栏目的垂直滚动捕获，用于多卡片区域的快速摆脱捕获，松开 Shift 转为垂直滚动画布）
-- **\`Shift | Option/Alt + 左键\`**：批量/单个选中书签（进入批量模式后左键单击也可以选中）
 
 ---
 
@@ -4159,16 +4233,19 @@ _Tip: This card can be freely edited or deleted_
 
 - **\`Alt / Option + Shift + X\`**：鼠标指向卡片或卡片组，标记待移动
 - **\`Alt / Option + Shift + V\`**：鼠标指向画布空白处，确认移动到该位置
-- 也可在右键菜单中标记、确认或取消；待移动状态关闭页面后保留。这两个快捷键固定，文本编辑时不会触发。
+- **右键栏目卡片 / 更多操作**：选择「移动剪切」，再右键画布空白处确认移动。
 
 ---
 
 ### 批量/选中操作（批量模式）
 
-- **\`Ctrl / Command + A\`**：选中光标所在栏目中的全部书签/文件夹
-- **\`Ctrl / Command + X\`**：剪切已选项目
-- **\`Ctrl / Command + C\`**：复制已选项目
-- **\`Ctrl / Command + V\`**：粘贴到光标所在位置。文件夹内；书签同级位置下方；临时栏目根部；永久栏目书签栏根部；画布空白会新建“粘贴”临时栏目。文本保持浏览器原生粘贴。
+- **\`Option / Alt + 左键单击\`**：进入批量模式，选中当前项
+- **\`左键单击\`**：批量模式下逐项选中或取消
+- **\`Shift + 左键单击\`**：从上次点击的位置连续选择
+- **\`Option / Alt + A\`**：选中光标所在栏目中的全部书签/文件夹
+- **\`Option / Alt + X\`**：批量剪切已选书签和文件夹
+- **\`Option / Alt + C\`**：批量复制已选书签和文件夹
+- **\`Option / Alt + V\`**：粘贴到光标所在位置。文件夹内；书签同级位置下方；临时栏目根部；永久栏目书签栏根部；画布空白会新建“粘贴”临时栏目。文本保持浏览器原生粘贴。
 
 ---
 
@@ -4230,16 +4307,19 @@ _部分快捷键可在左上角「管理」中自定义_
 
 - **\`Alt / Option + Shift + X\`**: Point at a card or card group to mark it for moving
 - **\`Alt / Option + Shift + V\`**: Point at an empty canvas position to confirm the move
-- You can also mark, confirm, or cancel from the context menu. A pending move remains after closing the page. These shortcuts are fixed and do not run while editing text.
+- **Right-click card / More actions**: Choose “Cut for move”, then right-click blank canvas and select “Move here”.
 
 ---
 
 ### Batch / Selection Operations (Batch Mode)
 
-- **\`Ctrl / Command + A\`**: Select all bookmark/folder items in the card under the cursor
-- **\`Ctrl / Command + X\`**: Cut selected items
-- **\`Ctrl / Command + C\`**: Copy selected items
-- **\`Ctrl / Command + V\`**: Paste at the cursor location. Inside a folder; below a bookmark at the same level; at a temp card root; at the Bookmarks Bar root for a blank permanent card; or in a new “Paste” temp card on blank canvas. Text keeps native browser paste behavior.
+- **\`Option / Alt + Left click\`**: Enter batch mode and select this item
+- **\`Left click\`**: Toggle individual items in batch mode
+- **\`Shift + Left click\`**: Select a range from the last item clicked
+- **\`Option / Alt + A\`**: Select all bookmark/folder items in the card under the cursor
+- **\`Option / Alt + X\`**: Cut selected bookmarks and folders
+- **\`Option / Alt + C\`**: Copy selected bookmarks and folders
+- **\`Option / Alt + V\`**: Paste at the cursor location. Inside a folder; below a bookmark at the same level; at a temp card root; at the Bookmarks Bar root for a blank permanent card; or in a new “Paste” temp card on blank canvas. Text keeps native browser paste behavior.
 
 ---
 
@@ -4263,7 +4343,6 @@ _部分快捷键可在左上角「管理」中自定义_
 ### Shift Key Actions
 
 - **\`Shift + Scroll\`**: Horizontal scrolling (ignores vertical scroll capture in permanent/temporary columns, helps quickly escape multi-card zones; release Shift to resume vertical canvas scrolling)
-- **\`Shift | Option/Alt + Left Click\`**: Batch/single selection of bookmarks (left click also selects under batch mode)
 
 ---
 
@@ -4391,7 +4470,6 @@ _Some shortcuts can be customized in the "Manage" button at top-left_
 <h3>Shift键操作</h3>
 <ul>
 <li><strong><code>Shift + 滚轮</code></strong>：横向滚动（无视永久栏目/临时栏目的垂直滚动捕获，用于多卡片区域的快速摆脱捕获，松开 Shift 转为垂直滚动画布）</li>
-<li><strong><code>Shift | Option/Alt + 左键</code></strong>：批量/单个选中书签（进入批量模式后左键单击也可以选中）</li>
 </ul>
 
 <hr>
@@ -4405,15 +4483,18 @@ _Some shortcuts can be customized in the "Manage" button at top-left_
 <ul>
 <li><strong><code>Alt / Option + Shift + X</code></strong>：鼠标指向卡片或卡片组，标记待移动</li>
 <li><strong><code>Alt / Option + Shift + V</code></strong>：鼠标指向画布空白处，确认移动到该位置</li>
-<li>也可在右键菜单中标记、确认或取消；待移动状态关闭页面后保留。这两个快捷键固定，文本编辑时不会触发。</li>
+<li><strong>右键栏目卡片 / 更多操作</strong>：选择「移动剪切」，再右键画布空白处确认移动。</li>
 </ul>
 <hr>
 <h3>批量/选中操作（批量模式）</h3>
 <ul>
-<li><strong><code>Ctrl / Command + A</code></strong>：选中光标所在栏目中的全部书签/文件夹</li>
-<li><strong><code>Ctrl / Command + X</code></strong>：剪切已选项目</li>
-<li><strong><code>Ctrl / Command + C</code></strong>：复制已选项目</li>
-<li><strong><code>Ctrl / Command + V</code></strong>：粘贴到光标所在位置。文件夹内；书签同级位置下方；临时栏目根部；永久栏目书签栏根部；画布空白会新建“粘贴”临时栏目。文本保持浏览器原生粘贴。</li>
+<li><strong><code>Option / Alt + 左键单击</code></strong>：进入批量模式，选中当前项</li>
+<li><strong><code>左键单击</code></strong>：批量模式下逐项选中或取消</li>
+<li><strong><code>Shift + 左键单击</code></strong>：从上次点击的位置连续选择</li>
+<li><strong><code>Option / Alt + A</code></strong>：选中光标所在栏目中的全部书签/文件夹</li>
+<li><strong><code>Option / Alt + X</code></strong>：批量剪切已选书签和文件夹</li>
+<li><strong><code>Option / Alt + C</code></strong>：批量复制已选书签和文件夹</li>
+<li><strong><code>Option / Alt + V</code></strong>：粘贴到光标所在位置。文件夹内；书签同级位置下方；临时栏目根部；永久栏目书签栏根部；画布空白会新建“粘贴”临时栏目。文本保持浏览器原生粘贴。</li>
 </ul>
 
 <hr>
@@ -4474,15 +4555,18 @@ _Some shortcuts can be customized in the "Manage" button at top-left_
 <ul>
 <li><strong><code>Alt / Option + Shift + X</code></strong>: Point at a card or card group to mark it for moving</li>
 <li><strong><code>Alt / Option + Shift + V</code></strong>: Point at an empty canvas position to confirm the move</li>
-<li>You can also mark, confirm, or cancel from the context menu. A pending move remains after closing the page. These shortcuts are fixed and do not run while editing text.</li>
+<li><strong>Right-click card / More actions</strong>: Choose “Cut for move”, then right-click blank canvas and select “Move here”.</li>
 </ul>
 <hr>
 <h3>Batch / Selection Operations (Batch Mode)</h3>
 <ul>
-<li><strong><code>Ctrl / Command + A</code></strong>: Select all bookmark/folder items in the card under the cursor</li>
-<li><strong><code>Ctrl / Command + X</code></strong>: Cut selected items</li>
-<li><strong><code>Ctrl / Command + C</code></strong>: Copy selected items</li>
-<li><strong><code>Ctrl / Command + V</code></strong>: Paste at the cursor location. Inside a folder; below a bookmark at the same level; at a temp card root; at the Bookmarks Bar root for a blank permanent card; or in a new “Paste” temp card on blank canvas. Text keeps native browser paste behavior.</li>
+<li><strong><code>Option / Alt + Left click</code></strong>: Enter batch mode and select this item</li>
+<li><strong><code>Left click</code></strong>: Toggle individual items in batch mode</li>
+<li><strong><code>Shift + Left click</code></strong>: Select a range from the last item clicked</li>
+<li><strong><code>Option / Alt + A</code></strong>: Select all bookmark/folder items in the card under the cursor</li>
+<li><strong><code>Option / Alt + X</code></strong>: Cut selected bookmarks and folders</li>
+<li><strong><code>Option / Alt + C</code></strong>: Copy selected bookmarks and folders</li>
+<li><strong><code>Option / Alt + V</code></strong>: Paste at the cursor location. Inside a folder; below a bookmark at the same level; at a temp card root; at the Bookmarks Bar root for a blank permanent card; or in a new “Paste” temp card on blank canvas. Text keeps native browser paste behavior.</li>
 </ul>
 
 <hr>
@@ -4506,7 +4590,6 @@ _Some shortcuts can be customized in the "Manage" button at top-left_
 <h3>Shift Key Actions</h3>
 <ul>
 <li><strong><code>Shift + Scroll</code></strong>: Horizontal scrolling (ignores vertical scroll capture in permanent/temporary columns, helps quickly escape multi-card zones; release Shift to resume vertical canvas scrolling)</li>
-<li><strong><code>Shift | Option/Alt + Left Click</code></strong>: Batch/single selection of bookmarks (left click also selects under batch mode)</li>
 </ul>
 
 <hr>
@@ -5692,7 +5775,7 @@ function updateTempSectionColor(section, color, options = {}) {
 }
 
 function propagateTempSectionColor(parentSection, color, options = {}) {
-    if (!parentSection) return;
+    if (!parentSection || !isTempColorFollowEnabled()) return;
     const parentLabel = getTempSectionLabel(parentSection);
     if (!parentLabel) return;
     const labelMap = buildTempSectionLabelMap(parentSection);
@@ -5713,6 +5796,7 @@ function propagateTempSectionColor(parentSection, color, options = {}) {
 }
 
 function syncTempSectionColorFromParent(section) {
+    if (!isTempColorFollowEnabled()) return false;
     const parentSection = getParentTempSection(section);
     if (!parentSection || __isTempSectionColorLocked(parentSection)) return false;
     const nextColor = parentSection.color || getTempSectionDefaultColor(parentSection);
@@ -5774,11 +5858,6 @@ function getSplitTempSectionLabel(parentSection) {
     });
 
     return `${base}${separator}${maxIndex + 1}`;
-}
-
-function pickTempSectionColor() {
-    CanvasState.colorCursor = (CanvasState.colorCursor + 1) % 1;
-    return getTempSectionDefaultColor();
 }
 
 function cloneBookmarkNode(node) {
@@ -9381,12 +9460,8 @@ function setupCanvasZoomAndPan() {
             workspace.classList.add('space-pressed');
             setSectionCtrlModeActive(false);
         }
-        if (isCtrlShortcut) {
-            // 延迟激活栏目操作蒙版，避免影响拖动性能
-            requestAnimationFrame(() => {
-                if (CanvasState.isPanning || CanvasState.isSpacePressed) return;
-                setSectionCtrlModeActive(true);
-            });
+        if (isCtrlShortcut && !CanvasState.isPanning && !CanvasState.isSpacePressed) {
+            setSectionCtrlModeActive(true);
         }
     }, true);
 
@@ -9426,24 +9501,13 @@ function setupCanvasZoomAndPan() {
                 workspace.classList.remove('panning');
                 onScrollStop();
                 savePanOffsetThrottled();
-                if (CanvasState.isCtrlPressed) {
-                    requestAnimationFrame(() => {
-                        if (CanvasState.isPanning) return;
-                        setSectionCtrlModeActive(true);
-                    });
-                }
-            } else if (CanvasState.isCtrlPressed) {
-                requestAnimationFrame(() => {
-                    if (CanvasState.isPanning || CanvasState.isSpacePressed) return;
-                    setSectionCtrlModeActive(true);
-                });
             }
+            if (CanvasState.isCtrlPressed) setSectionCtrlModeActive(true);
         }
         if (isCustomCtrlKeyCode(e.code)) {
             CanvasState.isCtrlPressed = false;
             workspace.classList.remove('ctrl-pressed');
-            // 延迟停用栏目操作蒙版
-            requestAnimationFrame(() => setSectionCtrlModeActive(false));
+            setSectionCtrlModeActive(false);
             if (CanvasState.isPanning) {
                 CanvasState.isPanning = false;
                 workspace.classList.remove('panning');
@@ -9545,12 +9609,7 @@ function setupCanvasZoomAndPan() {
             // 拖动停止后，触发完整更新
             onScrollStop();
             savePanOffsetThrottled();
-            if (CanvasState.isCtrlPressed) {
-                requestAnimationFrame(() => {
-                    if (CanvasState.isPanning || CanvasState.isSpacePressed) return;
-                    setSectionCtrlModeActive(true);
-                });
-            }
+            if (CanvasState.isCtrlPressed && !CanvasState.isSpacePressed) setSectionCtrlModeActive(true);
         }
     });
 
@@ -11656,6 +11715,7 @@ function __bindCanvasFormatPopoverLayout(pop, { editor, toolbar, anchor = toolba
         document.querySelectorAll('.md-fontcolor-popover.open').forEach(palette => {
             if (palette.__editorOwner === editor && colorButton) __positionCanvasFloatingPopoverAboveButton(palette, colorButton);
         });
+        __repositionFormatFloatingDependencyPopovers();
         pop.__editingHelp?.position?.();
     };
     const schedule = () => {
@@ -11773,6 +11833,63 @@ function __positionCanvasFloatingPopoverAboveButton(pop, btn) {
     const halfWidth = popWidth / 2;
     const clampedCenterX = Math.max(halfWidth + PADDING, Math.min(viewportWidth - halfWidth - PADDING, rawCenterX));
     pop.style.left = `${Math.round(clampedCenterX)}px`;
+}
+
+/**
+ * 格式工具窗打开时处于浏览器顶层（top layer），卡片内 z-index 任何取值都无法压过它。
+ * 因此当颜色/置顶等瞬态弹层在格式工具窗打开期间弹出时，改为悬浮模式：
+ * 移入 overlay 容器 + 视口 fixed 定位 + 顶层弹层，并锚定在格式工具窗正上方，
+ * 既不与格式工具窗重叠，又因后入顶层而天然处于更上层、可以正常点击。
+ */
+function __floatCanvasPopoverAboveFormat(pop, formatPop) {
+    if (!pop || !formatPop) return false;
+    if (!formatPop.classList.contains('open')) return false;
+    if (!pop.classList.contains('open')) return false;
+    const targetParent = getOverlayContainer();
+    if (targetParent && pop.parentElement !== targetParent) {
+        targetParent.appendChild(pop);
+    }
+    pop.setAttribute('data-float-above-format', '1');
+    pop.__floatAnchorEl = formatPop;
+    __positionCanvasFloatingPopoverAboveButton(pop, formatPop);
+    return true;
+}
+
+function __clearCanvasPopoverFloatAboveFormat(pop, moveBackContainer) {
+    if (!pop || !pop.hasAttribute || !pop.hasAttribute('data-float-above-format')) return;
+    pop.removeAttribute('data-float-above-format');
+    pop.__floatAnchorEl = null;
+    __setCanvasPopoverTopLayer(pop, false);
+    pop.style.position = '';
+    pop.style.left = '';
+    pop.style.top = '';
+    pop.style.right = '';
+    pop.style.bottom = '';
+    pop.style.transform = '';
+    pop.style.zIndex = '';
+    pop.style.pointerEvents = '';
+    if (moveBackContainer && pop.parentElement !== moveBackContainer) {
+        try { moveBackContainer.appendChild(pop); } catch (_) { }
+    }
+}
+
+function __getOpenFormatPopoverInToolbar(toolbar) {
+    if (!toolbar || !toolbar.querySelector) return null;
+    return toolbar.querySelector('.md-format-popover.open') || null;
+}
+
+/** 跟随格式工具窗位置刷新所有悬浮于其上的瞬态弹层（在格式工具窗的 update() 中调用）。 */
+function __repositionFormatFloatingDependencyPopovers() {
+    document.querySelectorAll('.md-color-popover.open[data-float-above-format], .canvas-pin-popover.open[data-float-above-format], #bookmark-context-menu[data-float-above-format]').forEach(fpop => {
+        const anchor = fpop.__floatAnchorEl;
+        if (anchor && anchor.isConnected && anchor.classList.contains('open')) {
+            if (typeof fpop.__repositionFloatingPopover === 'function') {
+                fpop.__repositionFloatingPopover();
+            } else {
+                __positionCanvasFloatingPopoverAboveButton(fpop, anchor);
+            }
+        }
+    });
 }
 
 function __looksLikeEscapedHtmlTagContent(value) {
@@ -14071,7 +14188,6 @@ async function createTempNode(data, x, y) {
     const isTempSplit = !!(data && data.source === 'temporary' && data.sectionId);
     let inheritedLabel = null;
     let inheritedTitle = null;
-    let inheritedColor = null;
     let explicitLock = null;
     let splitPayload = [];
     let permanentLabelContext = null;
@@ -14090,7 +14206,6 @@ async function createTempNode(data, x, y) {
             if (inheritedLabel && parentTitle && parentLabel && parentTitle === parentLabel) {
                 inheritedTitle = inheritedLabel;
             }
-            inheritedColor = parentSection.color || getTempSectionDefaultColor(parentSection);
             try {
                 const fallbackId = data.id || null;
                 let ids = [];
@@ -14201,7 +14316,10 @@ async function createTempNode(data, x, y) {
         title: resolvedTitle,
         label: resolvedLabel,
         tempKind,
-        color: inheritedColor || pickTempSectionColor(),
+        // 关闭跟随只切断颜色继承，编号和导入批次仍沿用原来的分裂关系。
+        color: parentSection && isTempColorFollowEnabled() && parentSection.color
+            ? parentSection.color
+            : getTempSectionDefaultColor({ tempKind }),
         colorLocked: (typeof explicitLock === 'boolean') ? explicitLock : __getDefaultTempColorLockedState(),
         x: initialPosition.x,
         y: initialPosition.y,
@@ -15244,6 +15362,9 @@ function __renderMdNodeImpl(node, options = {}) {
         try { closeAlignPopover(); } catch (_) { }
         try { closeHeadingPopover(); } catch (_) { }
         try { closeListPopover(); } catch (_) { }
+        // 颜色弹层在格式工具窗打开期间悬浮锚定于其上方，工具窗关闭时一并关闭，
+        // 避免其失去锚点冻结在半空。
+        try { closeMdColorPopover(toolbar); } catch (_) { }
         const pop = toolbar.querySelector('.md-format-popover');
         if (pop) {
             pop.__formatLayout?.close();
@@ -17217,6 +17338,13 @@ function ensureMdColorPopover(toolbar, node) {
         rgbPicker.classList.remove('open');
     });
 
+    // 弹层悬浮到 overlay 容器后不再处于工具栏 DOM 内，失去工具栏 mousedown 的
+    // 失焦保护；这里自行阻止默认行为，避免点击色卡时编辑器失焦退出编辑模式。
+    pop.addEventListener('mousedown', (e) => {
+        const isTextInput = e.target && e.target.matches && e.target.matches('input[type="text"], input[type="number"]');
+        if (!isTextInput) e.preventDefault();
+    }, true);
+
     pop.addEventListener('click', (e) => {
         const btn = e.target && e.target.closest
             ? e.target.closest('.md-color-chip, .md-color-custom, .md-color-picker-btn')
@@ -17326,8 +17454,15 @@ function toggleMdColorPopover(toolbar, node, anchorBtn, options = {}) {
     if (isOpen) { closeMdColorPopover(toolbar); return; }
     pop.classList.add('open');
     const anchorPoint = options && options.anchorPoint ? options.anchorPoint : null;
-    if (anchorPoint) __positionMdColorPopoverAtViewportPoint(toolbar, pop, anchorPoint);
-    else __clearMdColorPopoverContextAnchor(toolbar, pop);
+    if (anchorPoint) {
+        __positionMdColorPopoverAtViewportPoint(toolbar, pop, anchorPoint);
+    } else {
+        __clearMdColorPopoverContextAnchor(toolbar, pop);
+        // 格式工具窗打开时处于浏览器顶层，普通定位的色盘会被整个压住；
+        // 转为悬浮模式锚定在格式工具窗上方，保证可见且可点击。
+        const formatPop = __getOpenFormatPopoverInToolbar(toolbar);
+        if (formatPop) __floatCanvasPopoverAboveFormat(pop, formatPop);
+    }
     updateCanvasPopoverState(true);
     // 监听外部点击关闭
     const onDoc = (e) => {
@@ -17352,6 +17487,7 @@ function closeMdColorPopover(toolbar) {
             pop.__removeOutsideListener = null;
         }
         pop.classList.remove('open');
+        __clearCanvasPopoverFloatAboveFormat(pop, toolbar);
         __clearMdColorPopoverContextAnchor(toolbar, pop);
         updateCanvasPopoverState(false);
     }
@@ -24443,20 +24579,13 @@ function __renderTempNodeImpl(section, options = {}) {
     const colorPopover = document.createElement('div');
     colorPopover.className = 'md-color-popover temp-color-popover';
     preventCanvasEventsPropagation(colorPopover);
-    const rgbPickerTitle = (typeof currentLang !== 'undefined' && currentLang === 'en') ? 'RGB Color Picker' : 'RGB颜色选择器';
-    const recentTitle = (typeof currentLang !== 'undefined' && currentLang === 'en') ? 'Previous color' : '上上次颜色';
+    const colorLang = typeof currentLang === 'string' && currentLang.startsWith('en') ? 'en' : 'zh';
+    const rgbPickerTitle = colorLang === 'en' ? 'RGB Color Picker' : 'RGB颜色选择器';
+    const recentTitle = colorLang === 'en' ? 'Previous color' : '上上次颜色';
     const chipRow = document.createElement('div');
     chipRow.className = 'temp-color-chip-row';
-    const lang = typeof currentLang !== 'undefined' ? currentLang : 'zh';
     chipRow.innerHTML = `
-        <span class="md-color-chip" data-action="md-color-custom" data-color="#888888" style="background:#888888" title="${lang === 'en' ? 'Gray' : '灰色'}"></span>
-        <span class="md-color-chip" data-action="md-color-custom" data-color="#66bbff" style="background:#66bbff" title="${lang === 'en' ? 'Default Blue' : '默认蓝色'}"></span>
-        <span class="md-color-chip" data-action="md-color-preset" data-color="1" style="background:#fb464c"></span>
-        <span class="md-color-chip" data-action="md-color-preset" data-color="2" style="background:#e9973f"></span>
-        <span class="md-color-chip" data-action="md-color-preset" data-color="3" style="background:#e0de71"></span>
-        <span class="md-color-chip" data-action="md-color-preset" data-color="4" style="background:#44cf6e"></span>
-        <span class="md-color-chip" data-action="md-color-preset" data-color="5" style="background:#53dfdd"></span>
-        <span class="md-color-chip" data-action="md-color-preset" data-color="6" style="background:#a882ff"></span>
+        ${TEMP_SECTION_COLOR_CHIPS[colorLang]}
         <span class="temp-color-divider" aria-hidden="true"></span>
         <span class="md-color-chip temp-color-current-chip" data-action="md-color-recent" title="${recentTitle}"></span>
         <button class="md-color-chip md-color-picker-btn temp-rainbow-btn" data-action="md-color-picker-toggle" title="${rgbPickerTitle}"></button>
@@ -24700,6 +24829,7 @@ function __renderTempNodeImpl(section, options = {}) {
         lockBtn.addEventListener('click', (event) => {
             event.preventDefault();
             event.stopPropagation();
+            if (!isTempColorFollowEnabled()) return;
             const wasLocked = __isTempSectionColorLocked(section);
             const nextLocked = !wasLocked;
             section.colorLocked = nextLocked;
@@ -24734,16 +24864,6 @@ function __renderTempNodeImpl(section, options = {}) {
             saveCanvasManifestOnly();
             closeColorPopover();
             return;
-        }
-
-        if (action === 'md-color-preset') {
-            const preset = String(btn.getAttribute('data-color') || '').trim();
-            const nextColor = presetToHex(preset) || getTempSectionDefaultColor(section);
-            updateTempSectionColor(section, nextColor);
-            propagateTempSectionColor(section, nextColor);
-            updateColorHistory(nextColor);
-            saveCanvasManifestOnly();
-            closeColorPopover();
         }
 
         if (action === 'md-color-custom') {
@@ -25742,13 +25862,6 @@ function calculateRelativeLuminance({ r, g, b }) {
     return 0.2126 * linearR + 0.7152 * linearG + 0.0722 * linearB;
 }
 
-function pickReadableTextColor(hex) {
-    const rgb = hexToRgb(hex);
-    if (!rgb) return '#0f172a';
-    const luminance = calculateRelativeLuminance(rgb);
-    return luminance > 0.38 ? '#0f172a' : '#ffffff';
-}
-
 function calculateHexContrastRatio(colorA, colorB) {
     const rgbA = hexToRgb(colorA);
     const rgbB = hexToRgb(colorB);
@@ -25768,13 +25881,51 @@ function pickHighestContrastTextColor(hex) {
     return darkContrast >= lightContrast ? darkText : lightText;
 }
 
-function buildAdaptivePalette(baseColor, preferLightening) {
+function findMaxAdjustmentWithinContrast(baseColor, foregroundColor, preferLightening, maxAmount, minContrast) {
     const adjust = preferLightening ? lightenHexColor : darkenHexColor;
-    const base = adjust(baseColor, preferLightening ? 0.38 : 0.22);
-    const hover = adjust(baseColor, preferLightening ? 0.5 : 0.32);
+    const meetsContrast = (amount) => calculateHexContrastRatio(adjust(baseColor, amount), foregroundColor) >= minContrast;
+    if (!meetsContrast(0)) return 0;
+    if (meetsContrast(maxAmount)) return maxAmount;
+
+    let low = 0;
+    let high = maxAmount;
+    for (let i = 0; i < 24; i += 1) {
+        const mid = (low + high) / 2;
+        if (meetsContrast(mid)) {
+            low = mid;
+        } else {
+            high = mid;
+        }
+    }
+    return low;
+}
+
+function buildAdaptivePalette(baseColor, preferLightening, foregroundColor = null) {
+    const adjust = preferLightening ? lightenHexColor : darkenHexColor;
+    let baseAmount = preferLightening ? 0.38 : 0.22;
+    let hoverAmount = preferLightening ? 0.5 : 0.32;
+    let mutedAmount = preferLightening ? 0.22 : 0.12;
+
+    if (foregroundColor) {
+        const maxHoverAmount = hoverAmount;
+        const contrastLimit = findMaxAdjustmentWithinContrast(
+            baseColor,
+            foregroundColor,
+            preferLightening,
+            maxHoverAmount,
+            3.1
+        );
+        const amountScale = Math.min(1, contrastLimit / maxHoverAmount);
+        baseAmount *= amountScale;
+        hoverAmount *= amountScale;
+        mutedAmount *= amountScale;
+    }
+
+    const base = adjust(baseColor, baseAmount);
+    const hover = adjust(baseColor, hoverAmount);
     const border = adjust(baseColor, preferLightening ? 0.58 : 0.45);
     const outline = adjust(baseColor, preferLightening ? 0.68 : 0.55);
-    const muted = adjust(baseColor, preferLightening ? 0.22 : 0.12);
+    const muted = adjust(baseColor, mutedAmount);
 
     const baseRgb = hexToRgb(baseColor) || { r: 37, g: 99, b: 235 };
     const shadowAlpha = preferLightening ? 0.24 : 0.3;
@@ -25786,32 +25937,45 @@ function buildAdaptivePalette(baseColor, preferLightening) {
         border,
         outline,
         subtle: muted,
-        icon: pickHighestContrastTextColor(base),
-        hoverIcon: pickHighestContrastTextColor(hover),
-        mutedIcon: pickHighestContrastTextColor(muted),
+        icon: foregroundColor || pickHighestContrastTextColor(base),
+        hoverIcon: foregroundColor || pickHighestContrastTextColor(hover),
+        mutedIcon: foregroundColor || pickHighestContrastTextColor(muted),
         shadow
     };
 }
 
-function createTempSectionPalettes(color) {
-    const normalizedValue = normalizeHexColor(color);
-    const fallbackColor = getTempSectionDefaultColor();
-    const normalizedColor = normalizedValue ? `#${normalizedValue}` : fallbackColor;
-    const sectionRgb = hexToRgb(normalizedColor) || hexToRgb(fallbackColor);
-    const sectionLuminance = sectionRgb ? calculateRelativeLuminance(sectionRgb) : 0.5;
-    const preferLightening = sectionLuminance < 0.45;
+// 同色栏目共用对比度计算结果，限制取色器连续调色时的缓存大小。
+const tempSectionPaletteCache = new Map();
+const TEMP_SECTION_PALETTE_CACHE_LIMIT = 32;
+// 删除按钮底色固定，按图标颜色共用配色。
+const sectionDangerPalettes = {
+    '#000000': buildAdaptivePalette('#ef4444', true, '#000000'),
+    '#0f172a': buildAdaptivePalette('#ef4444', true, '#0f172a'),
+    '#ffffff': buildAdaptivePalette('#ef4444', false, '#ffffff')
+};
 
-    return {
-        primary: buildAdaptivePalette(normalizedColor, preferLightening),
-        danger: buildAdaptivePalette('#ef4444', preferLightening)
-    };
+function getTempSectionPalettes(normalizedColor, section) {
+    const modes = CanvasState.appearanceSettings?.sectionTextModes || DEFAULT_CANVAS_APPEARANCE_SETTINGS.sectionTextModes;
+    const mode = modes.temp !== modes.specialTemp && __isSpecialTempSection(section)
+        ? modes.specialTemp : modes.temp;
+    const key = mode === 'auto' ? normalizedColor : mode + normalizedColor;
+    const cached = tempSectionPaletteCache.get(key);
+    if (cached) return cached;
+
+    const palettes = buildSectionPalettes(normalizedColor, mode);
+    if (tempSectionPaletteCache.size >= TEMP_SECTION_PALETTE_CACHE_LIMIT) {
+        tempSectionPaletteCache.delete(tempSectionPaletteCache.keys().next().value);
+    }
+    tempSectionPaletteCache.set(key, palettes);
+    return palettes;
 }
 
 function applyTempSectionColor(section, nodeElement, header, colorButton, colorInput) {
     const rawColor = section.color || getTempSectionDefaultColor(section);
     const normalizedValue = normalizeHexColor(rawColor);
     const safeColor = normalizedValue ? `#${normalizedValue}` : getTempSectionDefaultColor(section);
-    const palettes = createTempSectionPalettes(safeColor);
+    const palettes = getTempSectionPalettes(safeColor, section);
+    const { headerTextColor, textShadow } = palettes;
 
     if (nodeElement) {
         nodeElement.style.setProperty('--section-color', safeColor);
@@ -25820,13 +25984,11 @@ function applyTempSectionColor(section, nodeElement, header, colorButton, colorI
         header.style.setProperty('--section-color', safeColor);
     }
 
-    const headerTextColor = pickReadableTextColor(safeColor);
-    const isDarkText = headerTextColor === '#0f172a';
-    const badgeBg = isDarkText ? 'rgba(0, 0, 0, 0.08)' : 'rgba(255, 255, 255, 0.35)';
-    const badgeBorder = isDarkText ? 'rgba(0, 0, 0, 0.16)' : 'rgba(255, 255, 255, 0.5)';
-    const originBadgeBg = isDarkText ? 'rgba(0, 0, 0, 0.06)' : 'rgba(255, 255, 255, 0.2)';
-    const originBadgeBorder = isDarkText ? 'rgba(0, 0, 0, 0.12)' : 'rgba(255, 255, 255, 0.35)';
-    const textShadow = isDarkText ? 'none' : '0 1px 3px rgba(0, 0, 0, 0.4)';
+    const isDarkText = headerTextColor !== '#ffffff';
+    const badgeBg = isDarkText ? 'rgba(255, 255, 255, 0.22)' : 'rgba(0, 0, 0, 0.2)';
+    const badgeBorder = isDarkText ? 'rgba(15, 23, 42, 0.22)' : 'rgba(255, 255, 255, 0.32)';
+    const originBadgeBg = isDarkText ? 'rgba(255, 255, 255, 0.16)' : 'rgba(0, 0, 0, 0.14)';
+    const originBadgeBorder = isDarkText ? 'rgba(15, 23, 42, 0.16)' : 'rgba(255, 255, 255, 0.24)';
 
     const target = nodeElement || header;
     if (target) {
@@ -29846,27 +30008,6 @@ function setupCanvasEventListeners() {
         }, true);
     }
 
-    // Ctrl 按下/松开切换专属模式
-    document.addEventListener('keydown', (e) => {
-        const target = e.target;
-        const isTypingTarget = target && (
-            target.tagName === 'INPUT'
-            || target.tagName === 'TEXTAREA'
-            || target.isContentEditable
-            || (target.closest && target.closest('[contenteditable="true"]'))
-        );
-        if (isTypingTarget || CanvasState.isSpacePressed) return;
-        if (e.key === 'Control') {
-            setSectionCtrlModeActive(true);
-        }
-    });
-    document.addEventListener('keyup', (e) => {
-        if (e.key === 'Control') {
-            setSectionCtrlModeActive(false);
-        }
-    });
-    window.addEventListener('blur', () => setSectionCtrlModeActive(false));
-
     document.addEventListener('mousedown', __handleLowDetailSurfaceMouseDown, true);
     document.addEventListener('contextmenu', __handleLowDetailSurfaceContextMenu, true);
     document.addEventListener('mousedown', __handleCardGroupBlankAreaCtrlMouseDown, true);
@@ -29888,9 +30029,6 @@ function setupCanvasEventListeners() {
         if (CanvasState.dragState.dragSource !== 'temp-node' && CanvasState.dragState.dragSource !== 'permanent-section') {
             return;
         }
-
-        // 标记正在拖动/滚动
-        markScrolling();
 
         const handled = updateActiveDragPosition(e.clientX, e.clientY);
         if (handled) {
@@ -31479,8 +31617,6 @@ function __applyCanvasAppearanceRealtimeSync(rawValue) {
     if (!parsed || typeof parsed !== 'object') return;
 
     const normalized = normalizeCanvasAppearanceSettings(parsed);
-    CanvasState.appearanceSettings = normalized;
-
     try { applyCanvasAppearanceSettings(normalized, { applyPermanentSize: false }); } catch (_) { }
     try { applyTempSectionAutoSizeAll(); } catch (_) { }
     try {
@@ -36192,9 +36328,24 @@ function showCanvasPinPopover(anchorBtn, descriptor = {}) {
     pop.innerHTML = optionsHtml;
 
     preventCanvasEventsPropagation(pop);
+    // 弹层悬浮到 overlay 容器后不再处于工具栏 DOM 内，失去工具栏 mousedown 的
+    // 失焦保护；阻止默认行为避免点击选项时编辑器失焦退出编辑模式。
+    pop.addEventListener('mousedown', (e) => {
+        e.preventDefault();
+    }, true);
 
     const anchorPoint = descriptor.anchorPoint || null;
-    if (anchorPoint) {
+    // 空白卡片格式工具窗打开时处于浏览器顶层，普通定位的置顶弹层会被压住；
+    // 此时改为悬浮模式：overlay 容器 + 视口 fixed + 顶层，锚定在格式工具窗上方。
+    const anchorToolbar = (!anchorPoint && anchorBtn && anchorBtn.closest) ? anchorBtn.closest('.md-node-toolbar') : null;
+    const floatFormatPop = anchorToolbar ? anchorToolbar.querySelector('.md-format-popover.open') : null;
+    if (floatFormatPop) {
+        const overlay = (typeof getOverlayContainer === 'function' ? getOverlayContainer() : null) || document.body;
+        overlay.appendChild(pop);
+        pop.setAttribute('data-float-above-format', '1');
+        pop.__floatAnchorEl = floatFormatPop;
+        __positionCanvasFloatingPopoverAboveButton(pop, floatFormatPop);
+    } else if (anchorPoint) {
         const overlay = (typeof getOverlayContainer === 'function' ? getOverlayContainer() : null) || document.body;
         overlay.appendChild(pop);
         pop.classList.add('context-anchored');
@@ -36213,6 +36364,14 @@ function showCanvasPinPopover(anchorBtn, descriptor = {}) {
     // Reposition / boundary check
     const updatePosition = () => {
         if (!pop.isConnected) return;
+
+        if (pop.hasAttribute('data-float-above-format')) {
+            const floatAnchor = pop.__floatAnchorEl;
+            if (floatAnchor && floatAnchor.isConnected && floatAnchor.classList.contains('open')) {
+                __positionCanvasFloatingPopoverAboveButton(pop, floatAnchor);
+            }
+            return;
+        }
 
         if (anchorPoint) {
             pop.classList.add('context-anchored');
@@ -36342,6 +36501,7 @@ function showCanvasPinPopover(anchorBtn, descriptor = {}) {
             if (savedTitle) anchorBtn.setAttribute('title', savedTitle);
             if (savedTooltip) anchorBtn.setAttribute('data-tooltip', savedTooltip);
         }
+        try { __setCanvasPopoverTopLayer(pop, false); } catch (_) { }
         try { pop.remove(); } catch (_) { }
         document.removeEventListener('mousedown', onDocDown, true);
         document.removeEventListener('keydown', onDocKey, true);
@@ -39034,19 +39194,23 @@ function __getCanvasCardCountForInteractionPerf() {
     return tempCount + mdCount + permanentCount;
 }
 
-function __isCanvasHotInteractionActive(workspace = null) {
+function __canSimplifyCanvasForViewportMotion(workspace = null) {
     const ws = workspace || document.getElementById('canvasWorkspace');
-    return !!(ws && (
-        ws.classList.contains('is-zooming') ||
+    if (!ws) return false;
+    if (ws.classList.contains('is-zooming')) return true;
+
+    // 拖动栏目时滚轮可以辅助平移，保持其他卡片的阴影直到松手。
+    const drag = CanvasState.dragState;
+    if (drag?.isDragging && (drag.dragSource === 'temp-node' || drag.dragSource === 'permanent-section')) return false;
+    return !!(
         ws.classList.contains('is-scrolling') ||
         CanvasState.isPanning ||
         (CanvasState.inertiaState && CanvasState.inertiaState.isActive) ||
         (CanvasState.scrollState && (CanvasState.scrollState.vertical?.dragging || CanvasState.scrollState.horizontal?.dragging)) ||
         CanvasState.scrollbarReleaseTransition ||
         CanvasState.scrollbarTrackClickAnimation ||
-        (CanvasState.scrollbarAutoScrollState && CanvasState.scrollbarAutoScrollState.isActive) ||
-        (CanvasState.dragState && CanvasState.dragState.isDragging)
-    ));
+        (CanvasState.scrollbarAutoScrollState && CanvasState.scrollbarAutoScrollState.isActive)
+    );
 }
 
 function __getCanvasZoomPerformanceDisplayThreshold() {
@@ -39105,7 +39269,7 @@ function updateCanvasZoomPerformanceMode(options = {}) {
         return;
     }
 
-    const shouldActive = __isCanvasHotInteractionActive(workspace) && shouldUseCanvasZoomPerformanceMode();
+    const shouldActive = __canSimplifyCanvasForViewportMotion(workspace) && shouldUseCanvasZoomPerformanceMode();
     if (shouldActive) {
         setCanvasZoomPerformanceModeActive(true);
         return;
@@ -39124,7 +39288,7 @@ function updateCanvasZoomPerformanceMode(options = {}) {
     canvasZoomPerformanceModeRestoreTimer = setTimeout(() => {
         canvasZoomPerformanceModeRestoreTimer = null;
         const ws = document.getElementById('canvasWorkspace');
-        if (__isCanvasHotInteractionActive(ws) && shouldUseCanvasZoomPerformanceMode()) {
+        if (__canSimplifyCanvasForViewportMotion(ws) && shouldUseCanvasZoomPerformanceMode()) {
             updateCanvasZoomPerformanceMode({ deferOff: true });
             return;
         }
@@ -43441,32 +43605,26 @@ function markScrolling() {
 
     // 设置新的停止计时器
     scrollStopTimer = setTimeout(() => {
-        // 关键守卫：如果用户仍按住鼠标处于拖拽交互中，绝不提前结束滚动状态
-        const isDraggingScrollbar = CanvasState.scrollState &&
-            (CanvasState.scrollState.vertical?.dragging ||
-            CanvasState.scrollState.horizontal?.dragging ||
-            CanvasState.scrollState.activeDragAxis);
-        if (CanvasState.isPanning || isDraggingScrollbar || (CanvasState.dragState && CanvasState.dragState.isDragging) || winWheelPanPumpFrame) {
-            if (winWheelPanPumpFrame) {
-                scrollStopTimer = null;
-            }
-            return;
-        }
-
         scrollStopTimer = null;
-        isScrolling = false;
-        try {
-            const ws = document.getElementById('canvasWorkspace');
-            if (ws) ws.classList.remove('is-scrolling');
-        } catch (_) { }
         onScrollStop();
     }, SCROLL_STOP_DELAY);
 }
 
 // 性能优化：滚动停止后的处理
 function onScrollStop() {
+    const ws = document.getElementById('canvasWorkspace');
+    if (!CanvasState.dragState?.isDragging) ws?.classList.remove('is-node-dragging');
+
+    // 计时器可能先于松手到期。由最后结束的交互统一恢复命中测试，避免重复刷新。
+    const scroll = CanvasState.scrollState;
+    if (CanvasState.isPanning || CanvasState.dragState?.isDragging || winWheelPanPumpFrame ||
+        scroll?.vertical?.dragging || scroll?.horizontal?.dragging || scroll?.activeDragAxis) return;
+
+    if (scrollStopTimer) clearTimeout(scrollStopTimer);
+    scrollStopTimer = null;
+    isScrolling = false;
     try {
-        const ws = document.getElementById('canvasWorkspace');
+        ws?.classList.remove('is-scrolling');
         if (!ws || !ws.classList.contains('is-zooming')) {
             __canvasZoomGestureCacheActive = false;
             __invalidateCanvasZoomConfigCache();
@@ -43854,18 +44012,7 @@ function __startWinWheelPanPump() {
             winWheelPanPumpLastAt = 0;
             scheduleScrollUpdate();
             savePanOffsetThrottled();
-            const isDraggingScrollbar = CanvasState.scrollState &&
-                (CanvasState.scrollState.vertical?.dragging ||
-                CanvasState.scrollState.horizontal?.dragging ||
-                CanvasState.scrollState.activeDragAxis);
-            if (!scrollStopTimer && isScrolling && !CanvasState.isPanning && !isDraggingScrollbar && !(CanvasState.dragState && CanvasState.dragState.isDragging)) {
-                isScrolling = false;
-                try {
-                    const ws = document.getElementById('canvasWorkspace');
-                    if (ws) ws.classList.remove('is-scrolling');
-                } catch (_) { }
-                onScrollStop();
-            }
+            if (!scrollStopTimer && isScrolling) onScrollStop();
         }
     };
     winWheelPanPumpFrame = requestAnimationFrame(pump);
@@ -43960,6 +44107,8 @@ function startEdgeAutoScroll(targetVelocityX, targetVelocityY) {
     CanvasState.autoScrollState.velocityX = targetVelocityX * 0.5;
     CanvasState.autoScrollState.velocityY = targetVelocityY * 0.5;
     CanvasState.autoScrollState.isActive = true;
+    // 视口开始移动后再恢复新进入画面的卡片，普通拖动无需逐帧扫描。
+    if (CanvasState.dragState.isDragging) __ensureCanvasInteractionRecoveryLoop();
     runEdgeAutoScroll();
 }
 
@@ -47940,7 +48089,7 @@ function __recoverMaximizedNodeInteraction() {
     CanvasState.isSpacePressed = false;
     CanvasState.isCtrlPressed = false;
     CanvasState.isPanning = false;
-    workspace.classList.remove('space-pressed', 'ctrl-pressed', 'panning', 'is-scrolling');
+    workspace.classList.remove('space-pressed', 'ctrl-pressed', 'panning', 'is-scrolling', 'is-node-dragging');
     if (scrollStopTimer) clearTimeout(scrollStopTimer);
     scrollStopTimer = null;
     isScrolling = false;
@@ -49227,28 +49376,26 @@ function adjustDragReferenceForPan(panDeltaX, panDeltaY, clientX, clientY) {
 
     CanvasState.dragState.dragStartX += panDeltaX;
     CanvasState.dragState.dragStartY += panDeltaY;
-    CanvasState.dragState.hasMoved = true;
-
-    updateActiveDragPosition(clientX, clientY);
+    updateActiveDragPosition(clientX, clientY, true);
 }
 
-function updateActiveDragPosition(clientX, clientY) {
-    if (!CanvasState.dragState.isDragging || !CanvasState.dragState.draggedElement) {
-        return false;
+function updateActiveDragPosition(clientX, clientY, fromPan = false) {
+    const drag = CanvasState.dragState;
+    if (!drag.isDragging || !drag.draggedElement) return false;
+    if (drag.dragSource !== 'temp-node' && drag.dragSource !== 'permanent-section') return false;
+
+    drag.lastClientX = clientX;
+    drag.lastClientY = clientY;
+
+    // 首次实际移动时屏蔽下层悬停，不进入全画布滚动模式。
+    if (!drag.hasMoved && (fromPan || Math.abs(clientX - drag.dragStartX) > 1 || Math.abs(clientY - drag.dragStartY) > 1)) {
+        drag.hasMoved = true;
+        document.getElementById('canvasWorkspace')?.classList.add('is-node-dragging');
     }
 
-    CanvasState.dragState.lastClientX = clientX;
-    CanvasState.dragState.lastClientY = clientY;
-
-    if (CanvasState.dragState.dragSource === 'temp-node') {
-        return applyTempNodeDragPosition(clientX, clientY);
-    }
-
-    if (CanvasState.dragState.dragSource === 'permanent-section') {
-        return applyPermanentSectionDragPosition(clientX, clientY);
-    }
-
-    return false;
+    return drag.dragSource === 'temp-node'
+        ? applyTempNodeDragPosition(clientX, clientY)
+        : applyPermanentSectionDragPosition(clientX, clientY);
 }
 
 function getActiveDraggedCanvasNodeData(nodeId) {
@@ -49281,12 +49428,6 @@ function applyTempNodeDragPosition(clientX, clientY) {
     const zoom = (CanvasState.zoom || 1);
     const scaledDeltaX = deltaX / zoom;
     const scaledDeltaY = deltaY / zoom;
-
-    if (!CanvasState.dragState.hasMoved) {
-        if (Math.abs(deltaX) > 1 || Math.abs(deltaY) > 1) {
-            CanvasState.dragState.hasMoved = true;
-        }
-    }
 
     let newX = CanvasState.dragState.nodeStartX + scaledDeltaX;
     let newY = CanvasState.dragState.nodeStartY + scaledDeltaY;
@@ -49368,11 +49509,6 @@ function applyPermanentSectionDragPosition(clientX, clientY) {
         );
         displayDeltaX = snappedPosition.x - CanvasState.dragState.nodeStartX;
         displayDeltaY = snappedPosition.y - CanvasState.dragState.nodeStartY;
-    }
-    if (!CanvasState.dragState.hasMoved) {
-        if (Math.abs(deltaX) > 1 || Math.abs(deltaY) > 1) {
-            CanvasState.dragState.hasMoved = true;
-        }
     }
 
     element.style.transform = `translate(${displayDeltaX}px, ${displayDeltaY}px)`;
@@ -50024,7 +50160,7 @@ function resetCanvasCtrlState() {
     }
     const workspace = document.getElementById('canvasWorkspace');
     if (workspace) {
-        workspace.classList.remove('space-pressed', 'ctrl-pressed', 'panning');
+        workspace.classList.remove('space-pressed', 'ctrl-pressed', 'panning', 'is-node-dragging');
     }
     setSectionCtrlModeActive(false);
     ;
@@ -50239,6 +50375,9 @@ function openCanvasAppearanceSettingsModal() {
     );
 
     __setAppearanceRadioGroup(modal, 'appearance-temp-size-mode', sizes.temp.mode || 'manual');
+    __setAppearanceRadioGroup(modal, 'appearance-permanent-text-mode', settings.sectionTextModes.permanent);
+    __setAppearanceRadioGroup(modal, 'appearance-temp-text-mode', settings.sectionTextModes.temp);
+    __setAppearanceRadioGroup(modal, 'appearance-special-temp-text-mode', settings.sectionTextModes.specialTemp);
     __setAppearanceRadioGroup(modal, 'appearance-special-temp-size-mode', (sizes.specialTemp || DEFAULT_CANVAS_APPEARANCE_SETTINGS.sizes.specialTemp).mode || 'manual');
 
     const tempW = modal.querySelector('#appearanceTempWidth');
@@ -50467,6 +50606,11 @@ function saveCanvasAppearanceSettings(options = {}) {
             cardGroup: (modal.querySelector('#appearanceColorCardGroup') || {}).value,
             edge: (modal.querySelector('#appearanceColorEdge') || {}).value
         },
+        sectionTextModes: {
+            permanent: __getAppearanceRadioValue(modal, 'appearance-permanent-text-mode', 'auto'),
+            temp: __getAppearanceRadioValue(modal, 'appearance-temp-text-mode', 'auto'),
+            specialTemp: __getAppearanceRadioValue(modal, 'appearance-special-temp-text-mode', 'auto')
+        },
         names: {
             temp: {
                 mode: (modal.querySelector('#appearanceTempNameMode') || {}).value
@@ -50478,7 +50622,6 @@ function saveCanvasAppearanceSettings(options = {}) {
     };
 
     const normalized = normalizeCanvasAppearanceSettings(settingsInput);
-    CanvasState.appearanceSettings = normalized;
     try {
         saveSharedState(CANVAS_APPEARANCE_SETTINGS_KEY, normalized);
     } catch (_) { }
@@ -50546,6 +50689,45 @@ function createCanvasAppearanceSettingsModal() {
     const lang = typeof currentLang !== 'undefined' ? currentLang : 'zh_CN';
     const isEn = lang === 'en' || lang === 'en_US' || lang === 'en-GB' || String(lang).toLowerCase().startsWith('en');
 
+    const textModeRow = (type) => {
+        const label = isEn ? 'Text color' : '文字颜色';
+        const help = isEn ? 'About text color' : '文字颜色说明';
+        const options = [['auto', isEn ? 'Auto' : '自动'], ['white', isEn ? 'White' : '白字'], ['black', isEn ? 'Black' : '黑字']];
+        return `
+            <div class="appearance-text-row">
+                <div class="appearance-row-label appearance-row-label-inline">
+                    <span id="appearance-${type}-text-label">${label}</span>
+                    <button type="button" class="perf-help-btn" aria-controls="appearance-${type}-text-help" aria-label="${help}" title="${help}">
+                        <i class="fas fa-question-circle" aria-hidden="true"></i>
+                    </button>
+                </div>
+                <div class="appearance-text-mode" role="radiogroup" aria-labelledby="appearance-${type}-text-label">
+                    ${options.map(([value, title]) => `
+                        <label class="appearance-radio">
+                            <input type="radio" name="appearance-${type}-text-mode" value="${value}">
+                            <span>${title}</span>
+                        </label>`).join('')}
+                </div>
+            </div>`;
+    };
+    const colorLang = isEn ? 'en' : 'zh';
+    const sectionChipsHtml = buildSectionColorChips(colorLang, true);
+    const whiteNames = [];
+    const blackNames = [];
+    for (const color of SECTION_COLOR_PRESETS) {
+        const names = pickHighestContrastTextColor(color.hex) === '#ffffff' ? whiteNames : blackNames;
+        names.push(color[colorLang]);
+    }
+    const textModeHelp = (type, scope) => `
+        <div class="perf-help-popover" id="appearance-${type}-text-help">
+            <div class="perf-help-popover-content">
+                ${scope}<br>
+                ${isEn
+                    ? `<b>Auto (default)</b><br>White text on ${whiteNames.join(', ')}.<br>Black text on ${blackNames.join(', ')}.<br>Custom colors use the text color with higher contrast.`
+                    : `<b>自动（默认）</b><br>白字用于${whiteNames.join('、')}。<br>黑字用于${blackNames.join('、')}。<br>自定义底色会自动选用对比度更高的字色。`}
+            </div>
+        </div>`;
+
     const chipsHtml = `
         <span class="md-color-chip appearance-color-chip" data-color="#888888" style="background:#888888" title="${isEn ? 'Gray' : '灰色'}"></span>
         <span class="md-color-chip appearance-color-chip" data-color="#66bbff" style="background:#66bbff" title="${isEn ? 'Default Blue' : '默认蓝色'}"></span>
@@ -50590,11 +50772,12 @@ function createCanvasAppearanceSettingsModal() {
                             <div class="appearance-row-label">${isEn ? 'Default color' : '默认颜色'}</div>
                             <div class="appearance-row-content">
                                 <div class="appearance-color-row" data-color-target="permanent">
-                                    <div class="appearance-color-chips">${chipsHtml}</div>
+                                    <div class="appearance-color-chips">${sectionChipsHtml}</div>
                                     <span class="appearance-color-value" id="appearanceColorPermanentValue">#10b981</span>
                                     <input type="color" id="appearanceColorPermanent" class="appearance-color-input" data-color-target="permanent">
                                 </div>
                             </div>
+                            ${textModeRow('permanent')}
                         </div>
                         <div class="appearance-row">
                             <div class="appearance-row-label">${isEn ? 'Card fullscreen zoom ratio (main)' : '卡片全屏缩放比例（主栏目）'}</div>
@@ -50665,18 +50848,19 @@ function createCanvasAppearanceSettingsModal() {
                         </div>
                         <div class="appearance-row">
                             <div class="appearance-row-label appearance-row-label-inline">
-                                <span>${isEn ? 'Regular color' : '常规颜色'}</span>
+                                <span>${isEn ? 'Default color' : '默认颜色'}</span>
                                 <button class="perf-help-btn" id="appearanceTempColorHelpBtn" title="${isEn ? 'View help' : '查看说明'}">
                                     <i class="fas fa-question-circle"></i>
                                 </button>
                             </div>
                             <div class="appearance-row-content">
                                 <div class="appearance-color-row" data-color-target="temp">
-                                    <div class="appearance-color-chips">${chipsHtml}</div>
+                                    <div class="appearance-color-chips">${sectionChipsHtml}</div>
                                     <span class="appearance-color-value" id="appearanceColorTempValue">#2563eb</span>
                                     <input type="color" id="appearanceColorTemp" class="appearance-color-input" data-color-target="temp">
                                 </div>
                             </div>
+                            ${textModeRow('temp')}
                         </div>
                         <div class="appearance-row">
                             <div class="appearance-row-label">${isEn ? 'Regular naming' : '常规命名'}</div>
@@ -50700,7 +50884,7 @@ function createCanvasAppearanceSettingsModal() {
                             </div>
                         </div>
 
-                        <div style="height: 1px; background: var(--border-color); opacity: 0.3; margin: 12px 0;"></div>
+                        <div class="appearance-section-divider"></div>
 
                         <!-- 特殊临时栏目 -->
                         <div class="appearance-row">
@@ -50733,11 +50917,12 @@ function createCanvasAppearanceSettingsModal() {
                             <div class="appearance-row-label">${isEn ? 'Special color' : '特殊临时栏目颜色'}</div>
                             <div class="appearance-row-content">
                                 <div class="appearance-color-row" data-color-target="special-temp">
-                                    <div class="appearance-color-chips">${chipsHtml}</div>
+                                    <div class="appearance-color-chips">${sectionChipsHtml}</div>
                                     <span class="appearance-color-value" id="appearanceColorSpecialTempValue">#e9973f</span>
                                     <input type="color" id="appearanceColorSpecialTemp" class="appearance-color-input" data-color-target="special-temp">
                                 </div>
                             </div>
+                            ${textModeRow('special-temp')}
                         </div>
                         <div class="appearance-row">
                             <div class="appearance-row-label">${isEn ? 'Special card fullscreen zoom ratio' : '特殊卡片全屏缩放比例'}</div>
@@ -50752,7 +50937,7 @@ function createCanvasAppearanceSettingsModal() {
                             </div>
                         </div>
 
-                        <div style="height: 1px; background: var(--border-color); opacity: 0.3; margin: 12px 0;"></div>
+                        <div class="appearance-section-divider"></div>
 
                         <!-- 颜色跟随与分裂行为 -->
                         <div class="appearance-row">
@@ -51053,7 +51238,7 @@ function createCanvasAppearanceSettingsModal() {
                             <div class="appearance-row-label">${isEn ? 'Grid point spacing' : '网格点间距'}</div>
                             <div class="appearance-row-content appearance-row-content-inline">
                                 <div class="appearance-size-inputs">
-                                    <button type="button" class="other-default-jump-btn" id="otherGridPointSpacingReset" title="${isEn ? 'Restore default (100px)' : '还原默认值（100px）'}" aria-label="${isEn ? 'Restore default grid point spacing' : '还原默认网格点间距'}">
+                                    <button type="button" class="other-default-jump-btn" id="otherGridPointSpacingReset" title="${isEn ? `Restore default (${CANVAS_GRID_POINT_SPACING_DEFAULT}px)` : `还原默认值（${CANVAS_GRID_POINT_SPACING_DEFAULT}px）`}" aria-label="${isEn ? 'Restore default grid point spacing' : '还原默认网格点间距'}">
                                         <i class="fas fa-undo"></i>
                                     </button>
                                     <input type="number" id="otherGridPointSpacing" min="${CANVAS_GRID_POINT_SPACING_MIN}" max="${CANVAS_GRID_POINT_SPACING_MAX}" step="10">
@@ -51062,7 +51247,7 @@ function createCanvasAppearanceSettingsModal() {
                             </div>
                         </div>
 
-                        <div style="height: 1px; background: var(--border-color); opacity: 0.3; margin: 12px 0;"></div>
+                        <div class="appearance-section-divider"></div>
 
                         <!-- 目录栏 (侧边栏) -->
                         <div class="appearance-row">
@@ -51118,7 +51303,7 @@ function createCanvasAppearanceSettingsModal() {
                             </div>
                         </div>
 
-                        <div style="height: 1px; background: var(--border-color); opacity: 0.3; margin: 12px 0;"></div>
+                        <div class="appearance-section-divider"></div>
 
                         <!-- 搜索面板默认尺寸 -->
                         <div class="appearance-row" id="otherSearchPanelTableSizeRow">
@@ -51217,25 +51402,34 @@ function createCanvasAppearanceSettingsModal() {
             : '<b>特殊临时栏目</b>：拖入 / 搜索 / 批量 / 添加 / 导入 / 粘贴 / 任意来源（扩展）。<br><b>提示</b>：数量很多时不建议使用自适应。'}
             </div>
         </div>
+        ${textModeHelp('permanent', isEn
+            ? 'Applies to the number, title and button icons on the permanent column and its copies.'
+            : '适用于永久栏目及其副本的序号、标题和按钮图标。')}
+        ${textModeHelp('temp', isEn
+            ? 'Applies to the number, title and button icons on regular temporary columns.'
+            : '适用于普通临时栏目的序号、标题和按钮图标。')}
+        ${textModeHelp('special-temp', isEn
+            ? 'Applies to the number, title and button icons on special temporary columns.'
+            : '适用于特殊临时栏目的序号、标题和按钮图标。')}
         <div class="perf-help-popover" id="appearanceTempColorHelpPopover">
             <div class="perf-help-popover-content">
                 ${isEn
-            ? '<b>Note</b>: "Temp color follow" below is enabled by default. When it is enabled, temporary sections split from a permanent section prefer the parent/permanent-section color. This default color is mainly used when there is no parent color source, color follow is disabled, or the section is locked.'
-            : '<b>注意</b>：下方「临时栏目颜色跟随」默认开启。开启时，从永久栏目分裂出来的临时栏目会优先使用父级 / 永久栏目颜色；这里的默认色主要用于没有父级颜色来源、颜色跟随关闭，或栏目被锁住时。'}
+            ? 'Splitting from a permanent column or its copy uses this default. With color following off, regular temporary columns also split using this color. Special temporary columns use their own default.'
+            : '从永久栏目及其副本分裂时使用此默认颜色。关闭颜色跟随后，从普通临时栏目分裂也使用此颜色，特殊临时栏目使用自己的默认颜色。'}
             </div>
         </div>
         <div class="perf-help-popover" id="otherTempColorHelpPopover">
             <div class="perf-help-popover-content">
                 ${isEn
-            ? '<b>Global switch</b>: one-tap unify all temp section locks. On = unlock all. Off = lock all. Manual locks take over until you flip global again.<br><b>Lock</b>: stop color following. <b>Unlock</b>: resume following.<br>Inheritance works like a chain: an unlocked chain passes color down, any lock breaks the chain below.<br><b>Split rule</b>: new splits always inherit the parent\'s current color at the moment of creation (regardless of whether the parent is locked). Subsequent color following is determined by the "Auto-lock after inheriting color during split" setting.<br>Parent = the immediate upper level in the sequence. Example: A-1 is parent of A-1-1; A-1-1 is parent of A-1-1-1.<br><b>Special temp sections</b> (Drop / Search / Batch / Add / Import / Paste / Any source extension) now use their own default color in Appearance.'
-            : '<b>全局开关</b>：一键统一所有临时栏目的锁。开=全解锁；关=全锁住。之后由单个锁控制，除非再次拨动全局。<br><b>锁住</b>：停止颜色跟随；<b>解锁</b>：恢复跟随。<br><span class="temp-color-chain-key">继承像链条一样：<br>解锁会往下传，任何一处锁住都会在此处断链。</span><br><b>分裂规则</b>：新分裂的临时栏目总是继承产生时的父级当前颜色（无论父级是否被锁定）。后续颜色跟随取决于「分裂继承颜色后自动上锁」设置。<br>父级=序号中直接上一层，例如 A-1 是 A-1-1 的父级；A-1-1 是 A-1-1-1 的父级。<br><b>特殊临时栏目</b>（拖入 / 搜索 / 批量 / 添加 / 导入 / 粘贴 / 任意来源（扩展））现在使用外观中的独立默认颜色。'}
+            ? '<b>Off</b> — New splits use the regular or special default color. Existing columns keep their colors and stop following.<br><b>On</b> — New splits from temporary columns inherit their parent’s current color. Unlocked columns follow later changes. Turning this on unlocks existing columns without recoloring them.'
+            : '<b>关闭</b>后，普通和特殊临时栏目分裂时各用自己的默认颜色，已有栏目保留原色并停止跟随。<br><b>开启</b>后，从临时栏目分裂会继承父栏目当前颜色。已有栏目会统一解锁，颜色不变。后续改色沿未上锁的分支传递。'}
             </div>
         </div>
         <div class="perf-help-popover" id="otherTempColorAutoLockHelpPopover">
             <div class="perf-help-popover-content">
                 ${isEn
-            ? '<b>Auto-lock after inheriting color during split</b>: When a temporary section is newly created, it automatically locks so that its color will not follow further color changes of the parent bookmark, keeping the initial color.'
-            : '<b>分裂继承颜色后自动上锁</b>：当新建临时栏目时，自动将其锁住。这样该栏目只会继承产生时的初始颜色，后续父级书签颜色变化时，该栏目不会再跟随变化。'}
+            ? 'New splits inherit the parent color. Turn this on to lock that color, or off to follow later changes. Existing locks stay unchanged.'
+            : '从临时栏目分裂时，先继承父栏目当前颜色。开启后，新栏目随即上锁，保留该颜色。关闭后，新栏目继续跟随父栏目改色。已有栏目的锁定状态不变。'}
             </div>
         </div>
         <div class="perf-help-popover" id="otherMenuDefaultColorSyncHelpPopover">
@@ -51262,8 +51456,8 @@ function createCanvasAppearanceSettingsModal() {
         <div class="perf-help-popover" id="otherTempColorUnlockHelpPopover">
             <div class="perf-help-popover-content">
                 ${isEn
-            ? 'When enabled, unlocking immediately syncs to the parent color. Child items under the current section will follow only if they are unlocked; any locked node in between breaks the chain.'
-            : '开启时，解锁会立即同步父栏目颜色。当前栏目下的子栏目只有在解锁状态才会跟随；中间层若有锁住，会被阻断。'}
+            ? 'When you unlock a column, immediately copy the color of its unlocked parent. If off, only future color changes are followed.'
+            : '开启后，单独解锁栏目时，若父栏目也已解锁，立即同步父色。关闭后，只跟随后续改色。'}
             </div>
         </div>
         <div class="perf-help-popover" id="otherSearchPanelHeightHelpPopover">
@@ -51340,7 +51534,8 @@ function createCanvasAppearanceSettingsModal() {
             left = rect.left - popW - 8;
             if (left < 8) left = Math.max(8, window.innerWidth - popW - 8);
         }
-        popover.style.top = rect.top + 'px';
+        const top = Math.max(8, Math.min(rect.top, window.innerHeight - popover.offsetHeight - 8));
+        popover.style.top = top + 'px';
         popover.style.left = left + 'px';
         popover.classList.add('show');
     };
@@ -51361,6 +51556,11 @@ function createCanvasAppearanceSettingsModal() {
     bindClickHelpPopover(specialTempHelpBtn, specialTempHelpPopover);
     bindClickHelpPopover(otherGridSnapHelpBtn, otherGridSnapHelpPopover);
     bindClickHelpPopover(tempColorHelpBtn, tempColorHelpPopover);
+    modal.querySelectorAll('.appearance-text-mode').forEach(group => {
+        group.addEventListener('change', scheduleAppearanceSave);
+        const btn = group.closest('.appearance-text-row').querySelector('.perf-help-btn');
+        bindClickHelpPopover(btn, modal.querySelector('#' + btn.getAttribute('aria-controls')));
+    });
     const appearanceFsPermanentCopyHelpBtn = modal.querySelector('#appearanceFsPermanentCopyHelpBtn');
     const appearanceFsPermanentCopyHelpPopover = modal.querySelector('#appearanceFsPermanentCopyHelpPopover');
     bindClickHelpPopover(appearanceFsPermanentCopyHelpBtn, appearanceFsPermanentCopyHelpPopover);
@@ -51783,17 +51983,8 @@ function createCanvasAppearanceSettingsModal() {
     }
 
     if (otherColorFollowToggle) {
-        const applyGlobalToggle = (enabled) => {
-            __updateOtherTempColorFollowLock(modal, enabled);
-            __applyGlobalTempColorFollowSetting(enabled);
-            const settings = getCanvasOtherSettings();
-            if (settings) {
-                settings.tempColorFollow = !!enabled;
-                try { saveSharedState(CANVAS_OTHER_SETTINGS_KEY, settings); } catch (_) { }
-            }
-        };
         otherColorFollowToggle.addEventListener('change', () => {
-            applyGlobalToggle(!!otherColorFollowToggle.checked);
+            __setTempColorFollowEnabled(modal, !!otherColorFollowToggle.checked);
             scheduleOtherSave();
         });
     }
@@ -53985,17 +54176,8 @@ function createCanvasOtherSettingsModal() {
         });
     }
     if (colorFollowToggle) {
-        const applyGlobalToggle = (enabled) => {
-            __updateOtherTempColorFollowLock(modal, enabled);
-            __applyGlobalTempColorFollowSetting(enabled);
-            const settings = getCanvasOtherSettings();
-            if (settings) {
-                settings.tempColorFollow = !!enabled;
-                try { saveSharedState(CANVAS_OTHER_SETTINGS_KEY, settings); } catch (_) { }
-            }
-        };
         colorFollowToggle.addEventListener('change', () => {
-            applyGlobalToggle(!!colorFollowToggle.checked);
+            __setTempColorFollowEnabled(modal, !!colorFollowToggle.checked);
             scheduleOtherSave();
         });
     }

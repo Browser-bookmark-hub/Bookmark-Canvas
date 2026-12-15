@@ -756,6 +756,7 @@ test('standalone copy export keeps its own BCS description, actual slot and full
 
 function installLineageFunctions(h) {
   Object.assign(h.c, {
+    isTempColorFollowEnabled: () => true,
     getTempSectionLabel: section => section.label || '',
     __isTempSectionManuallyLocked: section => !!section.colorLocked,
     __isTempSectionColorLocked: section => !!section.colorLocked,
