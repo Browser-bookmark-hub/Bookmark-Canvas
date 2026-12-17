@@ -9195,7 +9195,7 @@ function showGridGroupPopover(targetBtn, groupId) {
             const remain = targetItems.length - popoverVisibleLimit;
             listHtml += `
                 <div class="canvas-grid-group-popover-load-more" style="padding:10px 12px; text-align:center; border-top:1px dashed var(--border-color); margin-top:6px;">
-                    <button class="canvas-grid-group-popover-load-more-btn" type="button" style="background:var(--bg-secondary); border:1px solid var(--border-color); border-radius:6px; padding:5px 14px; font-size:11px; color:var(--text-secondary); cursor:pointer; font-weight:500; display:inline-flex; align-items:center; gap:6px;">
+                    <button class="canvas-grid-group-popover-load-more-btn" type="button">
                         <i class="fas fa-chevron-down" style="font-size:10px;"></i>
                         <span>${isZh ? `加载更多（剩余 ${remain} 项）` : `Load more (${remain} remaining)`}</span>
                     </button>
@@ -12868,13 +12868,9 @@ function updateSearchAreaIndicatorUI() {
     if (searchUiState.areaSearchScope) {
         const isEn = getCurrentLangSafe() === 'en';
         const scopeLabel = String(searchUiState.areaSearchScope.label || '').trim();
-        const shortLabel = scopeLabel.length > 24 ? `${scopeLabel.slice(0, 23)}…` : scopeLabel;
-        const labelText = shortLabel
-            ? `${isEn ? 'Area' : '区域'}: ${shortLabel}`
-            : (isEn ? 'Area' : '区域');
         const labelEl = indicator.querySelector('.search-area-indicator-label');
         if (labelEl) {
-            labelEl.textContent = labelText;
+            labelEl.textContent = isEn ? 'Area' : '区域';
             labelEl.title = scopeLabel;
         }
         indicator.style.display = 'inline-flex';
@@ -29344,7 +29340,7 @@ function renderCanvasSearchResults(results, options = {}) {
                     : `Show ${remain} more`;
                 childRowsHtml += `
                     <div class="canvas-bookmark-group-load-more-row" style="padding: 6px 12px; display: flex; justify-content: center;">
-                        <button type="button" class="canvas-bookmark-group-load-more-btn" data-bookmark-group-id="${escapeHtml(groupId)}" style="border:1px solid var(--border-color); background:var(--bg-secondary); color:var(--text-secondary); padding:4px 10px; border-radius:6px; font-size:11px; font-weight:600; cursor:pointer; display:flex; align-items:center; gap:4px;">
+                        <button type="button" class="canvas-bookmark-group-load-more-btn" data-bookmark-group-id="${escapeHtml(groupId)}">
                             <i class="fas fa-chevron-down" style="font-size:9px;"></i>
                             <span>${escapeHtml(loadMoreLabel)}</span>
                         </button>
@@ -30432,7 +30428,7 @@ function renderCanvasSearchResults(results, options = {}) {
 
             case 'domain-group-more': {
                 indexLabel = `<span class="search-child-dot" style="display:inline-flex; align-items:center; justify-content:center; width:16px; height:16px;"><i class="fas fa-chevron-down" style="font-size:10px; color:var(--text-muted);"></i></span>`;
-                title = `<button class="canvas-domain-group-load-more-btn" type="button" data-domain="${escapeHtml(item.domain)}" style="background:none; border:none; padding:0; color:var(--accent-color, #0ea5e9); cursor:pointer; font-size:12px; font-weight:500; display:inline-flex; align-items:center; gap:6px;">
+                title = `<button class="canvas-domain-group-load-more-btn" type="button" data-domain="${escapeHtml(item.domain)}">
                     <span>${escapeHtml(item.title)}</span>
                 </button>`;
                 badge = '';

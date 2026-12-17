@@ -1,0 +1,152 @@
+<svg xmlns="http://www.w3.org/2000/svg">
+    <!-- Theme preferences -->
+    <symbol id="light" viewBox="0 0 24 24">
+        <path stroke="#e99a0e" stroke-width="2.4" stroke-linecap="round"
+            d="M12 1.6v2M12 20.4v2M1.6 12h2M20.4 12h2M4.6 4.6 6 6m12 12 1.4 1.4m0-14.8L18 6M6 18l-1.4 1.4"/>
+        <circle cx="12" cy="12" r="5.6" fill="#ffcf38" stroke="#e89409" stroke-width="1.5"/>
+        <path d="M9 11a3.5 3.5 0 0 1 2-2" stroke="#fff2a9" stroke-width="1.7" stroke-linecap="round"/>
+    </symbol>
+    <symbol id="dark" viewBox="0 0 24 24">
+        <path fill="#95d5ff" stroke="#539cdd" stroke-width="1.5" stroke-linejoin="round"
+            d="M10.4 2.5A9.7 9.7 0 1 0 21.5 14 8.5 8.5 0 0 1 10.4 2.5Z"/>
+        <path fill="#71b9ff" d="m17 1.6 1.3 3.6L22 6.5l-3.7 1.3-1.3 3.7-1.3-3.7L12 6.5l3.7-1.3Z"/>
+    </symbol>
+    <symbol id="system" viewBox="0 0 24 24">
+        <rect x="1.7" y="3.5" width="20.6" height="14" rx="2.6" fill="#344158" stroke="currentColor" stroke-width="1.8"/>
+        <path fill="#ffe38a" d="M4 6h12L9 15H4Z"/>
+        <path fill="#9cdaff" d="m17 8 1 2.5 2.4 1-2.4 1-1 2.5-1-2.5-2.4-1 2.4-1Z"/>
+        <path d="M12 18v3m-4 0h8" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>
+    </symbol>
+
+    <!-- Settings menu -->
+    <symbol id="tracking" viewBox="0 0 24 24">
+        <rect x="3" y="11" width="4.6" height="8" rx="1.2" fill="#42bda0"/>
+        <rect x="9.7" y="4" width="4.6" height="15" rx="1.2" fill="#638cec"/>
+        <rect x="16.4" y="8" width="4.6" height="11" rx="1.2" fill="#edaa3a"/>
+        <path d="M2 21h20" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+    </symbol>
+    <symbol id="sync" viewBox="0 0 24 24">
+        <g fill="none" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round">
+            <path stroke="#598ae6" d="M3 10a9.2 9.2 0 0 1 16.8-2.6L21 9m0-5v5h-5"/>
+            <path stroke="#18ad91" d="M21 14a9.2 9.2 0 0 1-16.8 2.6L3 15m0 5v-5h5"/>
+        </g>
+    </symbol>
+    <symbol id="camera" viewBox="0 0 24 24">
+        <path d="M2 8q0-2 2-2h3l2-3h6l2 3h3q2 0 2 2v10q0 2-2 2H4q-2 0-2-2Z" fill="#536278" stroke="currentColor" stroke-width="1.6"/>
+        <circle cx="12" cy="13" r="4.6" fill="#499fc5" stroke="#effaff" stroke-width="1.7"/>
+        <circle cx="11" cy="12" r="1.4" fill="#c9f8fe"/>
+        <circle cx="19" cy="9" r="1.3" fill="#ffbd49"/>
+    </symbol>
+    <symbol id="fullscreen" viewBox="0 0 24 24">
+        <path d="M3 8V3h5m8 0h5v5m0 8v5h-5m-8 0H3v-5" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+        <rect x="6.4" y="8" width="11.2" height="8" rx="1.5" fill="#4cbba6"/>
+    </symbol>
+    <symbol id="tools" viewBox="0 0 24 24">
+        <path d="M10 10 3.4 16.6a2.8 2.8 0 0 0 4 4L14 14a6.2 6.2 0 0 0 7.4-7.5l-4.1 4-3.8-3.8 4-4.1A6.2 6.2 0 0 0 10 10Z"
+            fill="#a6b8cd" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>
+        <path stroke="#de892d" stroke-width="3.8" stroke-linecap="round" d="m6 18 4.4-4.4"/>
+    </symbol>
+    <symbol id="layout" viewBox="0 0 24 24">
+        <rect x="1.8" y="3.6" width="20.4" height="16.8" rx="2.5" fill="#e0e9f2" stroke="currentColor" stroke-width="1.8"/>
+        <path d="M3 5h18v3H3Z" fill="#788da6"/>
+        <path d="M14 9h6.9v10H14Z" fill="#21b39c"/>
+        <path d="M5.5 12H11m-5.5 3h3" stroke="#758aa2" stroke-width="1.6" stroke-linecap="round"/>
+    </symbol>
+    <symbol id="pages" viewBox="0 0 24 24">
+        <path d="M6 17H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h12q2 0 2 2v2" fill="#8eb7f1" stroke="currentColor" stroke-width="1.6"/>
+        <rect x="6" y="7" width="16" height="14" rx="2" fill="#f5f8fc" stroke="currentColor" stroke-width="1.7"/>
+        <path fill="#f49543" d="M14 7h5v9l-2.5-1.9L14 16Z"/>
+        <path stroke="#758aa2" stroke-width="1.8" stroke-linecap="round" d="M9 12h2m-2 3h2m-2 3h8"/>
+    </symbol>
+    <symbol id="language" viewBox="0 0 24 24">
+        <rect x="1" y="2" width="14" height="15" rx="3" fill="#507cda"/>
+        <path d="M4.3 7h7.4M8 4.8V7m2 0q-.6 4.9-5.4 6.5M6 9q1 2.7 4.6 4.5" stroke="white" stroke-width="1.6" stroke-linecap="round" fill="none"/>
+        <rect x="10" y="9" width="13" height="13" rx="3" fill="#168f7c"/>
+        <path d="m13.4 19 3.1-7 3.1 7m-5.2-2.1h4.2" fill="none" stroke="white" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"/>
+    </symbol>
+    <symbol id="about" viewBox="0 0 24 24">
+        <path d="M2 11.5a10 10 0 1 1 5 8.7L2.5 22l1.2-5Z" fill="#8a75d3"/>
+        <circle cx="12" cy="7" r="1.6" fill="white"/>
+        <path d="M10.5 11H12v6m-2 0h4" stroke="white" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+    </symbol>
+
+    <!-- Canvas management -->
+    <symbol id="palette" viewBox="0 0 24 24">
+        <path fill="#fff2d5" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"
+            d="M12 1.8C6 1.8 1.5 6.3 1.5 12c0 5.6 4.5 10.2 10 10.2 2.2 0 3.1-1.6 2.2-3.3-1.1-2 .1-3.7 2.2-3.7h2.3c2.7 0 4.3-1.8 4.3-4.5 0-5-4.8-8.9-10.5-8.9Z"/>
+        <circle cx="6" cy="12" r="2.1" fill="#9450d4"/>
+        <circle cx="8.3" cy="7.2" r="2.1" fill="#ef4855"/>
+        <circle cx="13.7" cy="6.1" r="2.1" fill="#ffac00"/>
+        <circle cx="18.1" cy="10.2" r="2.1" fill="#079a79"/>
+        <circle cx="9.3" cy="16.8" r="2.1" fill="#307cea"/>
+    </symbol>
+    <symbol id="gauge" viewBox="0 0 24 24">
+        <path fill="#293344" stroke="currentColor" stroke-width="1.6"
+            d="M4.1 20a10.6 10.6 0 1 1 15.8 0Z"/>
+        <path fill="none" stroke="#f6f8fc" stroke-width="1.8" stroke-linecap="round"
+            d="M4.3 13.1h1.6M6.5 7.8l1.2 1.1M12 5.5v1.7M19.7 13.1h-1.6"/>
+        <path fill="#ff5753" d="m10.4 13.8 7.8-7.6-4.7 9.7Z"/>
+        <circle cx="12" cy="14.7" r="2.3" fill="#ff5753"/>
+    </symbol>
+
+    <symbol id="sliders" viewBox="0 0 24 24">
+        <path d="M2.5 5h19m-19 7h19m-19 7h19" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>
+        <g fill="#24bba5" stroke="#086d63" stroke-width="1.2">
+            <circle cx="8" cy="5" r="2.9"/>
+            <circle cx="16" cy="12" r="2.9"/>
+            <circle cx="10" cy="19" r="2.9"/>
+        </g>
+    </symbol>
+    <symbol id="clipboard" viewBox="0 0 24 24">
+        <rect x="3" y="3.8" width="18" height="18.5" rx="2.6" fill="#d79a54" stroke="#99572d" stroke-width="1.5"/>
+        <rect x="5.7" y="6.4" width="12.6" height="13.5" rx="1.2" fill="#fff9eb"/>
+        <path d="M8.6 11h6.8m-6.8 3h6.8m-6.8 3h3.8" stroke="#8e9dab" stroke-width="1.6" stroke-linecap="round"/>
+        <rect x="8" y="1.6" width="8" height="5.4" rx="1.6" fill="#d6e0ed" stroke="#56657a" stroke-width="1.5"/>
+    </symbol>
+    <symbol id="keyboard" viewBox="0 0 24 24">
+        <rect x="1.4" y="4.5" width="21.2" height="15" rx="2.6" fill="#364459" stroke="currentColor" stroke-width="1.7"/>
+        <path d="M4.2 9h2m2 0h2m2 0h2m-10 3.6h2m2 0h2m2 0h2m2 0h3.6M7 16.1h10" stroke="#f6f9fd" stroke-width="2"/>
+        <rect x="16" y="7.6" width="4" height="2.8" rx=".7" fill="#ffc65c"/>
+    </symbol>
+    <symbol id="trash" viewBox="0 0 24 24">
+        <path d="M4.5 8h15l-1 12q-.2 2-2.2 2H7.7q-2 0-2.2-2Z" fill="currentColor"/>
+        <path d="M3.4 5h17.2M9 5V2.5h6V5" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+        <path d="m9 11 .5 7m5.5-7-.5 7" fill="none" stroke="#ffd8c9" stroke-width="1.8" stroke-linecap="round"/>
+    </symbol>
+    <symbol id="pointer" viewBox="0 0 24 24">
+        <path d="M4 2.5 21 13l-7.3 1.2 3.4 6-3.6 1.9-3.6-6L5 21Z" fill="#8ccaf9" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"/>
+    </symbol>
+    <symbol id="broom" viewBox="0 0 24 24">
+        <path d="m12 12 9-10" stroke="#d6904c" stroke-width="3" stroke-linecap="round"/>
+        <path d="m10 8 6.5 5.5L13 22Q6 22 1.5 16Z" fill="currentColor"/>
+        <path d="m8 11 7 5" stroke="#ffbf55" stroke-width="2.5"/>
+        <path d="m6 19 2-2m1.5 3.7 1.4-2.5" stroke="#ffd8c9" stroke-width="1.4" stroke-linecap="round"/>
+    </symbol>
+
+    <!-- Storage and sync -->
+    <symbol id="import" viewBox="0 0 24 24">
+        <path d="M7 8V2h9l5 5v15H7v-4" fill="#eff5ff" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>
+        <path fill="#889cb5" d="M15 2v6h6Z"/>
+        <path fill="#11a985" d="M1 11h9V7l7 6-7 6v-4H1Z"/>
+    </symbol>
+    <symbol id="export" viewBox="0 0 24 24">
+        <path d="M16 8V2H8L3 7v15h13v-4" fill="#eff5ff" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>
+        <path fill="#889cb5" d="M9 2v6H3Z"/>
+        <path fill="#ed8a31" d="M8 11h8V7l7 6-7 6v-4H8Z"/>
+    </symbol>
+    <symbol id="backup" viewBox="0 0 24 24">
+        <path d="M3 2h14l4.5 4.5V22h-19V2Z" fill="#607fa9" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>
+        <path fill="#bfcee0" d="M7 3h9v6H7Z"/>
+        <path fill="#34455e" d="M12 3h2v5h-2Z"/>
+        <rect x="6" y="12" width="12" height="9" rx="1" fill="#fffaf0"/>
+        <path stroke="#96a9c1" stroke-width="1.5" d="M8 15h8m-8 3h6"/>
+    </symbol>
+    <symbol id="pull" viewBox="0 0 24 24">
+        <path d="M3 16v4q0 1 1 1h16q1 0 1-1v-4" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/>
+        <path d="M12 3v12m-5-5 5 5 5-5" stroke="#16b090" stroke-width="3.2" stroke-linejoin="round" stroke-linecap="round" fill="none"/>
+    </symbol>
+    <symbol id="push" viewBox="0 0 24 24">
+        <path d="M3 16v4q0 1 1 1h16q1 0 1-1v-4" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/>
+        <path d="M12 15V3M7 8l5-5 5 5" stroke="#ed9142" stroke-width="3.2" stroke-linejoin="round" stroke-linecap="round" fill="none"/>
+    </symbol>
+</svg>

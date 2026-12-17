@@ -3317,11 +3317,8 @@ function updateThemeControls() {
         reset.setAttribute('aria-label', reset.title);
         applyPageBrightness(readPageBrightness(mode));
     }
-    const iconClass = mode === THEME_MODES.DARK
-        ? 'fas fa-sun'
-        : (mode === THEME_MODES.LIGHT ? 'fas fa-moon' : 'fas fa-adjust');
     const settingsIcon = document.getElementById('settingsThemeIcon');
-    if (settingsIcon) settingsIcon.className = iconClass;
+    if (settingsIcon) settingsIcon.setAttribute('href', `settings-icons.svg#${mode}`);
 
     const label = getThemeModeLabel(mode);
     const settingsText = document.getElementById('settingsThemeText');
@@ -3332,7 +3329,7 @@ function updateThemeControls() {
         control.querySelectorAll('.theme-segment-btn').forEach((button) => {
             const buttonMode = normalizeThemeMode(button.dataset.themeMode);
             const buttonLabel = getThemeModeLabel(buttonMode);
-            button.textContent = buttonLabel;
+            button.querySelector('span').textContent = buttonLabel;
             button.title = buttonLabel;
             button.setAttribute('aria-label', buttonLabel);
             button.setAttribute('aria-pressed', buttonMode === mode ? 'true' : 'false');
@@ -13242,20 +13239,13 @@ function createPermanentFolderLazyActions(parentId, totalChildren, currentRender
         // 剩余数量标签
         const infoSpan = document.createElement('span');
         infoSpan.className = 'tree-lazy-remaining-info';
-        infoSpan.style.display = 'inline-flex';
-        infoSpan.style.alignItems = 'center';
-        infoSpan.style.fontSize = '12px';
-        infoSpan.style.color = 'var(--text-secondary, #6b7280)';
-        infoSpan.style.marginRight = '2px';
-        infoSpan.style.userSelect = 'none';
         infoSpan.textContent = isEn ? `(${remaining} left)` : `(剩 ${remaining})`;
         btnContainer.appendChild(infoSpan);
 
         // 加载更多按钮
-        const loadMoreBtn = document.createElement('div');
+        const loadMoreBtn = document.createElement('button');
+        loadMoreBtn.type = 'button';
         loadMoreBtn.className = 'tree-load-more';
-        loadMoreBtn.style.margin = '0';
-        loadMoreBtn.style.flex = '1 1 auto';
         loadMoreBtn.dataset.parentId = String(parentId);
         loadMoreBtn.dataset.startIndex = String(currentRendered);
         loadMoreBtn.innerHTML = isEn
@@ -13264,10 +13254,9 @@ function createPermanentFolderLazyActions(parentId, totalChildren, currentRender
         btnContainer.appendChild(loadMoreBtn);
 
         // 全部展开按钮
-        const loadAllBtn = document.createElement('div');
+        const loadAllBtn = document.createElement('button');
+        loadAllBtn.type = 'button';
         loadAllBtn.className = 'tree-load-all';
-        loadAllBtn.style.margin = '0';
-        loadAllBtn.style.flex = '1 1 auto';
         loadAllBtn.dataset.parentId = String(parentId);
         loadAllBtn.innerHTML = isEn
             ? `<i class="fas fa-expand-arrows-alt"></i> <span>Expand all</span>`
@@ -13276,10 +13265,9 @@ function createPermanentFolderLazyActions(parentId, totalChildren, currentRender
     }
 
     if (canCollapse) {
-        const loadLessBtn = document.createElement('div');
+        const loadLessBtn = document.createElement('button');
+        loadLessBtn.type = 'button';
         loadLessBtn.className = 'tree-load-less';
-        loadLessBtn.style.margin = '0';
-        loadLessBtn.style.flex = '1 1 auto';
         loadLessBtn.dataset.parentId = String(parentId);
         loadLessBtn.innerHTML = isEn
             ? `<i class="fas fa-compress-alt"></i> <span>Collapse</span>`

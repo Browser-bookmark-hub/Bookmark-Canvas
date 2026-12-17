@@ -26646,7 +26646,8 @@ function createTempRootLoadMoreButton(section, startIndex, total, treeContainer)
     const willLoad = Math.min(pageSize, remaining);
     const { isEn } = __getLang();
 
-    const btn = document.createElement('div');
+    const btn = document.createElement('button');
+    btn.type = 'button';
     btn.className = 'tree-load-more-root';
     btn.dataset.sectionId = section.id;
     btn.dataset.startIndex = String(safeStart);
@@ -27104,19 +27105,12 @@ function createTempFolderLazyActions(section, item, currentLimit) {
         // 剩余数量标签置于最左边
         const infoSpan = document.createElement('span');
         infoSpan.className = 'tree-lazy-remaining-info';
-        infoSpan.style.display = 'inline-flex';
-        infoSpan.style.alignItems = 'center';
-        infoSpan.style.fontSize = '12px';
-        infoSpan.style.color = 'var(--text-secondary, #6b7280)';
-        infoSpan.style.marginRight = '2px';
-        infoSpan.style.userSelect = 'none';
         infoSpan.textContent = isEn ? `(${remaining} left)` : `(剩 ${remaining})`;
         btnContainer.appendChild(infoSpan);
 
-        const loadMoreBtn = document.createElement('div');
+        const loadMoreBtn = document.createElement('button');
+        loadMoreBtn.type = 'button';
         loadMoreBtn.className = 'tree-load-more';
-        loadMoreBtn.style.margin = '0';
-        loadMoreBtn.style.flex = '1 1 auto';
         loadMoreBtn.dataset.sectionId = section.id;
         loadMoreBtn.dataset.parentItemId = item.id;
         loadMoreBtn.dataset.startIndex = String(currentLimit);
@@ -27125,10 +27119,9 @@ function createTempFolderLazyActions(section, item, currentLimit) {
             : `<i class="fas fa-plus"></i> <span>展开一次</span>`;
         btnContainer.appendChild(loadMoreBtn);
 
-        const loadAllBtn = document.createElement('div');
+        const loadAllBtn = document.createElement('button');
+        loadAllBtn.type = 'button';
         loadAllBtn.className = 'tree-load-all';
-        loadAllBtn.style.margin = '0';
-        loadAllBtn.style.flex = '1 1 auto';
         loadAllBtn.dataset.sectionId = section.id;
         loadAllBtn.dataset.parentItemId = item.id;
         loadAllBtn.innerHTML = isEn
@@ -27139,10 +27132,9 @@ function createTempFolderLazyActions(section, item, currentLimit) {
 
     if (canCollapse) {
         const { isEn } = __getLang();
-        const loadLessBtn = document.createElement('div');
+        const loadLessBtn = document.createElement('button');
+        loadLessBtn.type = 'button';
         loadLessBtn.className = 'tree-load-less';
-        loadLessBtn.style.margin = '0';
-        loadLessBtn.style.flex = '1 1 auto';
         loadLessBtn.dataset.sectionId = section.id;
         loadLessBtn.dataset.parentItemId = item.id;
         loadLessBtn.innerHTML = isEn

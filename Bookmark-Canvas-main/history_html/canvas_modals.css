@@ -1372,13 +1372,25 @@ html[lang="en"] #canvasManageModal .canvas-manage-btn {
 
 .canvas-manage-btn i {
     font-size: 14px;
-    color: var(--accent-primary);
     width: 20px;
     text-align: center;
     flex-shrink: 0;
 }
 
-html[lang="en"] #canvasManageModal .canvas-manage-btn i {
+.canvas-manage-storage-row .canvas-manage-btn > :is(i, .settings-icon) {
+    color: var(--text-secondary);
+}
+
+#canvasManageModal .canvas-manage-btn:not(.danger):hover {
+    border-color: var(--border-hover) !important;
+}
+
+.canvas-manage-btn > .settings-icon {
+    width: 20px;
+    height: 18px;
+}
+
+html[lang="en"] #canvasManageModal .canvas-manage-btn :is(i, .settings-icon) {
     width: 17px;
     font-size: 13px;
 }
@@ -1468,10 +1480,6 @@ html[lang="en"] #canvasManageModal .canvas-manage-split-group.canvas-manage-hori
 }
 
 .canvas-manage-btn.danger {
-    color: var(--error);
-}
-
-.canvas-manage-btn.danger i {
     color: var(--error);
 }
 
@@ -1618,24 +1626,8 @@ html[lang="en"] #canvasManageModal .canvas-manage-split-group.canvas-manage-hori
     background: var(--bg-tertiary);
 }
 
-.clear-dropdown-item i {
-    font-size: 14px;
-    color: var(--text-secondary);
-    width: 18px;
-    text-align: center;
-    flex-shrink: 0;
-}
-
-.clear-dropdown-item:hover i {
-    color: var(--accent-primary);
-}
-
 /* 危险操作样式 */
 .clear-dropdown-item.danger {
-    color: var(--error);
-}
-
-.clear-dropdown-item.danger i {
     color: var(--error);
 }
 
@@ -6981,26 +6973,13 @@ html:lang(en) .sidebar:not(.mini) .sidebar-tab-btn .sidebar-tab-icon,
     background: transparent;
 }
 
-/* Lazy Load Toggle Buttons */
 .lazy-load-btn {
-    background: transparent;
-    border: 1px solid var(--border-color);
-    border-radius: 4px;
-    padding: 6px 10px;
-    font-size: 11px;
-    color: var(--text-secondary);
-    cursor: pointer;
     display: flex;
     align-items: center;
     justify-content: center;
     gap: 4px;
-    transition: all 0.2s ease;
-}
-
-.lazy-load-btn:hover {
-    background: var(--bg-hover, rgba(255, 255, 255, 0.08));
-    color: var(--accent-color);
-    border-color: var(--accent-color);
+    padding: 6px 10px;
+    font-size: 11px;
 }
 
 /* Custom scrollbars for independent scrollable lists (Always visible clear thumb, transparent track) */
@@ -8513,7 +8492,6 @@ body.dark-mode .canvas-info-manage .info-manage-chip-btn.is-danger:hover:not(:di
     margin-top: 6px;
 }
 .info-manage-ranking-actions:empty { display: none; }
-.info-manage-ranking-actions .tree-lazy-remaining-info { color: var(--text-secondary, #6b7280); font-size: 12px; }
 .info-manage-ranking-actions :is(.tree-load-more, .tree-load-all, .tree-load-less) { margin: 0; flex: 1 1 auto; justify-content: center; }
 .info-ranking-item {
     display: grid;

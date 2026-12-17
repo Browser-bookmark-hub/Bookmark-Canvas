@@ -711,48 +711,6 @@ body.header-dock-bottom .search-results-panel.view-table .search-panel-resize-ha
     padding: 0 16px;
 }
 
-.canvas-tabulator-load-more-btn {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: 6px;
-    padding: 8px 24px;
-    border-radius: 8px;
-    font-size: 12.5px;
-    font-weight: 600;
-    border: 1px solid var(--border-color, rgba(0, 0, 0, 0.15));
-    background: var(--bg-secondary, #f3f4f6);
-    color: var(--text-normal, #1f2937);
-    cursor: pointer;
-    transition: background-color 0.15s ease, border-color 0.15s ease, transform 0.1s ease;
-    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
-    user-select: none;
-    overflow-anchor: none;
-}
-
-.canvas-tabulator-load-more-btn:hover {
-    background: var(--bg-hover, #e5e7eb);
-    border-color: var(--accent-primary, #2563eb);
-    color: var(--accent-primary, #2563eb);
-    transform: translateY(-1px);
-}
-
-.canvas-tabulator-load-more-btn:active {
-    transform: translateY(0);
-}
-
-[data-theme="dark"] .canvas-tabulator-load-more-btn {
-    background: var(--bg-secondary, #2a2a2a);
-    color: var(--text-normal, #e5e7eb);
-    border-color: rgba(255, 255, 255, 0.15);
-}
-
-[data-theme="dark"] .canvas-tabulator-load-more-btn:hover {
-    background: #333333;
-    border-color: #60a5fa;
-    color: #60a5fa;
-}
-
 .canvas-tabulator-top-scrollbar-thumb,
 .canvas-tabulator-right-scrollbar-thumb,
 .canvas-grid-right-scrollbar-thumb {
@@ -2476,27 +2434,13 @@ html.side-panel-mode .canvas-bookmark-type-toggle.is-domain-active .canvas-bookm
     align-items: center;
     justify-content: center;
     gap: 6px;
-    border: 1px solid var(--border-color);
-    background: var(--bg-secondary);
-    color: var(--text-normal);
     padding: 6px 14px;
-    border-radius: 8px;
     font-size: 12px;
-    font-weight: 600;
-    cursor: pointer;
-    transition: background-color 0.15s ease, border-color 0.15s ease, transform 0.1s ease;
-    user-select: none;
     overflow-anchor: none;
 }
 
-.search-load-more-btn:hover {
-    background: var(--bg-tertiary) !important;
-    border-color: var(--border-hover, var(--border-color)) !important;
-    color: var(--text-primary) !important;
-}
-
-.search-load-more-btn:active {
-    transform: scale(0.97);
+.canvas-tabulator-load-more-btn {
+    padding: 8px 24px;
 }
 
 .search-result-item:hover,
@@ -7392,31 +7336,6 @@ html.side-panel-mode .canvas-bookmark-type-toggle.is-domain-active .canvas-bookm
 .canvas-export-segmented {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 3px;
-    padding: 2px;
-    border-radius: 7px;
-    border: 1px solid var(--border-color, rgba(128, 128, 128, 0.24));
-    background: var(--bg-secondary, rgba(128, 128, 128, 0.08));
-}
-
-.canvas-export-seg-btn {
-    height: 24px;
-    padding: 0 6px;
-    border: none;
-    border-radius: 5px;
-    background: transparent;
-    color: var(--text-secondary, #6b7280);
-    font-size: 11.5px;
-    font-weight: 500;
-    white-space: nowrap;
-    cursor: pointer;
-    transition: background-color 0.14s ease, color 0.14s ease;
-}
-
-.canvas-export-seg-btn.active {
-    background: var(--accent-primary, #2563eb);
-    color: #ffffff;
-    font-weight: 600;
 }
 
 .canvas-export-pills-wrap {
@@ -8791,9 +8710,9 @@ body.header-dock-bottom:not(.header-compact) .search-history-header {
     cursor: pointer;
 }
 .canvas-search-filter-reset:hover { color: var(--canvas-dir-color-special-temp, #e9973f); background: rgba(233, 151, 63, 0.12); }
-.canvas-search-filter-presets { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; }
+.canvas-search-filter-presets { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); }
 .canvas-search-filter-scope-presets { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-.canvas-search-filter-time .canvas-search-filter-presets .canvas-temp-bubble-chip { padding-inline: 2px; white-space: nowrap; }
+.canvas-search-filter-presets .canvas-temp-bubble-chip { padding-inline: 2px; height: auto; min-height: 26px; }
 .canvas-search-filter-choice-row { display: flex; gap: 4px; }
 .canvas-search-filter-choice {
     position: relative;

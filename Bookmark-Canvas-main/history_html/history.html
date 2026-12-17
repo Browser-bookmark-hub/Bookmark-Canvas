@@ -112,6 +112,7 @@
                     <!-- Chip 将插入在这里 -->
                     <input type="text" id="searchInput" name="searchInput" />
                     <div id="searchAreaIndicator" class="search-area-indicator" style="display: none;">
+                        <i class="fas fa-vector-square" aria-hidden="true"></i>
                         <span class="search-area-indicator-label" data-i18n-key="searchAreaLabel">区域</span>
                         <button id="searchAreaExitBtn" class="search-area-exit-btn"
                             data-i18n-title="searchAreaExitTitle" title="退出区域搜索" aria-label="退出区域搜索" type="button">
@@ -136,11 +137,11 @@
                 <div id="themeToggle" class="theme-segmented-control" role="group"
                     data-i18n-aria-label="settingsThemeText" aria-label="主题">
                     <button class="theme-segment-btn" data-theme-mode="dark" type="button"
-                        aria-pressed="false">深色</button>
+                        aria-pressed="false"><svg class="settings-icon" aria-hidden="true"><use href="settings-icons.svg#dark"/></svg><span>深色</span></button>
                     <button class="theme-segment-btn" data-theme-mode="light" type="button"
-                        aria-pressed="false">浅色</button>
+                        aria-pressed="false"><svg class="settings-icon" aria-hidden="true"><use href="settings-icons.svg#light"/></svg><span>浅色</span></button>
                     <button class="theme-segment-btn" data-theme-mode="system" type="button"
-                        aria-pressed="false">系统</button>
+                        aria-pressed="false"><svg class="settings-icon" aria-hidden="true"><use href="settings-icons.svg#system"/></svg><span>系统</span></button>
                 </div>
                 <!-- 语言切换按钮 - 独立设置，主UI优先 -->
                 <button id="langToggle" class="tool-btn">
@@ -300,12 +301,12 @@
             <!-- 侧边栏模式：设置菜单 -->
             <div id="settingsMenu" class="settings-menu" hidden>
                 <button class="settings-menu-item" data-action="open-info-manage" type="button">
-                    <i class="fas fa-chart-bar"></i><span id="settingsInfoManageText">记录与追踪</span>
+                    <svg class="settings-icon" aria-hidden="true"><use href="settings-icons.svg#tracking"/></svg><span id="settingsInfoManageText">记录与追踪</span>
                 </button>
                 <div class="settings-view-sync-dropdown">
                     <button class="settings-menu-item settings-menu-item-expandable" id="canvasViewSyncToggleBtn"
                         type="button" aria-expanded="false">
-                        <i class="fas fa-sync-alt"></i>
+                        <svg class="settings-icon" aria-hidden="true"><use href="settings-icons.svg#sync"/></svg>
                         <span id="canvasViewSyncToggleText">视图同步</span>
                         <i class="fas fa-chevron-down settings-submenu-caret" aria-hidden="true"></i>
                     </button>
@@ -320,12 +321,12 @@
                         <div class="settings-view-sync-actions">
                             <button id="canvasViewSyncCameraBtn" class="settings-menu-item settings-view-sync-action"
                                 type="button">
-                                <i class="fas fa-camera"></i>
+                                <svg class="settings-icon" aria-hidden="true"><use href="settings-icons.svg#camera"/></svg>
                                 <span id="canvasViewSyncCameraText">同步相机（X、Y、缩放比例）</span>
                             </button>
                             <button id="canvasViewSyncFullscreenBtn" class="settings-menu-item settings-view-sync-action"
                                 type="button">
-                                <i class="fas fa-expand"></i>
+                                <svg class="settings-icon" aria-hidden="true"><use href="settings-icons.svg#fullscreen"/></svg>
                                 <span id="canvasViewSyncFullscreenText">同步全屏状态</span>
                             </button>
                         </div>
@@ -334,7 +335,7 @@
                 <div class="settings-floating-tools-dropdown">
                     <button class="settings-menu-item settings-menu-item-expandable" data-action="open-floating-toolbar"
                         id="settingsFloatingToolsToggle" type="button" aria-expanded="false">
-                        <i class="fas fa-wrench"></i>
+                        <svg class="settings-icon" aria-hidden="true"><use href="settings-icons.svg#tools"/></svg>
                         <span id="settingsFloatText"></span>
                         <i class="fas fa-chevron-down settings-submenu-caret" aria-hidden="true"></i>
                     </button>
@@ -365,17 +366,17 @@
                         data-i18n-aria-label="canvasManageImportExportGroupLabel" aria-label="导入导出">
                         <button id="importCanvasOtherBtn" class="settings-menu-item settings-storage-split-btn"
                             type="button">
-                            <i class="fas fa-file-import"></i>
+                            <svg class="settings-icon" aria-hidden="true"><use href="settings-icons.svg#import"/></svg>
                             <span id="importCanvasOtherText">导入</span>
                         </button>
                         <button id="backupCanvasOtherBtn" class="settings-menu-item settings-storage-split-btn"
                             type="button">
-                            <i class="fas fa-save"></i>
+                            <svg class="settings-icon" aria-hidden="true"><use href="settings-icons.svg#backup"/></svg>
                             <span id="backupCanvasOtherText">备份</span>
                         </button>
                         <button id="exportCanvasOtherBtn" class="settings-menu-item settings-storage-split-btn"
                             type="button">
-                            <i class="fas fa-file-export"></i>
+                            <svg class="settings-icon" aria-hidden="true"><use href="settings-icons.svg#export"/></svg>
                             <span id="exportCanvasOtherText">导出</span>
                         </button>
                     </div>
@@ -383,7 +384,7 @@
                         data-i18n-aria-label="canvasManageGithubGroupLabel" aria-label="GitHub 推送拉取">
                         <button id="githubPullOtherBtn" class="settings-menu-item settings-storage-split-btn"
                             type="button">
-                            <i class="fas fa-arrow-down"></i>
+                            <svg class="settings-icon" aria-hidden="true"><use href="settings-icons.svg#pull"/></svg>
                             <span id="githubPullOtherText">拉取</span>
                         </button>
                         <button id="githubConfigOtherBtn" class="settings-menu-item settings-storage-split-btn"
@@ -393,61 +394,61 @@
                         </button>
                         <button id="githubPushOtherBtn" class="settings-menu-item settings-storage-split-btn"
                             type="button">
-                            <i class="fas fa-arrow-up"></i>
+                            <svg class="settings-icon" aria-hidden="true"><use href="settings-icons.svg#push"/></svg>
                             <span id="githubPushOtherText">推送</span>
                         </button>
                     </div>
                     <div class="canvas-clear-dropdown" id="canvasOtherClearDropdown">
                         <button id="clearMenuOtherBtn" class="settings-menu-item settings-storage-item danger"
                             type="button">
-                            <i class="fas fa-trash-alt"></i>
+                            <svg class="settings-icon" aria-hidden="true"><use href="settings-icons.svg#trash"/></svg>
                             <span id="clearMenuOtherText">清除</span>
                             
                         </button>
                         <div class="clear-dropdown-menu" id="clearDropdownOtherMenu" style="display: none;">
                             <button class="clear-dropdown-item" id="clearByClickOtherBtn">
-                                <i class="fas fa-mouse-pointer"></i>
+                                <svg class="settings-icon" aria-hidden="true"><use href="settings-icons.svg#pointer"/></svg>
                                 <span id="clearByClickOtherText">点击清除</span>
                             </button>
                             <button class="clear-dropdown-item danger" id="clearAllOtherBtn">
-                                <i class="fas fa-broom"></i>
+                                <svg class="settings-icon" aria-hidden="true"><use href="settings-icons.svg#broom"/></svg>
                                 <span id="clearAllOtherText">清除全部</span>
                             </button>
                         </div>
                     </div>
                 </div>
                 <button class="settings-menu-item" data-action="open-other-manage" type="button" style="display: none;">
-                    <i class="fas fa-sliders-h"></i>
+                    <svg class="settings-icon" aria-hidden="true"><use href="settings-icons.svg#sliders"/></svg>
                     <span id="settingsOtherManageText"></span>
                 </button>
                 <button class="settings-menu-item" data-action="open-canvas-manage" type="button">
-                    <i class="fas fa-palette"></i>
+                    <svg class="settings-icon" aria-hidden="true"><use href="settings-icons.svg#palette"/></svg>
                     <span id="settingsCanvasManageText">画布管理</span>
                 </button>
                 <button class="settings-menu-item" data-action="open-sidepanel-settings" type="button">
-                    <i class="fas fa-columns"></i>
+                    <svg class="settings-icon" aria-hidden="true"><use href="settings-icons.svg#layout"/></svg>
                     <span id="settingsSidePanelText">布局管理</span>
                 </button>
                 <button class="settings-menu-item" data-action="open-window-marker" type="button">
-                    <i class="fas fa-tasks"></i>
+                    <svg class="settings-icon" aria-hidden="true"><use href="settings-icons.svg#pages"/></svg>
                     <span id="settingsWindowMarkerText">网页管理</span>
                 </button>
                 <div class="settings-menu-divider" aria-hidden="true"></div>
                 <div class="settings-theme-dropdown">
                     <button class="settings-menu-item settings-menu-item-expandable" data-action="open-theme-choice"
                         id="settingsThemeToggle" type="button" aria-expanded="false" aria-controls="settingsThemePanel">
-                        <i id="settingsThemeIcon" class="fas fa-adjust" aria-hidden="true"></i>
+                        <svg class="settings-icon" aria-hidden="true"><use id="settingsThemeIcon" href="settings-icons.svg#dark"/></svg>
                         <span id="settingsThemeText">主题：深色</span>
                         <i class="fas fa-chevron-down settings-submenu-caret" aria-hidden="true"></i>
                     </button>
                     <div class="settings-theme-panel" id="settingsThemePanel" hidden>
                         <div class="theme-segmented-control" role="group" aria-label="主题">
                             <button class="theme-segment-btn" data-theme-mode="dark" type="button"
-                                aria-pressed="false">深色</button>
+                                aria-pressed="false"><svg class="settings-icon" aria-hidden="true"><use href="settings-icons.svg#dark"/></svg><span>深色</span></button>
                             <button class="theme-segment-btn" data-theme-mode="light" type="button"
-                                aria-pressed="false">浅色</button>
+                                aria-pressed="false"><svg class="settings-icon" aria-hidden="true"><use href="settings-icons.svg#light"/></svg><span>浅色</span></button>
                             <button class="theme-segment-btn" data-theme-mode="system" type="button"
-                                aria-pressed="false">系统</button>
+                                aria-pressed="false"><svg class="settings-icon" aria-hidden="true"><use href="settings-icons.svg#system"/></svg><span>系统</span></button>
                         </div>
                         <div class="settings-brightness">
                             <label id="pageBrightnessLabel" for="pageBrightness">页面亮度</label>
@@ -460,15 +461,15 @@
                     </div>
                 </div>
                 <button class="settings-menu-item" data-action="toggle-language" type="button">
-                    <i class="fas fa-language"></i>
+                    <svg class="settings-icon" aria-hidden="true"><use href="settings-icons.svg#language"/></svg>
                     <span id="settingsLanguageText"></span>
                 </button>
                 <button class="settings-menu-item" data-action="open-help" type="button">
-                    <i class="fas fa-keyboard"></i>
+                    <svg class="settings-icon" aria-hidden="true"><use href="settings-icons.svg#keyboard"/></svg>
                     <span id="settingsHelpText"></span>
                 </button>
                 <button class="settings-menu-item" data-action="open-opensource" type="button">
-                    <i class="fas fa-info-circle"></i>
+                    <svg class="settings-icon" aria-hidden="true"><use href="settings-icons.svg#about"/></svg>
                     <span id="settingsOpenSourceText">开源信息与问题反馈</span>
                 </button>
             </div>
@@ -896,26 +897,26 @@
                                 <div class="canvas-manage-actions">
                                     <div class="canvas-manage-split-group canvas-manage-horizontal-row" role="group">
                                         <button id="canvasAppearanceSettingsBtn" class="canvas-manage-btn canvas-manage-btn-split canvas-manage-btn-split-left">
-                                            <i class="fas fa-palette"></i>
+                                            <svg class="settings-icon" aria-hidden="true"><use href="settings-icons.svg#palette"/></svg>
                                             <span id="canvasAppearanceSettingsText">外观</span>
                                         </button>
                                         <button id="canvasPerfSettingsBtn" class="canvas-manage-btn canvas-manage-btn-split">
-                                            <i class="fas fa-tachometer-alt"></i>
+                                            <svg class="settings-icon" aria-hidden="true"><use href="settings-icons.svg#gauge"/></svg>
                                             <span id="canvasPerfSettingsText">性能</span>
                                         </button>
                                         <div class="canvas-clear-dropdown" id="canvasClearDropdownWrapper">
                                             <button id="canvasClearSettingsBtn" class="canvas-manage-btn canvas-manage-btn-split canvas-manage-btn-split-right danger" type="button">
-                                                <i class="fas fa-trash-alt"></i>
+                                                <svg class="settings-icon" aria-hidden="true"><use href="settings-icons.svg#trash"/></svg>
                                                 <span id="canvasClearSettingsText">清除</span>
                                                 
                                             </button>
                                             <div class="clear-dropdown-menu" id="canvasClearDropdownMenu" style="display: none;">
                                                 <button class="clear-dropdown-item" id="clearByClickBtn">
-                                                    <i class="fas fa-mouse-pointer"></i>
+                                                    <svg class="settings-icon" aria-hidden="true"><use href="settings-icons.svg#pointer"/></svg>
                                                     <span id="clearByClickText">点击清除</span>
                                                 </button>
                                                 <button class="clear-dropdown-item danger" id="clearAllBtn">
-                                                    <i class="fas fa-broom"></i>
+                                                    <svg class="settings-icon" aria-hidden="true"><use href="settings-icons.svg#broom"/></svg>
                                                     <span id="clearAllText">清除全部</span>
                                                 </button>
                                             </div>
@@ -926,44 +927,44 @@
                                     </div>
                                     <div class="canvas-manage-split-group canvas-manage-horizontal-row" role="group">
                                         <button id="canvasOtherSettingsBtn" class="canvas-manage-btn canvas-manage-btn-split canvas-manage-btn-split-left">
-                                            <i class="fas fa-sliders-h"></i>
+                                            <svg class="settings-icon" aria-hidden="true"><use href="settings-icons.svg#sliders"/></svg>
                                             <span id="canvasOtherSettingsText">滚动</span>
                                         </button>
                                         <button id="canvasClipboardOpenBtn" class="canvas-manage-btn canvas-manage-btn-split" type="button">
-                                            <i class="fas fa-clipboard"></i>
+                                            <svg class="settings-icon" aria-hidden="true"><use href="settings-icons.svg#clipboard"/></svg>
                                             <span id="settingsCanvasClipboardText">剪贴板</span>
                                         </button>
                                         <button id="canvasShortcutSettingsBtn" class="canvas-manage-btn canvas-manage-btn-split canvas-manage-btn-split-right">
-                                            <i class="fas fa-keyboard"></i>
+                                            <svg class="settings-icon" aria-hidden="true"><use href="settings-icons.svg#keyboard"/></svg>
                                             <span id="canvasShortcutSettingsText">快捷键</span>
                                         </button>
                                     </div>
                                     <div class="canvas-manage-section-title">
                                         <span id="canvasManageStorageSectionText">存储与同步</span>
                                     </div>
-                                    <div class="canvas-manage-split-group canvas-manage-horizontal-row" role="group"
+                                    <div class="canvas-manage-split-group canvas-manage-horizontal-row canvas-manage-storage-row" role="group"
                                         data-i18n-aria-label="canvasManageSectionStorageText" aria-label="存储与同步">
                                         <button id="importCanvasBtn"
                                             class="canvas-manage-btn canvas-manage-btn-split canvas-manage-btn-split-left">
-                                            <i class="fas fa-file-import"></i>
+                                            <svg class="settings-icon" aria-hidden="true"><use href="settings-icons.svg#import"/></svg>
                                             <span id="importCanvasText">导入</span>
                                         </button>
                                         <button id="backupCanvasBtn"
                                             class="canvas-manage-btn canvas-manage-btn-split">
-                                            <i class="fas fa-save"></i>
+                                            <svg class="settings-icon" aria-hidden="true"><use href="settings-icons.svg#backup"/></svg>
                                             <span id="backupCanvasText">备份</span>
                                         </button>
                                         <button id="exportCanvasBtn"
                                             class="canvas-manage-btn canvas-manage-btn-split canvas-manage-btn-split-right">
-                                            <i class="fas fa-file-export"></i>
+                                            <svg class="settings-icon" aria-hidden="true"><use href="settings-icons.svg#export"/></svg>
                                             <span id="exportCanvasText">导出</span>
                                         </button>
                                     </div>
-                                    <div class="canvas-manage-split-group canvas-manage-horizontal-row canvas-manage-github-row" role="group"
+                                    <div class="canvas-manage-split-group canvas-manage-horizontal-row canvas-manage-storage-row canvas-manage-github-row" role="group"
                                         data-i18n-aria-label="canvasManageGithubGroupLabel" aria-label="GitHub 推送拉取">
                                         <button id="githubPullBtn"
                                             class="canvas-manage-btn canvas-manage-btn-split canvas-manage-btn-split-left">
-                                            <i class="fas fa-arrow-down"></i>
+                                            <svg class="settings-icon" aria-hidden="true"><use href="settings-icons.svg#pull"/></svg>
                                             <span id="githubPullText">拉取</span>
                                         </button>
                                         <button id="githubConfigBtn"
@@ -973,7 +974,7 @@
                                         </button>
                                         <button id="githubPushBtn"
                                             class="canvas-manage-btn canvas-manage-btn-split canvas-manage-btn-split-right">
-                                            <i class="fas fa-arrow-up"></i>
+                                            <svg class="settings-icon" aria-hidden="true"><use href="settings-icons.svg#push"/></svg>
                                             <span id="githubPushText">推送</span>
                                         </button>
                                     </div>
@@ -994,26 +995,26 @@
                                     </div>
                                     <div class="canvas-manage-split-group canvas-manage-horizontal-row" role="group">
                                         <button id="canvasOtherAppearanceSettingsBtn" class="canvas-manage-btn canvas-manage-btn-split canvas-manage-btn-split-left">
-                                            <i class="fas fa-palette"></i>
+                                            <svg class="settings-icon" aria-hidden="true"><use href="settings-icons.svg#palette"/></svg>
                                             <span id="canvasOtherAppearanceSettingsText">外观</span>
                                         </button>
                                         <button id="canvasOtherPerfSettingsBtn" class="canvas-manage-btn canvas-manage-btn-split">
-                                            <i class="fas fa-tachometer-alt"></i>
+                                            <svg class="settings-icon" aria-hidden="true"><use href="settings-icons.svg#gauge"/></svg>
                                             <span id="canvasOtherPerfSettingsText">性能</span>
                                         </button>
                                         <div class="canvas-clear-dropdown" id="canvasOtherClearDropdownSettings">
                                             <button id="clearMenuOtherSettingsBtn" class="canvas-manage-btn canvas-manage-btn-split canvas-manage-btn-split-right danger" type="button">
-                                                <i class="fas fa-trash-alt"></i>
+                                                <svg class="settings-icon" aria-hidden="true"><use href="settings-icons.svg#trash"/></svg>
                                                 <span id="clearMenuOtherSettingsText">清除</span>
                                                 
                                             </button>
                                             <div class="clear-dropdown-menu" id="clearDropdownOtherSettingsMenu" style="display: none;">
                                                 <button class="clear-dropdown-item" id="clearByClickOtherSettingsBtn">
-                                                    <i class="fas fa-mouse-pointer"></i>
+                                                    <svg class="settings-icon" aria-hidden="true"><use href="settings-icons.svg#pointer"/></svg>
                                                     <span id="clearByClickOtherSettingsText">点击清除</span>
                                                 </button>
                                                 <button class="clear-dropdown-item danger" id="clearAllOtherSettingsBtn">
-                                                    <i class="fas fa-broom"></i>
+                                                    <svg class="settings-icon" aria-hidden="true"><use href="settings-icons.svg#broom"/></svg>
                                                     <span id="clearAllOtherSettingsText">清除全部</span>
                                                 </button>
                                             </div>
@@ -1024,11 +1025,11 @@
                                     </div>
                                     <div class="canvas-manage-split-group canvas-manage-horizontal-row" role="group">
                                         <button id="canvasOtherSettingsManageBtn" class="canvas-manage-btn canvas-manage-btn-split canvas-manage-btn-split-left">
-                                            <i class="fas fa-sliders-h"></i>
+                                            <svg class="settings-icon" aria-hidden="true"><use href="settings-icons.svg#sliders"/></svg>
                                             <span id="canvasOtherSettingsManageText">滚动</span>
                                         </button>
                                         <button id="canvasOtherShortcutSettingsBtn" class="canvas-manage-btn canvas-manage-btn-split canvas-manage-btn-split-right">
-                                            <i class="fas fa-keyboard"></i>
+                                            <svg class="settings-icon" aria-hidden="true"><use href="settings-icons.svg#keyboard"/></svg>
                                             <span id="canvasOtherShortcutSettingsText">快捷键</span>
                                         </button>
                                     </div>
