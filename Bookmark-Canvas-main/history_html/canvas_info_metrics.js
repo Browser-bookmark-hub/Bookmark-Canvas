@@ -5,6 +5,36 @@
     let scrollSequence = 0;
     let controlSequence = 0;
 
+    let pendingTrends = null;
+    async function openTrends(options, trigger) {
+        if (document.querySelector('dialog.usage-trends[open]')) return;
+        pendingTrends?.abort();
+        const request = new AbortController();
+        pendingTrends = request;
+        const cancel = event => {
+            if (event.key === 'Escape') {
+                event.preventDefault();
+                event.stopPropagation();
+            }
+            request.abort();
+        };
+        const listener = { capture: true, signal: request.signal };
+        root.addEventListener('pointerdown', cancel, listener);
+        root.addEventListener('keydown', cancel, listener);
+        try {
+            const { openBookmarkTrends } = await import('./charts/bookmark_trends.js');
+            if (request.signal.aborted || (trigger && !trigger.isConnected)) return;
+            await openBookmarkTrends(options, request.signal);
+        } catch (error) {
+            if (request.signal.aborted) return;
+            console.error('[Bookmark trends]', error);
+            root.showToast?.(options.lang === 'zh_CN' ? '无法打开使用趋势' : 'Could not open usage trends');
+        } finally {
+            request.abort();
+            if (pendingTrends === request) pendingTrends = null;
+        }
+    }
+
     function attach(card) {
         if (!card || !card.querySelector('.bookmark-tree')) return () => {};
         const isEn = typeof currentLang !== 'undefined' && currentLang === 'en';
@@ -241,8 +271,8 @@
             description.id = `canvas-info-settings-help-${settingsId}`;
             description.hidden = true;
             description.textContent = isEn
-                ? 'Drag a column heading to change its position. Drag its right edge to adjust its width. The layout is saved on this device.'
-                : '拖动表头可调整列顺序；拖动表头右边缘可调整列宽。布局会保存在本设备。';
+                ? 'Hover over a row and click the chart icon on the left to see daily trends. Drag a column heading to change its position. Drag its right edge to adjust its width. The layout is saved on this device.'
+                : '悬停在书签或文件夹行上，点击最左侧的图表按钮可查看每日趋势。拖动表头可调整列顺序，拖动表头右边缘可调整列宽。布局会保存在本设备。';
             help.setAttribute('aria-controls', description.id);
             help.addEventListener('click', () => {
                 description.hidden = !description.hidden;
@@ -992,6 +1022,11 @@
                 label.append(earlier, later, resize);
                 columns.appendChild(label);
             });
+            header.append(columns);
+            tree.prepend(header);
+            trees.add(tree);
+            // A tree refresh replaces its header but leaves the external controls in place.
+            if (scrollControllers.has(tree.parentElement)) return;
             const fields = document.createElement('details');
             fields.className = 'canvas-info-fields';
             const summary = document.createElement('summary');
@@ -1029,9 +1064,7 @@
                     });
                 });
             }
-            header.append(columns, ...controls);
-            tree.prepend(header);
-            trees.add(tree);
+            header.append(...controls);
             setupTopScroll(tree, header);
         }
 
@@ -1048,6 +1081,28 @@
                 offset += amount;
             }
             return offset;
+        }
+
+        function onMetricClick(event) {
+            event.stopPropagation();
+            const button = event.target.closest('.canvas-info-trend');
+            const row = event.currentTarget.closest('.tree-item');
+            if (!button || closed || !row) return;
+            event.preventDefault();
+            const { nodeId, nodeType, nodeTitle, nodeUrl } = row.dataset;
+            const { temporary, nodes } = getIndexes();
+            const raw = nodes.get(nodeId);
+            const folder = nodeType === 'folder';
+            const url = folder ? '' : nodeUrl || raw?.url;
+            if (!url && !folder) return;
+            const ranges = new Set([timeSettings.counted, timeSettings.wakes, timeSettings.activeTime]
+                .map(setting => Number(setting.preset)).filter(Boolean));
+            openTrends({
+                url, title: nodeTitle || raw?.title || url || labels.tree,
+                loadFolder: folder ? () => temporary ? raw : readPermanentNodeForPayload(nodeId) : null,
+                lang: isEn ? 'en' : 'zh_CN',
+                initialDays: ranges.size === 1 ? [...ranges][0] : 30
+            }, button);
         }
 
         function cell(metrics, key, text, description, spokenLabel = labels[key]) {
@@ -1071,7 +1126,7 @@
             if (!metrics) {
                 metrics = document.createElement('span');
                 metrics.className = 'canvas-info-metrics canvas-info-metrics-columns';
-                metrics.addEventListener('click', event => event.stopPropagation());
+                metrics.addEventListener('click', onMetricClick);
                 order.filter(key => key !== 'tree').forEach(key => {
                     const part = document.createElement('span');
                     part.className = `canvas-info-metric-${key}`;
@@ -1082,8 +1137,17 @@
                     part.append(label, value);
                     metrics.appendChild(part);
                 });
+                const button = document.createElement('button');
+                button.type = 'button';
+                button.className = 'canvas-info-trend';
+                button.setAttribute('aria-haspopup', 'dialog');
+                metrics.append(button);
                 row.prepend(metrics);
             }
+            const trend = metrics.querySelector('.canvas-info-trend');
+            trend.hidden = !isFolder && !url;
+            trend.title = isFolder ? (isEn ? 'Folder trends' : '文件夹使用趋势') : (isEn ? 'Usage trends' : '使用趋势');
+            trend.setAttribute('aria-label', trend.title + ' · ' + (row.dataset.nodeTitle || raw?.title || url || labels.tree));
             const indent = `${indentation(row, tree, styleCache)}px`;
             metrics.style.setProperty('--canvas-info-indent', indent);
             row.style.setProperty('--canvas-info-row-indent', indent);
@@ -1250,5 +1314,5 @@
         };
     }
 
-    root.CanvasInfoMetrics = { attach };
+    root.CanvasInfoMetrics = { attach, openTrends, get loadingTrends() { return !!pendingTrends && !pendingTrends.signal.aborted; } };
 })(window);

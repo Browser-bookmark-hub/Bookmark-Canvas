@@ -148,7 +148,7 @@ function handleArrowIntoPreview(view, event) {
   return true;
 }
 
-function buildDecorations(state) {
+function buildDecorations(state, requestRenderer) {
   const { from, to } = state.selection;
   const decorations = [];
   state.doc.descendants((node, pos) => {
@@ -159,6 +159,11 @@ function buildDecorations(state) {
     if (from <= contentEnd && to >= contentStart) return false;
     const source = (node.textContent || '').trim();
     if (!source) return false;
+    if (typeof window === 'undefined') return false;
+    if (typeof window.pele?.render !== 'function') {
+      requestRenderer();
+      return false;
+    }
     const preview = renderMermaidPreview(source);
     if (!preview) return false;
     decorations.push(Decoration.node(pos, pos + node.nodeSize, { class: 'mermaid-live-source-hidden' }));
@@ -177,13 +182,31 @@ export default Extension.create({
   name: 'canvasMermaidLivePreview',
 
   addProseMirrorPlugins() {
+    const editor = this.editor;
+    let loading = false;
+    const requestRenderer = async () => {
+      if (loading || typeof window.loadCanvasPele !== 'function') return;
+      loading = true;
+      try {
+        await window.loadCanvasPele();
+        // Rebuild from the current text and selection, without adding an undo step.
+        if (!editor.isDestroyed) {
+          editor.view.dispatch(editor.state.tr.setMeta(mermaidLivePreviewKey, true).setMeta('addToHistory', false));
+        }
+      } catch (error) {
+        console.warn('[Mermaid] Live preview unavailable', error);
+      } finally {
+        loading = false;
+      }
+    };
     return [
       new Plugin({
         key: mermaidLivePreviewKey,
         state: {
-          init: (_, state) => buildDecorations(state),
+          init: (_, state) => buildDecorations(state, requestRenderer),
           apply: (tr, previous, _oldState, newState) => (
-            (tr.docChanged || tr.selectionSet) ? buildDecorations(newState) : previous
+            (tr.docChanged || tr.selectionSet || tr.getMeta(mermaidLivePreviewKey))
+              ? buildDecorations(newState, requestRenderer) : previous
           ),
         },
         // 选中图并不产生事务；之后任何移动光标/输入的事务都说明用户已转向别处，取消图的选中

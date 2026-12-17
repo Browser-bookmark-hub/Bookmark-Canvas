@@ -7725,8 +7725,11 @@ html.side-panel-mode .bookmark-add-secondary-actions .modal-btn {
 }
 
 .bookmark-context-submenu.is-info-submenu {
-    min-width: 235px !important;
-    max-width: 295px !important;
+    min-width: min(235px, 100vw - 16px) !important;
+    max-width: min(295px, 100vw - 16px) !important;
+    max-height: calc(100dvh - 16px);
+    overflow: auto;
+    overscroll-behavior: contain;
     padding: 10px 12px !important;
 }
 
@@ -8050,6 +8053,44 @@ html.side-panel-mode .bookmark-add-secondary-actions .modal-btn {
     display: flex;
     flex-direction: column;
     gap: 3px;
+}
+
+.info-trend-btn::before,
+.canvas-info-trend::before {
+    content: "";
+    width: 17px;
+    height: 17px;
+    flex: none;
+    background: currentColor;
+    mask: url("charts/trend.svg") center / contain no-repeat;
+}
+.info-card-container > .info-trend-btn {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    flex: none;
+    padding: 6px 10px 6px 8px;
+    font: inherit;
+    font-weight: 500;
+    cursor: pointer;
+    border: 1px solid color-mix(in srgb, currentColor 16%, transparent);
+    border-radius: 6px;
+    color: var(--text-primary);
+    background: color-mix(in srgb, currentColor 3%, transparent);
+}
+.info-trend-btn::after {
+    content: "";
+    width: 5px;
+    height: 5px;
+    margin-inline-start: auto;
+    border-top: 1.5px solid;
+    border-right: 1.5px solid;
+    transform: rotate(45deg);
+    opacity: .65;
+}
+.info-card-container > .info-trend-btn:is(:hover, :focus-visible) {
+    background: color-mix(in srgb, currentColor 8%, transparent);
+    border-color: color-mix(in srgb, currentColor 32%, transparent);
 }
 
 .info-card-times-row {
@@ -8417,16 +8458,12 @@ html.side-panel-mode .bookmark-add-secondary-actions .modal-btn {
     color: var(--accent-green, #34c759) !important;
 }
 
-.info-loading {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    gap: 8px;
-    padding: 16px 0;
-    color: var(--text-secondary);
-    font-size: 12.5px;
+.bookmark-context-submenu.is-info-submenu:empty {
+    visibility: hidden;
+    animation: none;
 }
 
+.info-card-stats { display: contents; }
 
 .bookmark-context-submenu .context-menu-item {
     padding: 6px 12px !important;

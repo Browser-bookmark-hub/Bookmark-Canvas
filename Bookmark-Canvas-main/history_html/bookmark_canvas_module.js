@@ -22701,6 +22701,7 @@ function __openCanvasMermaidLightbox(wrapper, options = {}) {
 
     const onKeyDown = (e) => {
         if (!overlay.classList.contains('active')) return;
+        if (isInfo && (window.CanvasInfoMetrics?.loadingTrends || e.target?.closest?.('dialog.usage-trends'))) return;
         if (isInfo && document.querySelector('.canvas-mermaid-lightbox-overlay.active:not(.canvas-info-lightbox-overlay)')) return;
         if (isInfo && e.target && e.target.closest && e.target.closest('input, textarea, select, [contenteditable="true"]')) return;
         if (isInfo && /^Arrow(Left|Right|Up|Down)$/.test(e.key) && e.target && e.target.closest && e.target.closest('.canvas-info-resize-handle')) return;
@@ -23133,13 +23134,28 @@ function __normalizeMermaidDiagramKeyword(code) {
     return lines.join('\n');
 }
 
+// The bundled module publishes window.pele. Both preview paths share the
+// browser's module cache, including when several cards open at once.
+async function loadCanvasPele() {
+    if (!window.pele?.render) await import('./vendor/pele.min.js');
+    if (!window.pele?.render) throw new Error('Pele renderer unavailable');
+    return window.pele;
+}
+
+async function renderCanvasMermaidWhenReady(containerEl) {
+    try {
+        await loadCanvasPele();
+        // The card may have been edited or replaced during the first import.
+        renderCanvasMermaidDiagrams(containerEl);
+    } catch (error) {
+        console.warn('[Mermaid] Preview unavailable', error);
+    }
+}
+
 function renderCanvasMermaidDiagrams(containerEl) {
     if (!containerEl || typeof window === 'undefined') return;
     try { __bindCanvasMermaidSelectionClear(); } catch (_) { }
     if (containerEl.contentEditable === 'true' || containerEl.__tiptapInstance) return;
-    const pele = window.pele;
-    if (!pele || typeof pele.render !== 'function') return;
-
     const codeBlocks = Array.from(containerEl.querySelectorAll('pre > code, pre[class*="mermaid" i] > code, code[class*="mermaid" i]'));
     if (!codeBlocks || codeBlocks.length === 0) return;
 
@@ -23160,14 +23176,16 @@ function renderCanvasMermaidDiagrams(containerEl) {
         return false;
     };
 
-    codeBlocks.forEach((codeEl) => {
-        if (!isMermaid(codeEl)) return;
+    const pele = window.pele;
+    for (const codeEl of codeBlocks) {
+        if (!isMermaid(codeEl)) continue;
         const pre = codeEl.closest('pre');
-        if (!pre || pre.closest('.pele-diagram-container')) return;
-        if (isElementEditable(pre)) return;
+        if (!pre || pre.closest('.pele-diagram-container')) continue;
+        if (isElementEditable(pre)) continue;
 
         const rawCode = (codeEl.textContent || '').trim();
-        if (!rawCode) return;
+        if (!rawCode) continue;
+        if (!pele?.render) return renderCanvasMermaidWhenReady(containerEl);
 
         try {
             const sanitizedCode = __normalizeMermaidDiagramKeyword(rawCode);
@@ -23215,6 +23233,8 @@ function renderCanvasMermaidDiagrams(containerEl) {
                         __selectCanvasMermaidDiagram(wrapper);
                     }
                 });
+                // The heading may already be folded by the time Pele loads.
+                if (pre.classList.contains('md-heading-hidden')) wrapper.classList.add('md-heading-hidden');
                 pre.parentNode.replaceChild(wrapper, pre);
             }
         } catch (err) {
@@ -23226,7 +23246,7 @@ function renderCanvasMermaidDiagrams(containerEl) {
                 pre.appendChild(badge);
             }
         }
-    });
+    }
 }
 
 function enhanceCanvasMarkdownTables(containerEl) {

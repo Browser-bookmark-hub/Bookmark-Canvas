@@ -6,6 +6,18 @@ const { test } = require('node:test');
 const source = fs.readFileSync(path.resolve(__dirname, '../../../Bookmark-Canvas-main/history_html/search/history_stats_service.js'), 'utf8');
 const DAY = 86400000;
 const now = Date.UTC(2026, 11, 8, 12);
+
+test('trend reads can group deduplicated visits at local midnight without changing UTC ledger days', () => {
+  const { context } = setup();
+  const midnight = Date.UTC(2026, 11, 7, 16);
+  const before = { visitId: '1', visitTime: midnight - 1, transition: 'link' };
+  const after = { visitId: '2', visitTime: midnight + 1, transition: 'link' };
+  const lists = [[before, after], [after]];
+  const local = context.dedupeAndBucketVisits(lists, now, 0, t => Math.floor((t + 8 * 3600000) / DAY));
+  assert.deepEqual([...local.dayBuckets.values()].map(tuple => tuple[0]), [1, 1]);
+  assert.equal(context.dedupeAndBucketVisits(lists, now).dayBuckets.size, 1);
+  assert.equal(context.dedupeAndBucketVisits(lists, now, midnight).totalCount, 1);
+});
 function setup() {
   const context = vm.createContext({ console, Map, Set, Date: class extends Date { static now() { return now; } }, Promise,
     DAY_MS: DAY, ARCHIVE_ROLLUP_DAYS: 95, REDIRECT_DEDUP_WINDOW_MS: 500, GET_VISITS_BATCH_SIZE: 100,

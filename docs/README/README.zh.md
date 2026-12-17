@@ -125,6 +125,18 @@ https://raw.githubusercontent.com/Browser-bookmark-hub/Bookmark-Canvas/main/Book
 - [Obsidian Editing Toolbar](https://github.com/PKM-er/obsidian-editing-toolbar)
 - [AltSnap](https://github.com/RamonUnch/AltSnap)
 
+**扩展内置的第三方组件**
+
+| 上游项目 | 用途 | 构建方式 |
+| --- | --- | --- |
+| [Tiptap](https://github.com/ueberdosis/tiptap) | 富文本编辑与画布自定义扩展 | [`build-tiptap-bundle`](../../tools/build-tiptap-bundle/) |
+| [Pele](https://github.com/obsidianmd/pele) | 离线渲染 Mermaid 图表 | [`build-pele`](../../tools/build-pele/) |
+| [Apache ECharts](https://github.com/apache/echarts) | 书签信息中的逐日访问、唤醒与时长趋势图 | [`build-echarts`](../../tools/build-echarts/) |
+| [Tabulator](https://github.com/tabulator-tables/tabulator) | 搜索结果的表格视图 | 直接内置 |
+| [Marked](https://github.com/markedjs/marked) | 解析 Markdown | 直接内置 |
+| [idb](https://github.com/jakearchibald/idb) | 访问搜索和时间追踪所用的 IndexedDB 数据库 | 直接内置 |
+| [Font Awesome Free](https://github.com/FortAwesome/Font-Awesome) | 界面图标 | 直接内置 |
+
 ## 格式
 
 以下 R2-R7 格式示例来自 [AGENTS_template](https://github.com/Browser-bookmark-hub/Bookmark-Canvas/tree/main/Bookmark-Canvas-main/history_html/transfer_AI_sync/AGENTS_template)。示例数据包可参考 [Releases](https://github.com/Browser-bookmark-hub/Bookmark-Canvas/releases) 的部分版本。

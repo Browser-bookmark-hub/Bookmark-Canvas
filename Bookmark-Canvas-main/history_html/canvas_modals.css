@@ -7741,6 +7741,97 @@ html:lang(en) .sidebar:not(.mini) .sidebar-tab-btn .sidebar-tab-icon,
     max-width: 220px;
 }
 
+/* Bookmark and folder activity from the info card and overview. */
+.usage-trends {
+    margin: auto;
+    width: min(820px, calc(100vw - 16px));
+    max-height: calc(100dvh - 20px);
+    color: var(--text-primary);
+    background: var(--bg-elevated);
+    padding: 0;
+    border: 1px solid var(--border-color);
+    border-radius: 16px;
+    box-shadow: 0 16px 60px #0003;
+    font: inherit;
+    overflow: hidden;
+    container-type: inline-size;
+}
+.usage-trends[open] { display: flex; flex-direction: column; }
+.usage-trends::backdrop { background: rgb(0 0 0 / 34%); }
+.usage-trends-head, .usage-trends-tools, .usage-trends-title, .usage-trends-summary {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
+.usage-trends-head, .usage-trends-tools {
+    flex: none;
+    justify-content: space-between;
+    padding: 12px 20px;
+}
+.usage-trends-head { border-bottom: 1px solid var(--border-color); }
+.usage-trends-title { min-width: 0; flex-wrap: wrap; gap: 4px 10px; }
+.usage-trends-tools[hidden] { display: none; }
+.usage-trends-scope { color: var(--text-secondary); font-size: 12px; }
+.usage-trends-title h2 { margin: 0; font-size: 16px; font-weight: 600; white-space: nowrap; }
+.usage-trends-title span {
+    color: var(--text-secondary);
+    font-size: 13px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.usage-trends button {
+    cursor: pointer;
+    border: none;
+    background: transparent;
+    border-radius: 7px;
+    font: inherit;
+    color: inherit;
+}
+.usage-trends .usage-trends-close { flex: none; width: 30px; height: 30px; }
+.usage-trends button:hover { background: var(--bg-tertiary); }
+.usage-trends-tools { flex-wrap: wrap; color: var(--text-secondary); font-size: 12px; }
+.usage-trends-ranges { display: flex; gap: 3px; }
+.usage-trends-ranges button { padding: 6px 11px; }
+.usage-trends-ranges button[aria-pressed="true"] {
+    color: var(--text-primary);
+    font-weight: 600;
+    background: color-mix(in srgb, var(--accent-primary) 16%, transparent);
+}
+.usage-trends-status { margin: 8px 18px 16px; color: var(--text-secondary); font-size: 13px; }
+.usage-trends-scroll { overflow: auto; overscroll-behavior: contain; padding: 0 14px 14px; }
+.usage-trends-stage {
+    position: relative;
+    height: clamp(504px, calc(100dvh - 170px), 720px);
+    background: var(--bg-primary);
+    border-radius: 12px;
+}
+.usage-trends-plot { width: 100%; height: 100%; outline-offset: -2px; }
+.usage-trends-summary {
+    position: absolute;
+    inset-inline: 14px;
+    height: 44px;
+    gap: 7px;
+    font-size: 13px;
+    font-weight: 500;
+    pointer-events: none;
+}
+.usage-trends-summary + .usage-trends-summary { border-top: 1px solid color-mix(in srgb, var(--text-primary) 12%, transparent); }
+.usage-trends-summary i, .usage-trends-tip i { width: 9px; height: 9px; border-radius: 3px; }
+.usage-trends-summary strong { margin-inline-start: auto; font-size: 15px; font-variant-numeric: tabular-nums; }
+.usage-trends-tip { border-radius: 14px !important; box-shadow: 0 6px 24px #0002 !important; }
+.usage-trends-tip div { display: flex; align-items: center; gap: 6px; }
+.usage-trends-tip b { margin-inline-start: auto; padding-left: 8px; font-variant-numeric: tabular-nums; }
+.usage-trends-live { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+@container (inline-size < 520px) {
+    .usage-trends-head, .usage-trends-tools { padding: 8px 12px; gap: 5px; }
+    .usage-trends-scroll { padding: 0 5px 5px; }
+    .usage-trends-summary { inset-inline: 9px; font-size: 12px; }
+    .usage-trends-summary strong { font-size: 13px; }
+    .usage-trends-ranges { justify-content: space-between; width: 100%; }
+    .usage-trends-ranges button { flex: 1; }
+}
+
 /* Native modal keeps focus and scrolling contained in both tab and side panel. */
 .canvas-info-manage,
 .canvas-info-manage-confirm {

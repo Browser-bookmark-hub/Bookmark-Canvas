@@ -129,6 +129,20 @@ test('URL wins before title access; fallback is exact, host-scoped and unambiguo
     assert.equal(matcher.matchBookmarkUrl(savedUrl, title, targets, index), canonical);
 });
 
+test('closing a large folder trend stops the next batch of visit reads', async () => {
+    const leaves = Array.from({ length: 250 }, (_, i) => ({ url: `https://example.test/${i}` }));
+    const h = fixture(leaves);
+    const controller = new AbortController();
+    let reads = 0;
+    h.api.history.getVisits = (_, cb) => {
+        reads++;
+        controller.abort();
+        cb([]);
+    };
+    await assert.rejects(h.stats.getFolderVisitDays(leaves, () => 100, controller.signal), { name: 'AbortError' });
+    assert.ok(reads > 0 && reads < leaves.length);
+});
+
 test('history initialization, single queries, folders and restart share fallback visits without the 15 URL-variant limit', async () => {
     const h = fixture();
     h.add(savedUrl, 'A different title still matches the URL');
@@ -139,7 +153,10 @@ test('history initialization, single queries, folders and restart share fallback
     assert.equal(single.visitCount, 22, 'single URL queries use the same title fallback as the index');
     assert.equal(h.queries.filter(query => query.text === title).length, 1);
     assert.equal((await h.stats.getFolderHistoryStats([saved, saved])).totalVisits, 22);
+    const daily = () => h.stats.getFolderVisitDays([saved, saved], () => 100);
+    assert.equal((await daily()).get(100)[0], 22, 'cold daily lookup counts each URL once');
     await h.refresh();
+    assert.equal((await daily()).get(100)[0], 22, 'warm daily lookup retains title matches');
     assert.equal(h.stats.getBookmarkStatsFromIndex(saved).visitCount, 22);
     assert.equal(h.stats.computeFolderAggregatedStats([saved, saved]).totalVisits, 22);
     assert.equal(h.snapshot().titleAliases?.[0]?.[1]?.length || 0, 21);

@@ -5570,7 +5570,34 @@ html.side-panel-mode .perf-tri-state button {
 .canvas-info-lightbox-overlay .canvas-info-height-resized .canvas-info-lightbox-card.canvas-info-external-controls .permanent-section-body,
 .canvas-info-lightbox-overlay .canvas-info-height-resized .canvas-info-lightbox-card.canvas-info-external-controls .temp-node-body { overflow-y: auto !important; }
 .canvas-info-lightbox-card.canvas-info-external-controls .canvas-info-metrics-header { padding-top: 0; }
-.canvas-info-lightbox-card .canvas-info-control-row { position: relative; display: flex; align-items: flex-start; flex: 0 0 34px; min-height: 34px; }
+.canvas-info-lightbox-card .canvas-info-control-row {
+    position: relative;
+    display: flex;
+    align-items: flex-start;
+    flex: 0 0 34px;
+    min-height: 34px;
+    padding-left: var(--canvas-info-gutter);
+}
+/* Give the disclosure triangles a predictable left edge across fonts and zoom levels. */
+.canvas-info-control-row > details > summary {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    list-style: none;
+}
+.canvas-info-control-row > details:first-child > summary {
+    padding-left: 0;
+}
+.canvas-info-control-row > details > summary::before {
+    content: "";
+    width: 8px;
+    height: 8px;
+    background: currentColor;
+    clip-path: polygon(0 0, 90% 50%, 0 100%);
+}
+.canvas-info-control-row > details[open] > summary::before {
+    clip-path: polygon(0 0, 100% 0, 50% 90%);
+}
 .canvas-info-control-row > :is(.canvas-info-settings, .canvas-info-fields, .canvas-info-export) { position: relative; left: auto; right: auto; }
 .canvas-info-lightbox-card .canvas-info-top-scroll {
     position: relative;
@@ -5619,6 +5646,7 @@ html.side-panel-mode .perf-tri-state button {
 
 /* Three aligned metadata columns sit before the existing, indented tree. */
 .canvas-info-lightbox-card {
+    --canvas-info-gutter: 26px;
     --canvas-info-created-width: var(--canvas-info-created-size, 106px);
     --canvas-info-visited-width: var(--canvas-info-visited-size, 106px);
     --canvas-info-visits-width: var(--canvas-info-visits-size, 72px);
@@ -5631,10 +5659,10 @@ html.side-panel-mode .perf-tri-state button {
 .canvas-info-lightbox-card.canvas-info-hide-visits { --canvas-info-visits-width: 0px; }
 
 .canvas-info-lightbox-card .bookmark-tree {
-    padding-left: var(--canvas-info-before-width, 284px);
+    padding-left: calc(var(--canvas-info-before-width, 284px) + var(--canvas-info-gutter));
     padding-right: var(--canvas-info-after-width, 0px);
     width: 100%;
-    min-width: var(--canvas-info-columns-width);
+    min-width: calc(var(--canvas-info-columns-width) + var(--canvas-info-gutter));
     box-sizing: border-box;
 }
 
@@ -5724,6 +5752,48 @@ html.side-panel-mode .perf-tri-state button {
     cursor: default;
 }
 .canvas-info-metrics > span { pointer-events: auto; }
+/* Keep the row hovered while crossing the tree indentation and the icon gap. */
+.canvas-info-metrics::before {
+    content: "";
+    position: absolute;
+    z-index: -1;
+    left: -4px;
+    width: calc(4px + var(--canvas-info-before-width) + var(--canvas-info-indent));
+    height: 24px;
+    top: 50%;
+    transform: translateY(-50%);
+    pointer-events: auto;
+}
+.canvas-info-metrics > .canvas-info-trend:not([hidden]) {
+    position: absolute;
+    right: 100%;
+    top: 50%;
+    transform: translateY(-50%);
+    display: grid;
+    place-items: center;
+    width: 23px;
+    margin-right: 3px;
+    height: 24px;
+    border: 0;
+    padding: 0;
+    border-radius: 5px;
+    color: var(--text-secondary);
+    background: transparent;
+    cursor: pointer;
+    pointer-events: auto;
+    opacity: 0;
+    transition: opacity .12s, color .12s;
+}
+.tree-item:hover > .canvas-info-metrics > .canvas-info-trend:not([hidden]),
+.canvas-info-metrics > .canvas-info-trend:focus-visible:not([hidden]) { opacity: 1; }
+.canvas-info-metrics > .canvas-info-trend:not([hidden]):is(:hover, :focus-visible) {
+    color: var(--text-primary);
+    background: color-mix(in srgb, currentColor 7%, transparent);
+    outline-offset: -2px;
+}
+@media (hover: none) {
+    .canvas-info-metrics > .canvas-info-trend:not([hidden]) { opacity: 1; }
+}
 
 .canvas-info-metric-label {
     position: absolute;

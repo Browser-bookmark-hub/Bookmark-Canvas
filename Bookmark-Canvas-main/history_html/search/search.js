@@ -23549,6 +23549,45 @@ function bindCanvasGridRightScrollbarEvents() {
 // ==================== Tabulator 表格视图控制器与适配器 ====================
 
 let canvasSearchTabulatorInstance = null;
+let tabulatorAssets = null;
+let pendingTableMount = null;
+
+async function loadTabulatorAssets() {
+    const css = document.createElement('link');
+    css.rel = 'stylesheet';
+    css.href = 'vendor/tabulator.min.css';
+    const styles = new Promise((resolve, reject) => {
+        css.onload = resolve;
+        css.onerror = () => reject(new Error('Tabulator stylesheet unavailable'));
+        // Search overrides must stay after the library stylesheet.
+        document.head.insertBefore(css, document.head.querySelector('link[href="search/search.css"]'));
+    });
+    try {
+        await Promise.all([styles, import('../vendor/tabulator.min.js')]);
+        if (typeof Tabulator !== 'function') throw new Error('Tabulator unavailable');
+    } catch (error) {
+        css.remove();
+        tabulatorAssets = null;
+        throw error;
+    }
+}
+
+async function mountSearchTable(container, results, query, isZh, skipEnsureVisible) {
+    if (!container) return;
+    pendingTableMount = container;
+    try {
+        await (tabulatorAssets ||= loadTabulatorAssets());
+        if (pendingTableMount !== container || !container.isConnected || !isSearchPanelTableView()) return;
+        feedCanvasSearchTabulatorData(container, results, query, isZh);
+        syncSearchTableCandidate(searchUiState.selectedIndex, { ensureVisible: !skipEnsureVisible });
+    } catch (error) {
+        if (pendingTableMount !== container || !container.isConnected) return;
+        console.error('[Search Tabulator]', error);
+        container.textContent = isZh ? '表格加载失败，请重试。' : 'Could not load table. Please retry.';
+    } finally {
+        if (pendingTableMount === container) pendingTableMount = null;
+    }
+}
 let canvasSearchTabulatorActiveMode = '';
 let isAppendingTableChunk = false;
 let canvasTabulatorEmptyGridRaf = null;
@@ -23737,6 +23776,7 @@ function flushRemainingCanvasSearchTableChunks() {
 }
 
 function destroyCanvasSearchTabulator() {
+    pendingTableMount = null;
     cancelCanvasSearchTabulatorLazyLoad();
     if (canvasTabulatorRightScrollRaf) {
         cancelAnimationFrame(canvasTabulatorRightScrollRaf);
@@ -29708,7 +29748,7 @@ function renderCanvasSearchResults(results, options = {}) {
             }
 
             renderOrUpdateSearchPanelHeader(panel, html);
-            feedCanvasSearchTabulatorData(panel.querySelector('#canvasSearchTabulatorTable'), displayResults, renderQuery, isZh);
+            mountSearchTable(panel.querySelector('#canvasSearchTabulatorTable'), displayResults, renderQuery, isZh, options.skipEnsureVisible);
         } else {
             // 已有表格容器与实例：不重建外层 DOM，仅更新顶部工具栏并流式更新数据
             existingWrapper.style.display = 'flex';
@@ -29739,7 +29779,7 @@ function renderCanvasSearchResults(results, options = {}) {
         if (typeof syncCanvasSearchSelectionBar === 'function') {
             syncCanvasSearchSelectionBar(panel);
         }
-        syncSearchTableCandidate(searchUiState.selectedIndex, { ensureVisible: !options.skipEnsureVisible });
+        if (!pendingTableMount) syncSearchTableCandidate(searchUiState.selectedIndex, { ensureVisible: !options.skipEnsureVisible });
         requestAnimationFrame(() => {
             safeRedrawCanvasSearchTabulator(false);
             if (typeof syncCanvasTabulatorTopScrollbar === 'function') syncCanvasTabulatorTopScrollbar();

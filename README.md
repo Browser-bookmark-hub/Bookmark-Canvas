@@ -125,6 +125,18 @@ When an empty canvas first opens, three guide cards are visible: **Canvas Basics
 - [Obsidian Editing Toolbar](https://github.com/PKM-er/obsidian-editing-toolbar)
 - [AltSnap](https://github.com/RamonUnch/AltSnap)
 
+**Third-party components bundled with the extension**
+
+| Upstream project | Purpose | Build |
+| --- | --- | --- |
+| [Tiptap](https://github.com/ueberdosis/tiptap) | Rich text editing with custom canvas extensions | [`build-tiptap-bundle`](tools/build-tiptap-bundle/) |
+| [Pele](https://github.com/obsidianmd/pele) | Offline rendering of Mermaid diagrams | [`build-pele`](tools/build-pele/) |
+| [Apache ECharts](https://github.com/apache/echarts) | Daily visits, wakes and time charts in bookmark info | [`build-echarts`](tools/build-echarts/) |
+| [Tabulator](https://github.com/tabulator-tables/tabulator) | Search results in table view | Vendored |
+| [Marked](https://github.com/markedjs/marked) | Markdown parsing | Vendored |
+| [idb](https://github.com/jakearchibald/idb) | IndexedDB access for search and time tracking | Vendored |
+| [Font Awesome Free](https://github.com/FortAwesome/Font-Awesome) | Interface icons | Vendored |
+
 ## Format
 
 The following R2-R7 format examples are mirrored from [AGENTS_template](https://github.com/Browser-bookmark-hub/Bookmark-Canvas/tree/main/Bookmark-Canvas-main/history_html/transfer_AI_sync/AGENTS_template). Sample data packages are available from selected [Releases](https://github.com/Browser-bookmark-hub/Bookmark-Canvas/releases).

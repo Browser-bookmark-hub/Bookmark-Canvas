@@ -292,9 +292,9 @@
     }
 
     /**
-     * 过滤无效访问并执行同规范化 URL 重定向链去重，再按 UTC 天分桶汇总
+     * 过滤无效访问并执行同规范化 URL 重定向链去重。持久化账本默认按 UTC 天汇总。
      */
-    function dedupeAndBucketVisits(visitLists, anchorTime = Date.now(), minVisitTime = 0) {
+    function dedupeAndBucketVisits(visitLists, anchorTime = Date.now(), minVisitTime = 0, dayNumber = getDayNum) {
         const safeMinTime = Math.max(0, Number(minVisitTime) || 0);
         const visitById = new Map();
         const untrackedVisits = [];
@@ -348,7 +348,7 @@
             const clampedTime = Math.min(Number(v.visitTime), anchorTime);
             if (!(clampedTime > 0) || !Number.isFinite(clampedTime)) return;
             if (clampedTime < safeMinTime) return;
-            const dayNum = Math.max(0, getDayNum(clampedTime));
+            const dayNum = Math.max(0, dayNumber(clampedTime));
             let tuple = dayBuckets.get(dayNum);
             if (!tuple) {
                 tuple = [0, 0];
@@ -384,7 +384,7 @@
         return lists;
     }
 
-    async function collectBucketedVisitsForCanonical(rawUrls, anchorTime = Date.now(), minVisitTime = 0) {
+    async function collectBucketedVisitsForCanonical(rawUrls, anchorTime = Date.now(), minVisitTime = 0, dayNumber = getDayNum) {
         const uniqueUrls = Array.from(new Set(
             (Array.isArray(rawUrls) ? rawUrls : [rawUrls])
                 .filter((u) => typeof u === 'string' && u.length > 0)
@@ -409,7 +409,7 @@
                 break;
             }
         }
-        return { ...dedupeAndBucketVisits(visitLists, anchorTime, minVisitTime), urlHasValidVisit };
+        return { ...dedupeAndBucketVisits(visitLists, anchorTime, minVisitTime, dayNumber), urlHasValidVisit };
     }
 
     function scheduleIdleUnload() {
@@ -3264,11 +3264,21 @@
      * 按「老账底数 (< rebuildStartDay) + 近端实时 getVisits (>= rebuildStartDay)」精确合算，
      * 并校验 canvas_history_purged_at 防止清库后冷态右键残余旧账。
      */
-    async function getSingleUrlHistoryStats(targetUrl, targetTitle = '') {
+    async function getSingleUrlHistoryStats(targetUrl) {
         if (!targetUrl || typeof targetUrl !== 'string') {
             return { visitCount: 0, lastVisitTime: 0 };
         }
+        const { bucketed, baseCount, baseLastVisitTime, rebuildStartDay } = await readSingleUrlVisits(targetUrl);
+        return mergeBucketedVisitsWithBase(bucketed, baseCount, baseLastVisitTime, rebuildStartDay);
+    }
 
+    // Group individual visits before their timestamps are lost in the UTC ledger.
+    async function getSingleUrlVisitDays(url, dayNumber) {
+        const { bucketed } = await readSingleUrlVisits(url, dayNumber);
+        return bucketed.dayBuckets;
+    }
+
+    async function readSingleUrlVisits(targetUrl, dayNumber = getDayNum) {
         const anchorTime = Date.now();
         const rebuildStartDay = getRebuildStartDay(anchorTime);
         const parsed = parseCanonicalUrl(targetUrl);
@@ -3360,18 +3370,21 @@
             : [];
 
         const bucketed = dedupeAndBucketVisits(
-            [primaryVisits, ...knownVariantVisits, ...extraVisitLists], anchorTime, effectivePurgedAt
+            [primaryVisits, ...knownVariantVisits, ...extraVisitLists], anchorTime, effectivePurgedAt, dayNumber
         );
-        return mergeBucketedVisitsWithBase(bucketed, baseCount, baseLastVisitTime, rebuildStartDay);
+        return { bucketed, baseCount, baseLastVisitTime, rebuildStartDay };
     }
 
     /**
      * 文件夹聚合统计查询：热索引未过水位且无删除信号时 O(1) 读内存；
      * 冷态批量发现该文件夹的标题补充地址，再合算访问明细与既有老账底数。
      */
-    async function getFolderHistoryStats(childBookmarks) {
+    async function getFolderHistoryStats(childBookmarks, daily = null) {
+        // Lifetime totals cannot be split back into local dates. Reuse the folder
+        // lookup and deduplication below, collecting days before adding any archive.
+        const days = daily ? new Map() : null;
         if (!Array.isArray(childBookmarks) || childBookmarks.length === 0) {
-            return { totalVisits: 0, lastVisitTime: 0, bookmarkCount: 0, topBookmark: null };
+            return days || { totalVisits: 0, lastVisitTime: 0, bookmarkCount: 0, topBookmark: null };
         }
 
         const targetCanonicals = new Set();
@@ -3392,7 +3405,7 @@
         }
 
         if (targetCanonicals.size === 0) {
-            return computeFolderAggregatedStats(childBookmarks, new Map());
+            return days || computeFolderAggregatedStats(childBookmarks, new Map());
         }
 
         const anchorTime = Date.now();
@@ -3402,7 +3415,7 @@
             touchMemory();
         }
 
-        if (canUseWarmMemory) {
+        if (canUseWarmMemory && !daily) {
             const whitelistStillIncomplete = !internalCache.syncedWithCompleteWhitelist && isTempSectionsReady();
             if (internalCache.titleMatchingReady && !whitelistStillIncomplete && (anchorTime - (internalCache.lastSyncTime || 0) <= WATERMARK_INTERVAL_MS)) {
                 const stored = await storageLocalGet([
@@ -3419,14 +3432,12 @@
             return computeFolderAggregatedStats(childBookmarks, (warmResult && warmResult.urlMap) || internalCache.urlMap);
         }
 
-        let stored = null;
-
         const rawSnapshotPromise = (!canUseWarmMemory && typeof window !== 'undefined' && typeof window.SearchIndexDb?.getBookmarkVisitStats === 'function')
             ? window.SearchIndexDb.getBookmarkVisitStats().catch(() => null)
             : Promise.resolve(null);
 
         const [resolvedStorage, rawSnapshot] = await Promise.all([
-            stored ? Promise.resolve(stored) : storageLocalGet([STORAGE_KEY_PURGED_AT]),
+            storageLocalGet([STORAGE_KEY_PURGED_AT]),
             rawSnapshotPromise
         ]);
 
@@ -3453,7 +3464,10 @@
         const statsMap = new Map();
         const canonicalList = Array.from(targetCanonicals);
         const liveData = await resolveLiveBookmarkData();
-        const aliasState = { titleAliases: readTitleAliases(rawSnapshot?.titleAliases, targetCanonicals) };
+        daily?.signal?.throwIfAborted();
+        const aliasState = { titleAliases: canUseWarmMemory
+            ? new Map(canonicalList.map(url => [url, new Map(internalCache.titleAliases?.get(url) || [])]))
+            : readTitleAliases(rawSnapshot?.titleAliases, targetCanonicals) };
         await scanHistoryMatchesForTargets(
             targetCanonicals,
             Math.max(effectivePurgedAt, anchorTime - DEFAULT_HISTORY_DAYS * DAY_MS),
@@ -3463,6 +3477,7 @@
         );
 
         for (let start = 0; start < canonicalList.length; start += GET_VISITS_BATCH_SIZE) {
+            daily?.signal?.throwIfAborted();
             const slice = canonicalList.slice(start, start + GET_VISITS_BATCH_SIZE);
             await Promise.all(slice.map(async (canonicalUrl) => {
                 const base = useLedgerBase
@@ -3477,7 +3492,16 @@
                     if (base.knownVariants[j]) candidateSet.add(base.knownVariants[j]);
                 }
                 const candidateUrls = Array.from(candidateSet);
-                const bucketed = await collectBucketedVisitsForCanonical(candidateUrls, anchorTime, effectivePurgedAt);
+                const bucketed = await collectBucketedVisitsForCanonical(candidateUrls, anchorTime, effectivePurgedAt, daily?.dayNumber);
+                if (days) {
+                    for (const [day, [count, last]] of bucketed.dayBuckets) {
+                        const total = days.get(day) || [0, 0];
+                        total[0] += count;
+                        total[1] = Math.max(total[1], last);
+                        days.set(day, total);
+                    }
+                    return;
+                }
                 statsMap.set(
                     canonicalUrl,
                     mergeBucketedVisitsWithBase(bucketed, base.baseCount, base.baseLastVisitTime, rebuildStartDay)
@@ -3489,7 +3513,7 @@
             }
         }
 
-        return computeFolderAggregatedStats(childBookmarks, { urlMap: statsMap });
+        return days || computeFolderAggregatedStats(childBookmarks, { urlMap: statsMap });
     }
 
     // Window projections are separate from lifetime totals. The map identity
@@ -3570,9 +3594,9 @@
         touchMemory();
         return { ...visits, timeMap, visitVersion: internalCache.lastKnownSavedAt || 0 };
     }
-    async function singleMetrics(url, title) {
+    async function singleMetrics(url) {
         const canonical = normalizeHistoryUrl(url);
-        const [visits, times] = await Promise.all([getSingleUrlHistoryStats(url, title), root.TimeTrackingClient?.loadSingle(canonical)]);
+        const [visits, times] = await Promise.all([getSingleUrlHistoryStats(url), root.TimeTrackingClient?.loadSingle(canonical)]);
         touchMemory();
         return { ...visits, wakeCount: 0, activeTimeMs: 0, ...times?.get(canonical) };
     }
@@ -3610,6 +3634,8 @@
         ensureHistoryStatsIndex: ensureMetrics,
         getBookmarkStatsFromIndex,
         getSingleUrlHistoryStats: singleMetrics,
+        getSingleUrlVisitDays,
+        getFolderVisitDays: (leaves, dayNumber, signal) => getFolderHistoryStats(leaves, { dayNumber, signal }),
         getFolderHistoryStats: folderMetrics,
         computeFolderAggregatedStats,
         getDomainStats,

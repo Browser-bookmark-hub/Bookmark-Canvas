@@ -33,7 +33,7 @@ const getTreeExportDownloadFolder = () => [getTreeExportRootFolder(), getTreeExp
 // z-index 分层约定（本文件 inline 样式使用的常量；其余层级散落在 history.css / canvas_modals.css）：
 //   100000        模态框（canvas_modals.css）
 //   100001-100002 小型确认弹窗 / 帮助气泡（canvas_modals.css）
-//   100100        右键菜单系三级面板（本文件：标签位置面板 + 跳转设置面板）
+//   100100        右键信息卡、标签位置面板、跳转设置面板
 //                 ——菜单是最瞬态的层，任意外部点击即消；必须高于确认弹窗，
 //                 否则菜单项被压住无法点击（反向共存则一次点击即可自愈）
 //   999999        拖拽幽灵（.anchor-drag-ghost），合法最顶层
@@ -6428,6 +6428,8 @@ function renderSubmenu(context) {
         flushInfoSubmenuNoteEditor();
     }
     contextSubmenu.__flushInfoNoteEditor = null;
+    contextSubmenu.__activeInfoToken = null;
+    contextSubmenu.__refreshInfoStats = null;
     contextSubmenu.classList.remove('is-tag-submenu', 'is-trace-submenu', 'is-info-submenu', 'is-tab-placement-submenu');
 
     if (contextSubmenu.dataset.triggerAction === 'trace-submenu-trigger') {
@@ -6582,6 +6584,7 @@ function hideSubmenu() {
         flushInfoSubmenuNoteEditor();
         contextSubmenu.__flushInfoNoteEditor = null;
         contextSubmenu.__activeInfoToken = null;
+        contextSubmenu.__refreshInfoStats = null;
         contextSubmenu.style.display = 'none';
         contextSubmenu.classList.remove('is-tag-submenu', 'is-trace-submenu');
     }
@@ -6681,6 +6684,7 @@ function toggleSubmenu(triggerItem, context) {
 function updateSubmenuPosition() {
     if (!contextSubmenu || contextSubmenu.style.display !== 'block' || !lastSubmenuTriggerItem) return;
 
+    if (contextSubmenu.classList.contains('is-info-submenu') && !contextSubmenu.firstChild) return;
     const triggerItem = lastSubmenuTriggerItem;
     const newTriggerAction = contextSubmenu.dataset.triggerAction;
 
@@ -6845,13 +6849,22 @@ function updateSubmenuPosition() {
         transformOriginY = 'center';
     }
 
+    // The info card grows after its statistics arrive. On a narrow side panel
+    // it can overlap the parent menu, but its actions must stay reachable.
+    if (newTriggerAction === 'info-submenu-trigger') {
+        const dx = transformOriginX === 'right' ? submenuWidth - visualWidth : 0;
+        const dy = (submenuHeight - visualHeight) * (transformOriginY === 'bottom' ? 1 : transformOriginY === 'center' ? 0.5 : 0);
+        left = Math.max(8, Math.min(left + dx, viewportWidth - visualWidth - 8)) - dx;
+        top = Math.max(8, Math.min(top + dy, viewportHeight - visualHeight - 8)) - dy;
+    }
+
     // 应用 fixed 绝对定位和缩放 transform
     contextSubmenu.style.cssText = `
         position: fixed !important;
         display: block !important;
         left: ${left}px !important;
         top: ${top}px !important;
-        z-index: 10001 !important;
+        z-index: ${newTriggerAction === 'info-submenu-trigger' ? MENU_PANEL_ZINDEX : 10001} !important;
         margin: 0 !important;
         box-shadow: 0 4px 16px rgba(0, 0, 0, 0.25) !important;
         transform: scale(${scale}) !important;
@@ -8950,7 +8963,7 @@ function renderInfoTrackingRows(data, lang) {
     const wakes = Number(folder ? stats.totalWakes : stats.wakeCount) || 0;
     const duration = Number(folder ? stats.totalActiveTimeMs : stats.activeTimeMs) || 0;
     let html = row(folder ? (zh ? '累计唤醒' : 'TOTAL WAKES') : (zh ? '唤醒次数' : 'WAKES'), wakes ? String(wakes) : (zh ? '暂无唤醒记录' : 'No wakes recorded'));
-    html += row(folder ? (zh ? '累计时长' : 'TOTAL TIME') : (zh ? '活跃时长' : 'ACTIVE TIME'), duration ? window.HistoryStatsService.formatActiveTime(duration) : (zh ? '暂无追踪记录' : 'No tracking recorded'));
+    html += row(folder ? (zh ? '累计时长' : 'TOTAL TIME') : (zh ? '综合时长' : 'COMPOSITE TIME'), duration ? window.HistoryStatsService.formatActiveTime(duration) : (zh ? '暂无追踪记录' : 'No tracking recorded'));
     if (stats.lastActiveTime) html += row(zh ? '最近活跃' : 'LAST ACTIVE', new Date(stats.lastActiveTime).toLocaleString());
     if (stats.topActiveBookmark) html += row(zh ? '最常停留' : 'MOST TIME', `${stats.topActiveBookmark.title} · ${window.HistoryStatsService.formatActiveTime(stats.topActiveBookmark.activeTimeMs)}`);
     return html;
@@ -8959,7 +8972,7 @@ window.addEventListener('canvas-history-stats-updated', () => {
     if (contextSubmenu?.classList.contains('is-info-submenu') && contextSubmenu.style.display !== 'none') contextSubmenu.__refreshInfoStats?.();
 });
 
-function renderInfoSubmenu(context) {
+async function renderInfoSubmenu(context) {
     if (!contextSubmenu) return;
 
     const requestToken = Symbol('infoSubmenu');
@@ -9087,13 +9100,8 @@ function renderInfoSubmenu(context) {
         `;
     };
 
-    // 显示加载状态
-    contextSubmenu.innerHTML = `
-        <div class="info-loading">
-            <i class="fas fa-spinner fa-spin"></i>
-            <span>${lang === 'zh_CN' ? '正在查询...' : 'Querying...'}</span>
-        </div>
-    `;
+    // Leave the shared menu empty until the first complete card can be positioned.
+    contextSubmenu.replaceChildren();
 
     const renderCard = (data) => {
         let titleIconHtml = nodeIconHtml;
@@ -9187,59 +9195,8 @@ function renderInfoSubmenu(context) {
             }
         }
 
-        let statsHtml = '';
-        if (data.url && data.historyStats) {
-            const visitCount = Number(data.historyStats.visitCount) || 0;
-            const lastVisitTime = data.historyStats.lastVisitTime ? formatInfoTime(data.historyStats.lastVisitTime) : '';
-            const visitsText = visitCount > 0
-                ? (lang === 'zh_CN' ? `${visitCount} 次` : `${visitCount} visits`)
-                : (lang === 'zh_CN' ? '暂无访问记录' : 'No visits recorded');
-            statsHtml = `
-                <div class="info-card-row info-stats-visits-row">
-                    <span class="info-card-label">${lang === 'zh_CN' ? '访问频次' : 'VISITS'}</span>
-                    <span class="info-card-value">${escapeHtml(visitsText)}</span>
-                </div>
-            `;
-            if (lastVisitTime) {
-                statsHtml += `
-                    <div class="info-card-row info-stats-last-time-row">
-                        <span class="info-card-label">${lang === 'zh_CN' ? '最近访问' : 'LAST VISIT'}</span>
-                        <span class="info-card-value">${escapeHtml(lastVisitTime)}</span>
-                    </div>
-                `;
-            }
-        } else if (data.type === 'folder' && data.folderStats) {
-            const totalVisits = Number(data.folderStats.totalVisits) || 0;
-            const topBm = data.folderStats.topBookmark;
-            const visitsText = totalVisits > 0
-                ? (lang === 'zh_CN' ? `${totalVisits} 次` : `${totalVisits} visits`)
-                : (lang === 'zh_CN' ? '0 次' : '0 visits');
-            statsHtml = `
-                <div class="info-card-row info-stats-visits-row">
-                    <span class="info-card-label">${lang === 'zh_CN' ? '累计访问(书签)' : 'FOLDER VISITS (BOOKMARKS)'}</span>
-                    <span class="info-card-value">${escapeHtml(visitsText)}</span>
-                </div>
-            `;
-            if (topBm && topBm.title) {
-                statsHtml += `
-                    <div class="info-card-row info-stats-top-bm-row" title="${escapeHtml(topBm.title)}">
-                        <span class="info-card-label">${lang === 'zh_CN' ? '最常访问' : 'TOP BOOKMARK'}</span>
-                        <span class="info-card-value" style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">${escapeHtml(topBm.title)} (${topBm.visitCount}次)</span>
-                    </div>
-                `;
-            }
-        } else if (data.statsPending) {
-            const label = (data.type === 'folder' || !data.url)
-                ? (lang === 'zh_CN' ? '累计访问(书签)' : 'FOLDER VISITS (BOOKMARKS)')
-                : (lang === 'zh_CN' ? '访问频次' : 'VISITS');
-            statsHtml = `
-                <div class="info-card-row info-stats-row-placeholder" data-role="info-stats-placeholder">
-                    <span class="info-card-label">${label}</span>
-                    <span class="info-card-value" style="opacity: 0.45;">${lang === 'zh_CN' ? '...' : '...'}</span>
-                </div>
-            `;
-        }
-
+        const trendLabel = data.url ? (lang === 'zh_CN' ? '使用趋势' : 'Usage trends')
+            : (lang === 'zh_CN' ? '文件夹使用趋势' : 'Folder trends');
         const closeLabel = lang === 'zh_CN' ? '关闭' : 'Close';
 
         return `
@@ -9254,7 +9211,8 @@ function renderInfoSubmenu(context) {
                 ${pathHtml}
                 ${urlHtml}
                 ${timesHtml}
-                ${statsHtml}${renderInfoTrackingRows(data, lang)}
+                <div class="info-card-stats">${renderStats(data)}</div>
+                <button type="button" class="info-trend-btn" aria-haspopup="dialog">${trendLabel}</button>
                 ${renderInfoTagsHtml(data.tags)}
                 ${renderInfoNoteHtml(data.note, data.noteColor)}
             </div>
@@ -9315,7 +9273,17 @@ function renderInfoSubmenu(context) {
         }
     };
 
-    const bindInfoCloseEvent = () => {
+    const bindInfoActions = (data) => {
+        contextSubmenu.querySelector('.info-trend-btn').addEventListener('click', (event) => {
+            event.stopPropagation();
+            hideContextMenu();
+            window.CanvasInfoMetrics.openTrends({
+                url: data.url, title: data.title, lang,
+                loadFolder: data.url ? null : () => data.target.kind === 'temporary'
+                    ? getTempManager()?.findItem(data.target.sectionId, data.id)?.item
+                    : readPermanentNodeForPayload(data.id)
+            });
+        });
         const closeBtn = contextSubmenu.querySelector('[data-role="close-info-popover"]');
         if (!closeBtn) return;
         closeBtn.addEventListener('click', (e) => {
@@ -9467,76 +9435,72 @@ function renderInfoSubmenu(context) {
         textarea.addEventListener('pointerdown', armInfoNoteTextareaExternalCloseGuard);
     };
 
-    let statsRequest = 0;
-    const updateStatsAsync = (statsPromise) => {
-        const sequence = ++statsRequest;
-        if (!statsPromise || typeof statsPromise.then !== 'function') return;
-        statsPromise.then((res) => {
-            if (sequence !== statsRequest || !contextSubmenu || contextSubmenu.__activeInfoToken !== requestToken) return;
-            if (!res) return;
-            let ph = contextSubmenu.querySelector('[data-role="info-stats-placeholder"]');
-            if (!ph) {
-                const rows = contextSubmenu.querySelectorAll('.info-stats-visits-row, .info-stats-last-time-row, .info-stats-top-bm-row, .info-stats-tracking-row');
-                if (!rows.length) return;
-                ph = document.createElement('div'); rows[0].before(ph); rows.forEach(row => row.remove());
-            }
-
-            let renderedStatsHtml = '';
-            if (res.historyStats) {
-                const visitCount = Number(res.historyStats.visitCount) || 0;
-                const lastVisitTime = res.historyStats.lastVisitTime ? formatInfoTime(res.historyStats.lastVisitTime) : '';
-                const visitsText = visitCount > 0
-                    ? (lang === 'zh_CN' ? `${visitCount} 次` : `${visitCount} visits`)
-                    : (lang === 'zh_CN' ? '暂无访问记录' : 'No visits recorded');
-                renderedStatsHtml = `
-                    <div class="info-card-row info-stats-visits-row">
-                        <span class="info-card-label">${lang === 'zh_CN' ? '访问频次' : 'VISITS'}</span>
-                        <span class="info-card-value">${escapeHtml(visitsText)}</span>
+    function renderStats(data) {
+        let statsHtml = '';
+        if (data.historyStats) {
+            const visitCount = Number(data.historyStats.visitCount) || 0;
+            const lastVisitTime = data.historyStats.lastVisitTime ? formatInfoTime(data.historyStats.lastVisitTime) : '';
+            const visitsText = visitCount > 0
+                ? (lang === 'zh_CN' ? `${visitCount} 次` : `${visitCount} visits`)
+                : (lang === 'zh_CN' ? '暂无访问记录' : 'No visits recorded');
+            statsHtml = `
+                <div class="info-card-row info-stats-visits-row">
+                    <span class="info-card-label">${lang === 'zh_CN' ? '访问频次' : 'VISITS'}</span>
+                    <span class="info-card-value">${escapeHtml(visitsText)}</span>
+                </div>
+            `;
+            if (lastVisitTime) {
+                statsHtml += `
+                    <div class="info-card-row info-stats-last-time-row">
+                        <span class="info-card-label">${lang === 'zh_CN' ? '最近访问' : 'LAST VISIT'}</span>
+                        <span class="info-card-value">${escapeHtml(lastVisitTime)}</span>
                     </div>
                 `;
-                if (lastVisitTime) {
-                    renderedStatsHtml += `
-                        <div class="info-card-row info-stats-last-time-row">
-                            <span class="info-card-label">${lang === 'zh_CN' ? '最近访问' : 'LAST VISIT'}</span>
-                            <span class="info-card-value">${escapeHtml(lastVisitTime)}</span>
-                        </div>
-                    `;
-                }
-            } else if (res.folderStats) {
-                const totalVisits = Number(res.folderStats.totalVisits) || 0;
-                const topBm = res.folderStats.topBookmark;
-                const visitsText = totalVisits > 0
-                    ? (lang === 'zh_CN' ? `${totalVisits} 次` : `${totalVisits} visits`)
-                    : (lang === 'zh_CN' ? '0 次' : '0 visits');
-                renderedStatsHtml = `
-                    <div class="info-card-row info-stats-visits-row">
-                        <span class="info-card-label">${lang === 'zh_CN' ? '累计访问(书签)' : 'FOLDER VISITS (BOOKMARKS)'}</span>
-                        <span class="info-card-value">${escapeHtml(visitsText)}</span>
+            }
+        } else if (data.folderStats) {
+            const totalVisits = Number(data.folderStats.totalVisits) || 0;
+            const topBm = data.folderStats.topBookmark;
+            const visitsText = totalVisits > 0
+                ? (lang === 'zh_CN' ? `${totalVisits} 次` : `${totalVisits} visits`)
+                : (lang === 'zh_CN' ? '0 次' : '0 visits');
+            statsHtml = `
+                <div class="info-card-row info-stats-visits-row">
+                    <span class="info-card-label">${lang === 'zh_CN' ? '累计访问(书签)' : 'FOLDER VISITS (BOOKMARKS)'}</span>
+                    <span class="info-card-value">${escapeHtml(visitsText)}</span>
+                </div>
+            `;
+            if (topBm && topBm.title) {
+                statsHtml += `
+                    <div class="info-card-row info-stats-top-bm-row" title="${escapeHtml(topBm.title)}">
+                        <span class="info-card-label">${lang === 'zh_CN' ? '最常访问' : 'TOP BOOKMARK'}</span>
+                        <span class="info-card-value" style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">${escapeHtml(topBm.title)} (${topBm.visitCount}次)</span>
                     </div>
                 `;
-                if (topBm && topBm.title) {
-                    renderedStatsHtml += `
-                        <div class="info-card-row info-stats-top-bm-row" title="${escapeHtml(topBm.title)}">
-                            <span class="info-card-label">${lang === 'zh_CN' ? '最常访问' : 'TOP BOOKMARK'}</span>
-                            <span class="info-card-value" style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">${escapeHtml(topBm.title)} (${topBm.visitCount}次)</span>
-                        </div>
-                    `;
-                }
             }
+        }
+        return statsHtml + renderInfoTrackingRows(data, lang);
+    }
 
-            renderedStatsHtml += renderInfoTrackingRows(res, lang);
-            if (renderedStatsHtml) {
-                ph.outerHTML = renderedStatsHtml;
-                repositionSubmenu();
-            } else {
-                ph.remove();
-            }
-        }).catch(() => {
-            if (sequence !== statsRequest || !contextSubmenu || contextSubmenu.__activeInfoToken !== requestToken) return;
-            const ph = contextSubmenu.querySelector('[data-role="info-stats-placeholder"]');
-            if (ph) ph.remove();
-        });
-    };
+    function showCard(data, loadStats) {
+        if (contextSubmenu.__activeInfoToken !== requestToken) return;
+        contextSubmenu.innerHTML = renderCard(data);
+        bindInfoActions(data);
+        bindInfoFaviconFallback();
+        bindCopyEvent();
+        bindPathToggleEvent();
+        bindNoteEditorEvent(data);
+        repositionSubmenu();
+
+        // Refresh just the statistics so editing a note never loses focus.
+        let revision = 0;
+        contextSubmenu.__refreshInfoStats = async () => {
+            const current = ++revision;
+            const result = await loadStats();
+            if (current !== revision || contextSubmenu.__activeInfoToken !== requestToken) return;
+            contextSubmenu.querySelector('.info-card-stats').innerHTML = renderStats(result);
+            repositionSubmenu();
+        };
+    }
 
     const resolveFolderStatsForInfo = async (folderNode, maxLeaves = Infinity) => {
         const hss = (typeof window !== 'undefined') ? window.HistoryStatsService : null;
@@ -9551,6 +9515,18 @@ function renderInfoSubmenu(context) {
         const statsIndex = await hss.ensureHistoryStatsIndex();
         return hss.computeFolderAggregatedStats(leaves, statsIndex);
     };
+
+    async function readStats(node) {
+        const service = window.HistoryStatsService;
+        if (!service) return {};
+        try {
+            if (node.url) return { historyStats: await service.getSingleUrlHistoryStats(node.url, node.title) };
+            const folder = isTemporary ? node : await readPermanentNodeForPayload(node.id);
+            return { folderStats: await resolveFolderStatsForInfo(folder) };
+        } catch (_) {
+            return {};
+        }
+    }
 
     if (isTemporary) {
         const manager = getTempManager();
@@ -9598,40 +9574,11 @@ function renderInfoSubmenu(context) {
             tags,
             note,
             noteColor,
-            historyStats: null,
-            folderStats: null,
-            domainStats: null,
-            statsPending: Boolean(window.HistoryStatsService),
             target: { kind: 'temporary', sectionId: context.sectionId, itemId: nodeId }
         };
 
-        if (contextSubmenu.__activeInfoToken !== requestToken) return;
-        contextSubmenu.innerHTML = renderCard(cardData);
-        bindInfoCloseEvent();
-        bindInfoFaviconFallback();
-        bindCopyEvent();
-        bindPathToggleEvent();
-        bindNoteEditorEvent(cardData);
-        repositionSubmenu();
-
-        if (cardData.statsPending) {
-            const loadStats = async () => {
-                let historyStats = null;
-                let folderStats = null;
-                if (entry.item && entry.item.url && window.HistoryStatsService && typeof window.HistoryStatsService.getSingleUrlHistoryStats === 'function') {
-                    try {
-                        historyStats = await window.HistoryStatsService.getSingleUrlHistoryStats(entry.item.url, entry.item.title);
-                    } catch (_) {}
-                } else if (entry.item && (!entry.item.url || entry.item.type === 'folder') && window.HistoryStatsService) {
-                    try {
-                        folderStats = await resolveFolderStatsForInfo(entry.item);
-                    } catch (_) {}
-                }
-                return { historyStats, folderStats };
-            };
-            contextSubmenu.__refreshInfoStats = () => updateStatsAsync(loadStats());
-            contextSubmenu.__refreshInfoStats();
-        }
+        const loadStats = () => readStats(entry.item);
+        showCard({ ...cardData, ...await loadStats() }, loadStats);
     } else {
         if (!chrome || !chrome.bookmarks) {
             contextSubmenu.innerHTML = `<div style="padding: 12px; color: var(--accent-red);">${lang === 'zh_CN' ? '当前环境不支持书签 API' : 'Bookmarks API not supported'}</div>`;
@@ -9639,11 +9586,16 @@ function renderInfoSubmenu(context) {
         }
 
         chrome.bookmarks.get(nodeId, async (nodes) => {
-            if (chrome.runtime.lastError || !nodes || !nodes[0]) {
+            const error = chrome.runtime.lastError;
+            if (contextSubmenu.__activeInfoToken !== requestToken) return;
+            if (error || !nodes || !nodes[0]) {
                 contextSubmenu.innerHTML = `<div style="padding: 12px; color: var(--accent-red);">${lang === 'zh_CN' ? '未找到书签' : 'Bookmark not found'}</div>`;
+                repositionSubmenu();
                 return;
             }
             const node = nodes[0];
+            const loadStats = () => readStats(node);
+            const initialStats = loadStats();
 
             const pathParts = [];
             let currentParentId = node.parentId;
@@ -9704,52 +9656,11 @@ function renderInfoSubmenu(context) {
                 tags,
                 note,
                 noteColor,
-                historyStats: null,
-                folderStats: null,
-                domainStats: null,
-                statsPending: Boolean(window.HistoryStatsService),
+                ...await initialStats,
                 target: { kind: 'permanent', chromeId: node.id }
             };
 
-            if (contextSubmenu.__activeInfoToken !== requestToken) return;
-            contextSubmenu.innerHTML = renderCard(cardData);
-            bindInfoCloseEvent();
-            bindInfoFaviconFallback();
-            bindCopyEvent();
-            bindPathToggleEvent();
-            bindNoteEditorEvent(cardData);
-            repositionSubmenu();
-
-            if (cardData.statsPending) {
-                const loadStats = async () => {
-                    let historyStats = null;
-                    let folderStats = null;
-                    if (node.url && window.HistoryStatsService && typeof window.HistoryStatsService.getSingleUrlHistoryStats === 'function') {
-                        try {
-                            historyStats = await window.HistoryStatsService.getSingleUrlHistoryStats(node.url, node.title);
-                        } catch (_) {}
-                    } else if (!node.url && window.HistoryStatsService) {
-                        try {
-                            let folderNode = typeof readPermanentNodeForPayload === 'function'
-                                ? await readPermanentNodeForPayload(node.id)
-                                : null;
-                            if (!folderNode && chrome && chrome.bookmarks && typeof chrome.bookmarks.getSubTree === 'function') {
-                                const subtrees = await new Promise((resolve) => {
-                                    chrome.bookmarks.getSubTree(node.id, (tree) => {
-                                        if (chrome.runtime.lastError || !tree || !tree[0]) resolve([]);
-                                        else resolve(tree);
-                                    });
-                                });
-                                folderNode = subtrees[0] || null;
-                            }
-                            folderStats = await resolveFolderStatsForInfo(folderNode, Infinity);
-                        } catch (_) {}
-                    }
-                    return { historyStats, folderStats };
-                };
-                contextSubmenu.__refreshInfoStats = () => updateStatsAsync(loadStats());
-                contextSubmenu.__refreshInfoStats();
-            }
+            showCard(cardData, loadStats);
         });
     }
 }
