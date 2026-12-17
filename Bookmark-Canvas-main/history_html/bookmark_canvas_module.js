@@ -4116,7 +4116,7 @@ function applyCanvasAppearanceSettings(settings, options = {}) {
 
 /**
  * 创建初始演示模板数据
- * 包含两个空白栏目和演示连接线
+ * 包含四个空白栏目、说明组和演示连接线
  * 根据语言设置显示中文或英文版本
  */
 function createInitialDemoTemplate() {
@@ -4213,7 +4213,7 @@ _Tip: This card can be freely edited or deleted_
 
 - **\`Ctrl + 左键\`（按住）**：拖动画布或栏目卡片
 - **\`Ctrl + 滚轮\`（或触控板\`双指滑动\`）**：缩放画布
-- **\`Ctrl + 右键\`（单击）**：更改栏目卡片大小
+- **\`Ctrl + 右键\`（单击）**：单击开始调整卡片大小，再单击完成
 
 ---
 
@@ -4293,7 +4293,7 @@ _部分快捷键可在左上角「管理」中自定义_
 
 - **\`Ctrl + Left Click\` (hold)**: Drag canvas or section card
 - **\`Ctrl + Scroll\` (or trackpad \`swipe\`)**: Zoom canvas
-- **\`Ctrl + Right Click\`**: Resize section card
+- **\`Ctrl + Right Click\` (once)**: Click to resize the card. Click again to finish.
 
 ---
 
@@ -4463,7 +4463,7 @@ _Some shortcuts can be customized in the "Manage" button at top-left_
 <ul>
 <li><strong><code>Ctrl + 左键</code>（按住）</strong>：拖动画布或栏目卡片</li>
 <li><strong><code>Ctrl + 滚轮</code>（或触控板<code>双指滑动</code>）</strong>：缩放画布</li>
-<li><strong><code>Ctrl + 右键</code>（单击）</strong>：更改栏目卡片大小</li>
+<li><strong><code>Ctrl + 右键</code>（单击）</strong>：单击开始调整卡片大小，再单击完成</li>
 </ul>
 
 <hr>
@@ -4541,7 +4541,7 @@ _Some shortcuts can be customized in the "Manage" button at top-left_
 <ul>
 <li><strong><code>Ctrl + Left Click</code> (hold)</strong>: Drag canvas or section card</li>
 <li><strong><code>Ctrl + Scroll</code> (or trackpad <code>swipe</code>)</strong>: Zoom canvas</li>
-<li><strong><code>Ctrl + Right Click</code></strong>: Resize section card</li>
+<li><strong><code>Ctrl + Right Click</code> (once)</strong>: Click to resize the card. Click again to finish.</li>
 </ul>
 
 <hr>
@@ -4743,7 +4743,7 @@ _Some shortcuts can be customized in the "Manage" button at top-left_
 <a href="https://github.com/Browser-bookmark-hub/Bookmark-Canvas/releases" target="_blank" style="font-size: 11px;"><i class="fas fa-tag"></i> 更新日志</a><br>
 <a href="https://github.com/Browser-bookmark-hub/Bookmark-Canvas/issues" target="_blank" style="font-size: 11px;"><i class="fas fa-exclamation-circle"></i> 问题反馈</a></li>
 <li style="margin-top: 8px;"><strong>Bookmark Research</strong> (书签聚合研究):<br>
-<div style="margin: 2px 0 4px 0; color: var(--text-secondary); font-size: 12px;">专门面向<font color="#66bbff">书签画布数据包</font>进行上下文调研，把结论沉淀为可复用 Wiki 知识；适配 <font color="#44cf6e">Codex</font>、<font color="#44cf6e">Claude Code</font>、<font color="#44cf6e">DeepSeek Harness (dsh)</font> 宿主。</div>
+<div style="margin: 2px 0 4px 0; color: var(--text-secondary); font-size: 12px;">基于<font color="#66bbff">书签画布数据包</font>开展调研，将结论整理为可复用的 Wiki 知识。适配 <font color="#44cf6e">Codex</font>、<font color="#44cf6e">Claude Code</font>、<font color="#44cf6e">DeepSeek Harness (dsh)</font>，以及支持 <font color="#44cf6e">Agent Plugins 协议</font>的其他宿主。</div>
 <a href="https://github.com/Browser-bookmark-hub/Bookmark-Research" target="_blank"><i class="fab fa-github"></i> https://github.com/Browser-bookmark-hub/Bookmark-Research</a><br>
 <a href="https://github.com/Browser-bookmark-hub/Bookmark-Research/issues" target="_blank" style="font-size: 11px;"><i class="fas fa-exclamation-circle"></i> 问题反馈</a></li>
 </ul>
@@ -4773,7 +4773,7 @@ _Some shortcuts can be customized in the "Manage" button at top-left_
 <a href="https://github.com/Browser-bookmark-hub/Bookmark-Canvas/releases" target="_blank" style="font-size: 11px;"><i class="fas fa-tag"></i> Releases</a><br>
 <a href="https://github.com/Browser-bookmark-hub/Bookmark-Canvas/issues" target="_blank" style="font-size: 11px;"><i class="fas fa-exclamation-circle"></i> Feedback / Issues</a></li>
 <li style="margin-top: 8px;"><strong>Bookmark Research</strong>:<br>
-<div style="margin: 2px 0 4px 0; color: var(--text-secondary); font-size: 12px;">Dedicated research tool for <font color="#66bbff">Bookmark Canvas packages</font> that turns findings into reusable Wiki knowledge; adapts to <font color="#44cf6e">Codex</font>, <font color="#44cf6e">Claude Code</font>, and <font color="#44cf6e">DeepSeek Harness (dsh)</font> hosts.</div>
+<div style="margin: 2px 0 4px 0; color: var(--text-secondary); font-size: 12px;">Research topics using <font color="#66bbff">Bookmark Canvas packages</font> and save findings as reusable Wiki pages. Works with <font color="#44cf6e">Codex</font>, <font color="#44cf6e">Claude Code</font>, <font color="#44cf6e">DeepSeek Harness (dsh)</font>, and other hosts that support the <font color="#44cf6e">Agent Plugins protocol</font>.</div>
 <a href="https://github.com/Browser-bookmark-hub/Bookmark-Research" target="_blank"><i class="fab fa-github"></i> https://github.com/Browser-bookmark-hub/Bookmark-Research</a><br>
 <a href="https://github.com/Browser-bookmark-hub/Bookmark-Research/issues" target="_blank" style="font-size: 11px;"><i class="fas fa-exclamation-circle"></i> Feedback / Issues</a></li>
 </ul>
@@ -4800,7 +4800,7 @@ _Some shortcuts can be customized in the "Manage" button at top-left_
   基于 JSON Canvas 的空间可视化书签管理器，将浏览器原生书签、临时栏目、卡片组与连接线组织在同一张画布中。
   [GitHub 仓库](https://github.com/Browser-bookmark-hub/Bookmark-Canvas) / [更新日志](https://github.com/Browser-bookmark-hub/Bookmark-Canvas/releases) / [问题反馈](https://github.com/Browser-bookmark-hub/Bookmark-Canvas/issues)
 - **Bookmark Research** (书签聚合研究):
-  专门面向<font color="#66bbff">书签画布数据包</font>进行上下文调研，把结论沉淀为可复用 Wiki 知识；适配 <font color="#44cf6e">Codex</font>、<font color="#44cf6e">Claude Code</font>、<font color="#44cf6e">DeepSeek Harness (dsh)</font> 宿主。
+  基于<font color="#66bbff">书签画布数据包</font>开展调研，将结论整理为可复用的 Wiki 知识。适配 <font color="#44cf6e">Codex</font>、<font color="#44cf6e">Claude Code</font>、<font color="#44cf6e">DeepSeek Harness (dsh)</font>，以及支持 <font color="#44cf6e">Agent Plugins 协议</font>的其他宿主。
   [GitHub 仓库](https://github.com/Browser-bookmark-hub/Bookmark-Research) / [问题反馈](https://github.com/Browser-bookmark-hub/Bookmark-Research/issues)
 
 ---
@@ -4830,7 +4830,7 @@ _提示：此卡片可自由编辑或删除_
   Spatial visual bookmark manager built on JSON Canvas, organizing native browser bookmarks, temporary sections, card groups, and connection lines on a unified canvas.
   [GitHub Repository](https://github.com/Browser-bookmark-hub/Bookmark-Canvas) / [Releases](https://github.com/Browser-bookmark-hub/Bookmark-Canvas/releases) / [Feedback & Issues](https://github.com/Browser-bookmark-hub/Bookmark-Canvas/issues)
 - **Bookmark Research**:
-  Dedicated research tool for <font color="#66bbff">Bookmark Canvas packages</font> that turns findings into reusable Wiki knowledge; adapts to <font color="#44cf6e">Codex</font>, <font color="#44cf6e">Claude Code</font>, and <font color="#44cf6e">DeepSeek Harness (dsh)</font> hosts.
+  Research topics using <font color="#66bbff">Bookmark Canvas packages</font> and save findings as reusable Wiki pages. Works with <font color="#44cf6e">Codex</font>, <font color="#44cf6e">Claude Code</font>, <font color="#44cf6e">DeepSeek Harness (dsh)</font>, and other hosts that support the <font color="#44cf6e">Agent Plugins protocol</font>.
   [GitHub Repository](https://github.com/Browser-bookmark-hub/Bookmark-Research) / [Feedback & Issues](https://github.com/Browser-bookmark-hub/Bookmark-Research/issues)
 
 ---
@@ -4903,7 +4903,7 @@ _Tip: This card can be freely edited or deleted_
         createdAt: Date.now()
     };
 
-    // 画布基础卡片（三角布局：左下）- 绿色
+    // 画布基础卡片（左下）- 绿色
     const bookmarkGuideNode = {
         id: 'md-node-demo-bookmark-guide',
         x: -1620,
@@ -4920,7 +4920,7 @@ _Tip: This card can be freely edited or deleted_
         createdAt: Date.now()
     };
 
-    // 快捷操作卡片（三角布局：右下）- 蓝色
+    // 快捷操作卡片（右下）- 蓝色
     const shortcutGuideNode = {
         id: 'md-node-demo-shortcut-guide',
         x: -1020,
@@ -5058,7 +5058,7 @@ _Tip: This card can be freely edited or deleted_
 
     const batchFeatureMarkdown = isEnglish ? batchFeatureMarkdown_en : batchFeatureMarkdown_zh;
 
-    // 开源信息卡片（2x2网格布局：左上）- 蓝色/青色 (颜色 '2' 代表青色)
+    // 开源信息卡片（左上）- 与画布基础同色
     const openSourceGuideNode = {
         id: 'md-node-demo-open-source-guide',
         x: -1620,
@@ -5071,11 +5071,11 @@ _Tip: This card can be freely edited or deleted_
         subtype: CANVAS_PLUGIN_MARKDOWN_SUBTYPE,
         source: CANVAS_PLUGIN_MARKDOWN_SOURCE,
         canvasTextKind: 'blank',
-        color: '2', // 青色
+        color: bookmarkGuideNode.color,
         createdAt: Date.now()
     };
 
-    // 特色功能卡片（2x2网格布局：右上）- 黄色
+    // 特色功能卡片（右上）- 与快捷操作同色
     const batchFeatureNode = {
         id: 'md-node-demo-batch-feature',
         x: -1020,
@@ -5088,7 +5088,8 @@ _Tip: This card can be freely edited or deleted_
         subtype: CANVAS_PLUGIN_MARKDOWN_SUBTYPE,
         source: CANVAS_PLUGIN_MARKDOWN_SOURCE,
         canvasTextKind: 'blank',
-        color: '3', // 黄色
+        color: shortcutGuideNode.color,
+        colorHex: shortcutGuideNode.colorHex,
         createdAt: Date.now()
     };
 

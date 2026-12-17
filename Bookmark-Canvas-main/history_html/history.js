@@ -2162,7 +2162,7 @@ const i18n = {
 <ul>
 <li><strong>Ctrl + 左键（按住）</strong>：拖动画布 或 栏目卡片</li>
 <li><strong>Ctrl + 滚轮（或 触控板双指滑动）</strong>：缩放画布</li>
-<li><strong>Ctrl + 右键（单击）</strong>：更改栏目卡片的大小</li>
+<li><strong>Ctrl + 右键（单击）</strong>：单击开始调整卡片大小，再单击完成</li>
 </ul>
 <h3>空格键操作</h3>
 <ul>
@@ -2203,7 +2203,7 @@ const i18n = {
 <ul>
 <li><strong>Ctrl + Left Click (hold)</strong>: Drag canvas or section card</li>
 <li><strong>Ctrl + Scroll (or Trackpad swipe)</strong>: Zoom canvas</li>
-<li><strong>Ctrl + Right Click</strong>: Resize section card</li>
+<li><strong>Ctrl + Right Click (once)</strong>: Click to resize the card. Click again to finish.</li>
 </ul>
 <h3>Space Key Operations</h3>
 <ul>
@@ -2336,7 +2336,7 @@ const i18n = {
 <a href="https://github.com/Browser-bookmark-hub/Bookmark-Canvas/releases" target="_blank" style="font-size: 11px;"><i class="fas fa-tag"></i> 更新日志</a><br>
 <a href="https://github.com/Browser-bookmark-hub/Bookmark-Canvas/issues" target="_blank" style="font-size: 11px;"><i class="fas fa-exclamation-circle"></i> 问题反馈</a></li>
 <li style="margin-top: 8px;"><strong>Bookmark Research</strong> (书签聚合研究):<br>
-<div style="margin: 2px 0 4px 0; color: var(--text-secondary); font-size: 12px;">专门面向<font color="#66bbff">书签画布数据包</font>进行上下文调研，把结论沉淀为可复用 Wiki 知识；适配 <font color="#44cf6e">Codex</font>、<font color="#44cf6e">Claude Code</font>、<font color="#44cf6e">DeepSeek Harness (dsh)</font> 宿主。</div>
+<div style="margin: 2px 0 4px 0; color: var(--text-secondary); font-size: 12px;">基于<font color="#66bbff">书签画布数据包</font>开展调研，将结论整理为可复用的 Wiki 知识。适配 <font color="#44cf6e">Codex</font>、<font color="#44cf6e">Claude Code</font>、<font color="#44cf6e">DeepSeek Harness (dsh)</font>，以及支持 <font color="#44cf6e">Agent Plugins 协议</font>的其他宿主。</div>
 <a href="https://github.com/Browser-bookmark-hub/Bookmark-Research" target="_blank"><i class="fab fa-github"></i> https://github.com/Browser-bookmark-hub/Bookmark-Research</a><br>
 <a href="https://github.com/Browser-bookmark-hub/Bookmark-Research/issues" target="_blank" style="font-size: 11px;"><i class="fas fa-exclamation-circle"></i> 问题反馈</a></li>
 </ul>
@@ -2364,7 +2364,7 @@ const i18n = {
 <a href="https://github.com/Browser-bookmark-hub/Bookmark-Canvas/releases" target="_blank" style="font-size: 11px;"><i class="fas fa-tag"></i> Releases</a><br>
 <a href="https://github.com/Browser-bookmark-hub/Bookmark-Canvas/issues" target="_blank" style="font-size: 11px;"><i class="fas fa-exclamation-circle"></i> Feedback / Issues</a></li>
 <li style="margin-top: 8px;"><strong>Bookmark Research</strong>:<br>
-<div style="margin: 2px 0 4px 0; color: var(--text-secondary); font-size: 12px;">Dedicated research tool for <font color="#66bbff">Bookmark Canvas packages</font> that turns findings into reusable Wiki knowledge; adapts to <font color="#44cf6e">Codex</font>, <font color="#44cf6e">Claude Code</font>, and <font color="#44cf6e">DeepSeek Harness (dsh)</font> hosts.</div>
+<div style="margin: 2px 0 4px 0; color: var(--text-secondary); font-size: 12px;">Research topics using <font color="#66bbff">Bookmark Canvas packages</font> and save findings as reusable Wiki pages. Works with <font color="#44cf6e">Codex</font>, <font color="#44cf6e">Claude Code</font>, <font color="#44cf6e">DeepSeek Harness (dsh)</font>, and other hosts that support the <font color="#44cf6e">Agent Plugins protocol</font>.</div>
 <a href="https://github.com/Browser-bookmark-hub/Bookmark-Research" target="_blank"><i class="fab fa-github"></i> https://github.com/Browser-bookmark-hub/Bookmark-Research</a><br>
 <a href="https://github.com/Browser-bookmark-hub/Bookmark-Research/issues" target="_blank" style="font-size: 11px;"><i class="fas fa-exclamation-circle"></i> Feedback / Issues</a></li>
 </ul>
@@ -2578,11 +2578,11 @@ const i18n = {
     },
     canvasHelpCtrlRightClick: {
         'zh_CN': '右键（单击）',
-        'en': 'Right Click'
+        'en': 'Right Click (once)'
     },
     canvasHelpCtrlRightDesc: {
-        'zh_CN': '更改栏目卡片的大小',
-        'en': 'Resize section card'
+        'zh_CN': '单击开始调整卡片大小，再单击完成',
+        'en': 'Click to resize the card. Click again to finish.'
     },
     canvasHelpSpaceTitle: {
         'zh_CN': '空格键操作',
@@ -10001,9 +10001,6 @@ function initSidebarToggle() {
 
         window.setTimeout(() => {
             toggleBtn.classList.remove('sidebar-toggle-charged');
-            window.setTimeout(() => {
-                suppressToggleClick = false;
-            }, 40);
         }, 220);
     }
 
@@ -10498,7 +10495,8 @@ function initSidebarToggle() {
     // - 在 mini 态：点击上半区（展开）回到 expanded（第一形态），点击下半区（收起）进入 compact 完全收起（第三形态）
     // - 在 compact 态：点击展开为 mini 极窄图标态（第二形态）
     toggleBtn.addEventListener('click', (e) => {
-        if (suppressToggleClick) {
+        // 只拦截本次拖拽或长按产生的点击。下一次按下会重置，键盘激活始终放行。
+        if (suppressToggleClick && e.detail !== 0) {
             suppressToggleClick = false;
             e.preventDefault();
             e.stopPropagation();
@@ -10538,40 +10536,64 @@ function initSidebarToggle() {
     });
 
     function clearToggleDragSession() {
+        const session = toggleDragSession;
+        toggleDragSession = null;
+        session?.listeners.abort();
         clearToggleHintHoldTimer();
         cancelHoldCharge();
         setToggleDragGuideDirection(null);
+        toggleBtn.classList.remove('sidebar-toggle-dragging', 'sidebar-toggle-show-hints');
+        setToggleHoldVisualActive(false);
 
-        if (!toggleDragSession) {
-            toggleBtn.classList.remove('sidebar-toggle-dragging');
-            toggleBtn.classList.remove('sidebar-toggle-show-hints');
-            setToggleHoldVisualActive(false);
-            return;
-        }
-
-        const { pointerId } = toggleDragSession;
+        if (!session) return;
+        const { pointerId } = session;
         try {
             if (toggleBtn.hasPointerCapture(pointerId)) {
                 toggleBtn.releasePointerCapture(pointerId);
             }
         } catch (_) { }
-        toggleBtn.classList.remove('sidebar-toggle-dragging');
-        toggleBtn.classList.remove('sidebar-toggle-show-hints');
-        setToggleHoldVisualActive(false);
-        toggleDragSession = null;
+    }
+
+    function cancelToggleDrag(event) {
+        const session = toggleDragSession;
+        if (!session || (event?.pointerId != null && event.pointerId !== session.pointerId)) return;
+        // 中断只撤销预览，不能按最后一次移动的位置换边或触发随后合成的点击。
+        suppressToggleClick = true;
+        clearToggleDragSession();
+        if (session.moved) setToggleTopRatio(session.startRatio, { persist: false });
     }
 
     toggleBtn.addEventListener('pointerdown', (event) => {
-        if (event.button !== 0) return;
+        if (event.button !== 0 || event.isPrimary === false) return;
+        if (toggleDragSession) {
+            if (toggleDragSession.pointerId !== event.pointerId) return;
+            cancelToggleDrag();
+        }
 
+        suppressToggleClick = false;
         startHoldCharge(event);
 
+        const listeners = new AbortController();
+        const { signal } = listeners;
         toggleDragSession = {
             pointerId: event.pointerId,
             startX: event.clientX,
             startY: event.clientY,
+            startRatio: toggleTopRatio,
+            listeners,
             moved: false
         };
+
+        // 仅在按住期间监听。指针捕获失败或被其他控件接管时，也能结束手势。
+        window.addEventListener('pointermove', moveToggleDrag, { capture: true, signal });
+        window.addEventListener('pointerup', finishToggleDrag, { capture: true, signal });
+        window.addEventListener('pointercancel', cancelToggleDrag, { capture: true, signal });
+        toggleBtn.addEventListener('lostpointercapture', cancelToggleDrag, { signal });
+        window.addEventListener('blur', cancelToggleDrag, { signal });
+        window.addEventListener('pagehide', cancelToggleDrag, { signal });
+        document.addEventListener('visibilitychange', () => {
+            if (document.hidden) cancelToggleDrag();
+        }, { signal });
 
         try {
             toggleBtn.setPointerCapture(event.pointerId);
@@ -10584,8 +10606,12 @@ function initSidebarToggle() {
         event.preventDefault();
     });
 
-    toggleBtn.addEventListener('pointermove', (event) => {
+    function moveToggleDrag(event) {
         if (!toggleDragSession || event.pointerId !== toggleDragSession.pointerId) return;
+        if (event.pointerType === 'mouse' && !(event.buttons & 1)) {
+            cancelToggleDrag(event);
+            return;
+        }
 
         const dx = event.clientX - toggleDragSession.startX;
         const dy = event.clientY - toggleDragSession.startY;
@@ -10608,52 +10634,27 @@ function initSidebarToggle() {
         setToggleDragGuideDirection(getToggleDragGuideDirection(dx, dy));
 
         setToggleTopRatio(getToggleRatioFromClientY(event.clientY), { persist: false });
-    });
+    }
 
-    function finishToggleDrag(event, canceled) {
-        cancelHoldCharge();
+    function finishToggleDrag(event) {
         if (!toggleDragSession || event.pointerId !== toggleDragSession.pointerId) return;
 
         const dx = event.clientX - toggleDragSession.startX;
         const dy = event.clientY - toggleDragSession.startY;
         const dragDistance = Math.hypot(dx, dy);
         const moved = toggleDragSession.moved || dragDistance >= TOGGLE_DRAG_ACTIVATE_THRESHOLD;
-        let consumed = false;
-        let switchedSide = false;
-
-        if (moved && !canceled) {
-            toggleBtn.classList.add('sidebar-toggle-dragging');
-            setToggleTopRatio(getToggleRatioFromClientY(event.clientY), { persist: true });
-            writeStorage(SIDEBAR_TOGGLE_TOP_MOVED_KEY, 'true');
-            consumed = true;
-
-            if (Math.abs(dx) > Math.abs(dy) && Math.abs(dx) >= TOGGLE_DRAG_SWITCH_THRESHOLD) {
-                const shouldSwitch = (sidebarPosition === 'left' && dx > 0)
-                    || (sidebarPosition === 'right' && dx < 0);
-                if (shouldSwitch) {
-                    const nextPosition = sidebarPosition === 'left' ? 'right' : 'left';
-                    applySidebarPosition(nextPosition, { persist: true, refresh: true });
-                    switchedSide = true;
-                }
-            }
-        }
-
         clearToggleDragSession();
+        if (!moved) return;
 
-        if (consumed || switchedSide) {
-            suppressToggleClick = true;
-            window.setTimeout(() => {
-                suppressToggleClick = false;
-            }, 0);
+        suppressToggleClick = true;
+        setToggleTopRatio(getToggleRatioFromClientY(event.clientY), { persist: true });
+        writeStorage(SIDEBAR_TOGGLE_TOP_MOVED_KEY, 'true');
+        const outward = sidebarPosition === 'left' ? dx : -dx;
+        if (outward > Math.abs(dy) && outward >= TOGGLE_DRAG_SWITCH_THRESHOLD) {
+            const nextPosition = sidebarPosition === 'left' ? 'right' : 'left';
+            applySidebarPosition(nextPosition, { persist: true, refresh: true });
         }
     }
-
-    toggleBtn.addEventListener('pointerup', (event) => {
-        finishToggleDrag(event, false);
-    });
-    toggleBtn.addEventListener('pointercancel', (event) => {
-        finishToggleDrag(event, true);
-    });
 
     function clearResizeDragSession() {
         if (!resizeDragSession) return;

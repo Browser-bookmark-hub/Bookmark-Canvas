@@ -45,7 +45,7 @@
 
 - **Hold `Ctrl + Left Click`:** drag the canvas or a section card.
 - **`Ctrl + Scroll`** (or a trackpad two-finger gesture): zoom the canvas.
-- **`Ctrl + Right Click`:** resize a section card.
+- **`Ctrl + Right Click` (once):** Click to resize the card. Click again to finish.
 
 ### Shift Key Operations
 
@@ -135,7 +135,7 @@ Shortcuts can be customized through **Manage** at top-left.
   Spatial visual bookmark manager built on JSON Canvas, organizing native browser bookmarks, temporary sections, card groups, and connection lines on a unified canvas.
   [GitHub Repository](https://github.com/Browser-bookmark-hub/Bookmark-Canvas) / [Releases](https://github.com/Browser-bookmark-hub/Bookmark-Canvas/releases) / [Feedback & Issues](https://github.com/Browser-bookmark-hub/Bookmark-Canvas/issues)
 - **Bookmark Research**:
-  Dedicated research tool for <font color="#66bbff">Bookmark Canvas packages</font> that turns findings into reusable Wiki knowledge; adapts to <font color="#44cf6e">Codex</font>, <font color="#44cf6e">Claude Code</font>, and <font color="#44cf6e">DeepSeek Harness (dsh)</font> hosts.
+  Research topics using <font color="#66bbff">Bookmark Canvas packages</font> and save findings as reusable Wiki pages. Works with <font color="#44cf6e">Codex</font>, <font color="#44cf6e">Claude Code</font>, <font color="#44cf6e">DeepSeek Harness (dsh)</font>, and other hosts that support the <font color="#44cf6e">Agent Plugins protocol</font>.
   [GitHub Repository](https://github.com/Browser-bookmark-hub/Bookmark-Research) / [Feedback & Issues](https://github.com/Browser-bookmark-hub/Bookmark-Research/issues)
 
 ### Ecosystem Projects
