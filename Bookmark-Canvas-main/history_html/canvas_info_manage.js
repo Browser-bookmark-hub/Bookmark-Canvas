@@ -1514,15 +1514,23 @@
         const table = node('table', '', tableWrap, 'info-manage-live-table');
         const thead = node('thead', '', table);
         const headRow = node('tr', '', thead);
-        for (const [cls, labelText] of [
+        for (const [cls, labelText, description] of [
             ['col-state', t('状态', 'State')],
             ['col-title', t('书签', 'Bookmark')],
-            ['col-time', t('本轮综合时长', 'Session time')],
-            ['col-wakes', t('本轮唤醒', 'Session wakes')],
-            ['col-ratio', t('本轮活跃率', 'Session active %')]
+            ['col-time', t('综合时长', 'time'),
+                t('本轮追踪中，各状态的停留时间按计时倍率加权后的总和。', 'Time spent in each tracking state during this session, weighted by its rate.')],
+            ['col-wakes', t('唤醒次数', 'wakes'),
+                t('本轮追踪中重新进入活跃状态的次数，首次活跃不计。', 'Number of returns to the active state during this session, excluding the first activation.')],
+            ['col-ratio', t('活跃率', 'active %'),
+                t('本轮实际活跃时长占本轮综合时长的百分比。', 'Active time as a percentage of weighted time during this session.')]
         ]) {
-            const th = node('th', labelText, headRow, cls);
+            const th = node('th', '', headRow, cls);
             th.scope = 'col';
+            if (description) {
+                node('span', t('本轮', 'Session '), th, 'info-manage-session-prefix');
+                th.title = description;
+            }
+            th.append(labelText);
         }
         const tbody = node('tbody', '', table);
         tbody.dataset.role = 'live-tbody';
@@ -2395,6 +2403,7 @@
             const anyOpen = sections.some((sec) => sec.open);
             toggleAllIcon.className = anyOpen ? 'fas fa-chevron-up' : 'fas fa-chevron-down';
             toggleAllBtn.setAttribute('aria-expanded', String(anyOpen));
+            toggleAllBtn.setAttribute('aria-label', anyOpen ? t('收起全部', 'Collapse all') : t('展开全部', 'Expand all'));
             toggleAllBtn.title = anyOpen ? t('点击收起全部', 'Click to collapse all') : t('点击展开全部', 'Click to expand all');
         };
         syncToggleAllBtnState();

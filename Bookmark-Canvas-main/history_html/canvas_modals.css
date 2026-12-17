@@ -7788,6 +7788,7 @@ html:lang(en) .sidebar:not(.mini) .sidebar-tab-btn .sidebar-tab-icon,
     margin-top: 14px;
 }
 .info-manage-header {
+    container-type: inline-size;
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -7892,6 +7893,25 @@ html:lang(en) .sidebar:not(.mini) .sidebar-tab-btn .sidebar-tab-icon,
     border: 1px solid var(--border-color, rgba(0, 0, 0, 0.12));
     background: var(--bg-secondary, rgba(0, 0, 0, 0.04));
     color: var(--text-secondary, #555555);
+}
+@container (inline-size < 400px) {
+    .info-manage-title-wrap {
+        flex: 1 1 0;
+        flex-wrap: nowrap;
+        gap: 4px;
+    }
+    .info-manage-header-actions {
+        gap: 4px;
+    }
+    .info-manage-header-actions .info-manage-tool-btn > span {
+        display: none;
+    }
+    .info-manage-header-actions .info-manage-tool-btn {
+        width: 28px;
+        height: 28px;
+        padding: 0;
+        justify-content: center;
+    }
 }
 .canvas-info-manage .info-manage-tool-btn:hover:not(:disabled) {
     background: var(--bg-hover, rgba(0, 0, 0, 0.08));
@@ -8262,7 +8282,7 @@ body.dark-mode .canvas-info-manage .info-manage-chip-btn.is-danger:hover:not(:di
 }
 .info-manage-live-table {
     width: 100%;
-    table-layout: fixed;
+    table-layout: auto;
     border-collapse: separate;
     border-spacing: 0;
     font-size: 12px;
@@ -8279,13 +8299,18 @@ body.dark-mode .canvas-info-manage .info-manage-chip-btn.is-danger:hover:not(:di
     text-align: left;
     border-bottom: 1px solid var(--border-color, rgba(136, 136, 136, 0.16));
     white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
 }
-.info-manage-live-table .col-state { width: 66px; }
-.info-manage-live-table .col-time { width: 68px; text-align: right; }
-.info-manage-live-table .col-wakes { width: 52px; text-align: right; }
-.info-manage-live-table .col-ratio { width: 56px; text-align: right; }
+/* Size metrics to their labels and keep long bookmark titles inside the remaining space. */
+.info-manage-live-table th:not(.col-title) { width: 1%; }
+.info-manage-live-table .col-title { min-width: 6em; max-width: 0; }
+.info-manage-live-table :is(.col-time, .col-wakes, .col-ratio) {
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+}
+.info-manage-live-table .info-manage-empty-row td { white-space: normal; }
+@container (inline-size < 540px) {
+    .info-manage-session-prefix { display: block; }
+}
 .info-manage-live-row {
     cursor: pointer;
 }
@@ -8752,10 +8777,6 @@ body.dark-mode .canvas-info-manage .info-manage-chip-btn.is-danger:hover:not(:di
     .info-manage-kpi-strip.is-3 {
         grid-template-columns: repeat(3, minmax(0, 1fr));
     }
-    .info-manage-live-table .col-state { width: 52px; }
-    .info-manage-live-table .col-time { width: 54px; }
-    .info-manage-live-table .col-wakes { width: 48px; }
-    .info-manage-live-table .col-ratio { width: 48px; }
     .info-manage-live-table th,
     .info-manage-live-table td {
         padding: 5px 5px;

@@ -2861,8 +2861,8 @@ const i18n = {
         'en': 'Open'
     },
     shortcutsSettingsButton: {
-        'zh_CN': '跳转',
-        'en': 'Open'
+        'zh_CN': '修改',
+        'en': 'Edit'
     },
     shortcutsManageTooltip: {
         'zh_CN': '跳转到管理里的快捷键',

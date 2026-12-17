@@ -231,7 +231,9 @@ test('Info & Tracking modal renders origin banner, live sessions, multi-mode ran
     // Header "全部" button expands and collapses both sections like Appearance.
     const toggleAllBtn = [...modal.querySelectorAll('.info-manage-tool-btn')].find(b => b.textContent.includes('全部'));
     assert.ok(toggleAllBtn, 'header toggle-all button exists');
+    assert.equal(toggleAllBtn.getAttribute('aria-label'), '展开全部');
     toggleAllBtn.click();
+    assert.equal(toggleAllBtn.getAttribute('aria-label'), '收起全部');
     assert.equal(rankingSectionInit.open, true);
     assert.equal(maintenanceSectionInit.open, true);
     await new Promise(r => setTimeout(r, 20));
@@ -328,7 +330,9 @@ test('Info & Tracking modal renders origin banner, live sessions, multi-mode ran
     assert.match(liveRow.textContent, /×2/);
     assert.equal(liveRow.querySelector('.col-wakes').textContent, '1次');
     assert.equal(liveRow.querySelector('.col-ratio').textContent, '50%');
-    assert.match(modal.querySelector('.info-manage-live-table thead').textContent, /本轮综合时长/);
+    const liveHeaders = () => [...window.document.querySelectorAll('.info-manage-live-table th')];
+    assert.deepEqual(liveHeaders().map(th => th.textContent), ['状态', '书签', '本轮综合时长', '本轮唤醒次数', '本轮活跃率']);
+    assert.ok(liveHeaders().slice(2).every(th => th.scope === 'col' && th.title && th.firstElementChild.textContent === '本轮'));
     const liveIcon = liveRow.querySelector('img.info-manage-favicon');
     assert.ok(liveIcon, 'uncached tracking icons keep an image binding for asynchronous updates');
     const resolvedIcon = 'data:image/png;base64,dGVzdA==';
@@ -733,6 +737,11 @@ test('Info & Tracking modal renders origin banner, live sessions, multi-mode ran
     assert.equal(sanitized.querySelector('[data-entity="folder"]').getAttribute('aria-pressed'), 'true');
     assert.equal(sanitized.querySelector('[data-range="all"]').getAttribute('aria-pressed'), 'true');
     assert.equal(sanitized.querySelector('select[aria-label="展示条数"]').value, '15');
+    sanitized.close();
+    window.currentLang = 'en';
+    await window.CanvasInfoManage.open();
+    assert.deepEqual(liveHeaders().map(th => th.textContent), ['State', 'Bookmark', 'Session time', 'Session wakes', 'Session active %']);
+    assert.ok(liveHeaders().slice(2).every(th => th.scope === 'col' && th.title && th.firstElementChild.textContent === 'Session '));
     sanitized.close();
     assert.equal(openSourceOpened, 0);
   } finally {
