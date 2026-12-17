@@ -55,7 +55,7 @@ module.exports = function loadCanvasRuntime({ platform } = {}) {
     '__deselectCanvasMermaidDiagram', '__selectCanvasMermaidDiagram',
     '__focusTiptapMermaidCodeBlock', '__resolveCanvasTableCellTarget', '__focusTiptapTableNode', '__focusTiptapAtEditTarget',
     '__triggerDiagramParentEdit', '__filterCanvasTouchpadPan', '__getCanvasMermaidLightboxZoomKeyName', '__updateCanvasMermaidLightboxHint',
-    '__ensureCanvasMermaidLightboxOverlay', '__openCanvasMermaidLightbox',
+    'attachScrollbarHoverHandlers', '__ensureCanvasMermaidLightboxOverlay', '__bindCanvasLightboxScrollbars', '__openCanvasMermaidLightbox',
     '__bindCanvasMermaidSelectionClear',
     '__isHeadingNode', '__getHeadingLevel', '__applyHeadingCollapse', '__postProcessCanvasObservationDom', '__handleHeadingCollapseClick',
     '__readPositiveIntSetting', '__evaluateCanvasAutoTrigger',
@@ -83,6 +83,7 @@ module.exports = function loadCanvasRuntime({ platform } = {}) {
     const PERMANENT_MAIN_TIP_STORAGE_KEY = 'test-main-tip';
     const DESC_CLEAR_CONFIRM_POPOVER_ID = 'test-confirm';
     const DESC_HEIGHT_SETTINGS_POPOVER_ID = 'test-height-pop';
+    const scrollbarHoverState = new WeakMap();
     const CANVAS_BROOM_SVG = '';
     const PELE_ICON_PREVIEW_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><polyline points="15 3 21 3 21 9"></polyline><polyline points="9 21 3 21 3 15"></polyline><line x1="21" y1="3" x2="14" y2="10"></line><line x1="3" y1="21" x2="10" y2="14"></line></svg>';
     const PELE_ICON_EDIT_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20h9"></path><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"></path></svg>';

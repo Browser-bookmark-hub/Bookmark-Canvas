@@ -5356,6 +5356,27 @@ html.side-panel-mode .perf-tri-state button {
     max-width: none;
 }
 
+/* 大图的外层滚动条贴近视口边缘，避开顶部工具栏和栏目内部滚动条。 */
+.canvas-lightbox-scrollbar.vertical {
+    right: max(6px, env(safe-area-inset-right));
+    top: 54px;
+    bottom: 40px;
+    height: auto;
+}
+
+.canvas-lightbox-scrollbar.horizontal {
+    left: 24px;
+    bottom: max(6px, env(safe-area-inset-bottom));
+    width: calc(100% - 48px);
+    height: 20px;
+}
+
+.canvas-lightbox-scrollbar .scrollbar-btn:focus-visible,
+.canvas-lightbox-scrollbar .scrollbar-track:focus-visible {
+    outline: 2px solid var(--accent-primary);
+    outline-offset: 2px;
+}
+
 .canvas-info-lightbox-overlay .canvas-info-lightbox-sheet,
 .canvas-info-lightbox-overlay .canvas-info-lightbox-sheet * {
     user-select: text !important;

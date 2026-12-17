@@ -776,8 +776,19 @@
                 event.preventDefault();
                 event.stopPropagation();
             };
+            const viewport = card.closest('.canvas-mermaid-lightbox-viewport') || card;
+            let lastVerticalWheel = -Infinity;
+            const rememberVerticalWheel = event => {
+                if (!event.shiftKey && !event.ctrlKey && !event.metaKey && Math.abs(event.deltaY) > Math.abs(event.deltaX)) {
+                    lastVerticalWheel = event.timeStamp;
+                }
+            };
             const onWheel = event => {
                 if (event.ctrlKey || event.metaKey || (typeof isCustomCtrlKeyPressed === 'function' && isCustomCtrlKeyPressed(event))) return;
+                // 纵滚时横条移到指针下方，延续画布的 180ms 保护窗口。主动横滑和 Shift 不等待。
+                if (!event.shiftKey && Math.abs(event.deltaX) <= Math.abs(event.deltaY) * 1.5) {
+                    if (event.deltaX || event.timeStamp - lastVerticalWheel < 180 || root.__isCanvasPanTouchpadInput?.(event)) return;
+                }
                 const factor = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? body.clientWidth : 1;
                 const delta = (event.deltaX || event.deltaY) * factor;
                 if (!delta) return;
@@ -791,7 +802,15 @@
             };
             const moveDrag = event => {
                 if (!drag || event.pointerId !== drag.pointerId) return;
-                const delta = (event.clientX - drag.startX) / drag.visualTravel * drag.range;
+                const dx = event.clientX - drag.startX;
+                // 与画布滑块一样按屏幕像素判断，缩放不改变起拖距离。
+                if (!drag.confirmed) {
+                    if (Math.abs(dx) < 3) return;
+                    drag.confirmed = true;
+                    bar.classList.add('is-dragging');
+                    try { thumb.setPointerCapture(drag.pointerId); } catch (_) { }
+                }
+                const delta = dx / drag.visualTravel * drag.range;
                 drag.next = Math.max(0, Math.min(drag.range, drag.startScroll + delta));
                 if (!dragFrame) dragFrame = root.requestAnimationFrame(applyDrag);
                 event.preventDefault();
@@ -810,13 +829,11 @@
             };
             const cancelScrollDrag = () => endDrag();
             const startDrag = event => {
-                if (event.button !== 0 || !metrics.travel) return;
+                if (event.button !== 0 || !metrics.travel || drag) return;
                 const rect = bar.getBoundingClientRect();
                 const actualScale = metrics.trackWidth ? (rect.width || metrics.trackWidth) / metrics.trackWidth : 1;
-                drag = { pointerId: event.pointerId, startX: event.clientX, startScroll: body.scrollLeft, next: body.scrollLeft,
+                drag = { pointerId: event.pointerId, confirmed: false, startX: event.clientX, startScroll: body.scrollLeft, next: body.scrollLeft,
                     visualTravel: metrics.travel * (actualScale || 1), range: metrics.range };
-                bar.classList.add('is-dragging');
-                try { thumb.setPointerCapture(event.pointerId); } catch (_) { }
                 root.addEventListener('pointermove', moveDrag, true);
                 root.addEventListener('pointerup', endDrag, true);
                 root.addEventListener('pointercancel', endDrag, true);
@@ -827,6 +844,7 @@
             bar.addEventListener('pointerdown', onTrack);
             bar.addEventListener('keydown', onKey);
             bar.addEventListener('wheel', onWheel, { passive: false });
+            viewport.addEventListener('wheel', rememberVerticalWheel, { passive: true });
             thumb.addEventListener('pointerdown', startDrag);
             thumb.addEventListener('lostpointercapture', endDrag);
             body.addEventListener('scroll', syncThumb, { passive: true });
@@ -843,6 +861,7 @@
                     bar.removeEventListener('pointerdown', onTrack);
                     bar.removeEventListener('keydown', onKey);
                     bar.removeEventListener('wheel', onWheel);
+                    viewport.removeEventListener('wheel', rememberVerticalWheel);
                     thumb.removeEventListener('pointerdown', startDrag);
                     thumb.removeEventListener('lostpointercapture', endDrag);
                     body.removeEventListener('scroll', syncThumb);

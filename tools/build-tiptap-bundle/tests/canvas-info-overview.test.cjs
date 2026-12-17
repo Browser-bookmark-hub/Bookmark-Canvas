@@ -73,6 +73,76 @@ test('information view uses the Mermaid microcanvas and restores the original in
   } finally { r.close(); }
 });
 
+test('overview scrollbars pan the viewport independently, follow zoom, and clean up on reopen', () => {
+  const r = fixture();
+  try {
+    const { window, document } = r;
+    const open = () => r.run('openCanvasInfoOverview(document.getElementById("one"))');
+    open();
+    const overlay = document.querySelector('.canvas-info-lightbox-overlay.active');
+    const viewport = overlay.querySelector('.canvas-mermaid-lightbox-viewport');
+    const sheet = overlay.querySelector('.canvas-info-lightbox-sheet');
+    const body = sheet.querySelector('.temp-node-body');
+    const bars = () => viewport.querySelectorAll('.canvas-lightbox-scrollbar');
+    assert.equal(bars().length, 2);
+    const x = viewport.querySelector('.horizontal .scrollbar-track');
+    const y = viewport.querySelector('.vertical .scrollbar-track');
+    const thumb = x.firstElementChild;
+    Object.defineProperties(viewport, { clientWidth: { value: 1000 }, clientHeight: { value: 800 } });
+    Object.defineProperties(sheet, { offsetWidth: { value: 840 }, offsetHeight: { value: 1600 } });
+    Object.defineProperty(x, 'clientWidth', { value: 500 });
+    Object.defineProperty(y, 'clientHeight', { value: 600 });
+    window.dispatchEvent(new window.Event('resize'));
+    overlay.__setInfoTranslate((viewport.clientWidth - sheet.offsetWidth * overlay.__getScale()) / 2, 24);
+    assert.equal(x.getAttribute('aria-controls'), sheet.id);
+    assert.equal(y.getAttribute('aria-orientation'), 'vertical');
+    assert.equal(x.getAttribute('aria-valuenow'), '50');
+    const initial = overlay.__getTranslate();
+    const pointer = (target, type, clientX, clientY = 0) => {
+      target.dispatchEvent(new window.MouseEvent(type, { clientX, clientY, bubbles: true, cancelable: true }));
+    };
+    pointer(thumb, 'pointerdown', 250);
+    pointer(window, 'pointermove', 252, 20);
+    assert.deepEqual(overlay.__getTranslate(), initial);
+    pointer(window, 'pointermove', 300);
+    assert.equal(thumb.classList.contains('dragging'), true);
+    pointer(window, 'pointerup', 300);
+    const dragged = overlay.__getTranslate();
+    assert.ok(dragged.x < initial.x);
+    assert.equal(dragged.y, initial.y);
+    assert.ok(Number(x.getAttribute('aria-valuenow')) > 50);
+    pointer(y, 'pointerdown', 0, 598);
+    assert.equal(y.getAttribute('aria-valuenow'), '100');
+    assert.equal(overlay.__getTranslate().x, dragged.x);
+    assert.ok(overlay.__getTranslate().y < initial.y);
+    y.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Home', bubbles: true, cancelable: true }));
+    assert.equal(y.getAttribute('aria-valuenow'), '0');
+    const originalSize = parseFloat(thumb.style.width);
+    overlay.__zoomAtPoint(500, 400, 1.5);
+    assert.ok(parseFloat(thumb.style.width) < originalSize);
+    const before = thumb.style.transform;
+    viewport.dispatchEvent(new window.WheelEvent('wheel', { deltaX: 40, bubbles: true, cancelable: true }));
+    assert.notEqual(thumb.style.transform, before);
+    assert.equal(body.scrollLeft, 0);
+    assert.equal(body.scrollTop, 0);
+    const toggle = viewport.querySelector('.horizontal .scroll-hide');
+    toggle.click();
+    assert.equal(x.hidden, true);
+    assert.equal(y.hidden, false);
+    pointer(y.firstElementChild, 'pointerdown', 0, 40);
+    overlay.__closeLightbox();
+    assert.equal(bars().length, 0);
+    open();
+    assert.equal(bars().length, 2);
+    assert.equal(viewport.querySelector('.horizontal .scrollbar-track').hidden, false);
+    assert.equal(viewport.querySelector('.vertical .scrollbar-track').hidden, false);
+    const reopened = overlay.__getTranslate();
+    pointer(window, 'pointermove', 0, 140);
+    assert.deepEqual(overlay.__getTranslate(), reopened);
+    overlay.__closeLightbox();
+  } finally { r.close(); }
+});
+
 test('bookmarks stop dragging inside the overview and cannot leave a floating label after close', () => {
   const r = fixture();
   try {
@@ -239,10 +309,11 @@ test('information view updates its inherited scale only when zoom changes', () =
   } finally { r.close(); }
 });
 
-test('wheel scrolling favors scrollable card content and yields to the lightbox at its edge', () => {
+test('card content hands off vertical scrolling at the edge but keeps horizontal scrolling inside', () => {
   for (const [cardClass, bodyClass, state] of [
     ['temp-canvas-node', 'temp-node-body', ''],
     ['permanent-bookmark-section', 'permanent-section-body', ''],
+    ['permanent-bookmark-section permanent-section-copy', 'permanent-section-body', 'copy'],
     ['md-canvas-node', 'md-canvas-text', ''],
     ['md-canvas-node selected', 'md-canvas-text', 'selected'],
     ['md-canvas-node editing', 'md-canvas-editor', 'editing']
@@ -270,11 +341,61 @@ test('wheel scrolling favors scrollable card content and yields to the lightbox 
       body.firstElementChild.dispatchEvent(horizontal);
       assert.equal(horizontal.defaultPrevented, false, `${cardClass} horizontal`);
       assert.equal(overlay.__getTranslate().x, original.x, `${cardClass} should not pan horizontally`);
+      const send = init => {
+        const event = new r.window.WheelEvent('wheel', { bubbles: true, cancelable: true, ...init });
+        body.firstElementChild.dispatchEvent(event);
+        return event;
+      };
+      for (const direction of [-1, 1]) {
+        body.scrollLeft = direction < 0 ? 0 : 300;
+        assert.equal(send({ deltaX: direction * 12.5 }).defaultPrevented, true);
+        assert.equal(send({ shiftKey: true, deltaY: direction * 40 }).defaultPrevented, true);
+        assert.deepEqual(overlay.__getTranslate(), original, `${cardClass} horizontal edge`);
+        assert.equal(send({ deltaX: -direction * 12.5 }).defaultPrevented, false, 'reversal scrolls the card');
+      }
       body.scrollTop = 300;
-      const edgeWheel = new r.window.WheelEvent('wheel', { deltaY: 40, bubbles: true, cancelable: true });
-      body.firstElementChild.dispatchEvent(edgeWheel);
-      assert.equal(edgeWheel.defaultPrevented, true, `${cardClass} edge`);
-      assert.notEqual(overlay.__getTranslate().y, original.y, `${cardClass} should pan at edge`);
+      assert.equal(send({ deltaX: 15, deltaY: 25 }).defaultPrevented, true);
+      assert.equal(overlay.__getTranslate().x, original.x, 'diagonal at bottom right keeps x fixed');
+      assert.equal(overlay.__getTranslate().y, original.y - 25);
+      body.scrollTop = 0;
+      send({ deltaY: -40 });
+      assert.equal(overlay.__getTranslate().y, original.y + 15);
+      body.scrollLeft = 100;
+      send({ deltaX: 4, deltaY: -8 });
+      assert.equal(body.scrollLeft, 100, 'a vertical gesture at the top should not capture the horizontal scrollbar');
+      assert.equal(overlay.__getTranslate().x, original.x);
+      assert.equal(overlay.__getTranslate().y, original.y + 23);
+      assert.equal(send({ deltaX: 14, deltaY: -3 }).defaultPrevented, false, 'clear horizontal input returns to the card');
+      overlay.__closeLightbox();
+    } finally { r.close(); }
+  }
+});
+
+test('vertical-only notes still hand off at the bottom and leave horizontal panning available', () => {
+  for (const [cardClass, noteClass] of [
+    ['permanent-bookmark-section', 'permanent-section-tip'],
+    ['temp-canvas-node', 'temp-node-description']
+  ]) {
+    const r = fixture();
+    try {
+      const card = r.document.getElementById('one');
+      card.className = cardClass;
+      card.innerHTML = `<div class="${noteClass}" style="overflow-x:auto;overflow-y:auto"></div>`;
+      const note = card.firstElementChild;
+      Object.defineProperties(note, {
+        clientHeight: { value: 100 }, scrollHeight: { value: 250 },
+        clientWidth: { value: 300 }, scrollWidth: { value: 300 }
+      });
+      r.run('openCanvasInfoOverview(document.getElementById("one"))');
+      const overlay = r.document.querySelector('.canvas-info-lightbox-overlay.active');
+      const initial = overlay.__getTranslate();
+      const wheel = init => note.dispatchEvent(new r.window.WheelEvent('wheel', { bubbles: true, cancelable: true, ...init }));
+      assert.equal(wheel({ deltaY: 20 }), true);
+      note.scrollTop = 150;
+      wheel({ deltaY: 20 });
+      assert.equal(overlay.__getTranslate().y, initial.y - 20);
+      wheel({ deltaX: 12 });
+      assert.equal(overlay.__getTranslate().x, initial.x - 12);
       overlay.__closeLightbox();
     } finally { r.close(); }
   }
@@ -1006,7 +1127,7 @@ test('nested Mermaid preview closes without closing the information view', () =>
   } finally { r.close(); }
 });
 
-test('diagram and table views use the same icon-only close button and can reopen', () => {
+test('diagram and table views reopen with both scrollbars visible and an icon-only close button', () => {
   const r = fixture();
   try {
     for (const type of ['diagram', 'table']) {
@@ -1019,12 +1140,25 @@ test('diagram and table views use the same icon-only close button and can reopen
       for (let i = 0; i < 2; i++) {
         r.window.__openCanvasMermaidLightbox(wrapper);
         const overlay = r.document.querySelector('.canvas-mermaid-lightbox-overlay.active:not(.canvas-info-lightbox-overlay)');
+        const bars = overlay.querySelectorAll('.canvas-lightbox-scrollbar');
+        assert.equal(bars.length, 2);
+        for (const bar of bars) {
+          const track = bar.querySelector('.scrollbar-track');
+          assert.equal(track.hidden, false);
+          assert.equal(r.document.getElementById(track.getAttribute('aria-controls')), overlay.querySelector('.pele-lightbox-sheet'));
+          assert.ok(!bar.classList.contains('show-controls'));
+          track.dispatchEvent(new r.window.MouseEvent('mouseenter'));
+          assert.ok(bar.classList.contains('show-controls'));
+          bar.querySelector('.scroll-hide').click();
+          assert.equal(track.hidden, true);
+        }
         const close = overlay.querySelector('[data-action="close"]');
         assert.ok(close.classList.contains('btn-close'));
         assert.equal(close.textContent.trim(), '');
         assert.equal(close.getAttribute('aria-label'), '关闭');
         assert.ok(close.closest('.canvas-mermaid-lightbox-header'));
         close.click();
+        assert.equal(overlay.querySelectorAll('.canvas-lightbox-scrollbar').length, 0);
         assert.ok(!overlay.classList.contains('active'));
       }
     }

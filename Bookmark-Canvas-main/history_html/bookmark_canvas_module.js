@@ -1325,7 +1325,7 @@ function __bindCanvasSectionScrollPerformance(body) {
 
     // 树容器自己的滚动不应再冒泡到画布级 wheel 总监听，否则高刷设备会先卡主线程。
     body.addEventListener('wheel', (event) => {
-        // 信息大图的书签树随微画布漫游，不再使用原栏目内部滚动。
+        // 信息大图由视口统一分配栏目内部滚动和大图平移。
         if (body.closest('.canvas-info-lightbox-card')) return;
         arm();
         // 缩放手势（Ctrl/Meta + wheel，包括触控板捏合映射）必须放行到画布级监听，
@@ -21381,6 +21381,175 @@ function __ensureCanvasMermaidLightboxOverlay(options = {}) {
     return overlay;
 }
 
+// 信息、Mermaid 和表格大图共用视口滚动条。滚动条固定在视口内，不随画纸缩放。
+function __bindCanvasLightboxScrollbars(viewport, sheet, getView, stopMotion, move) {
+    const en = typeof currentLang !== 'undefined' && currentLang === 'en';
+    const bars = [];
+    const clamp = value => Math.max(0, Math.min(1, value));
+    let drag = null;
+    const viewName = sheet.classList.contains('canvas-info-lightbox-sheet')
+        ? (en ? 'Information overview' : '信息大图')
+        : sheet.classList.contains('pele-lightbox-table-sheet')
+            ? (en ? 'Table' : '表格大图')
+            : (en ? 'Mermaid' : 'Mermaid 大图');
+
+    for (const axis of ['vertical', 'horizontal']) {
+        const vertical = axis === 'vertical';
+        const name = en ? axis : (vertical ? '纵向' : '横向');
+        const bar = document.createElement('div');
+        bar.className = `canvas-scrollbar canvas-lightbox-scrollbar ${axis}`;
+        bar.innerHTML = `
+            <div class="scrollbar-controls">
+                <button type="button" class="scrollbar-btn scroll-hide"><i aria-hidden="true"></i></button>
+            </div>
+            <div class="scrollbar-track" role="scrollbar" aria-orientation="${axis}"
+                aria-controls="${sheet.id}" aria-valuemin="0" aria-valuemax="100">
+                <div class="scrollbar-thumb"></div>
+            </div>`;
+        const track = bar.querySelector('.scrollbar-track');
+        const thumb = track.firstElementChild;
+        const toggle = bar.querySelector('button');
+        const label = en ? `${name} scrollbar` : `${name}滚动条`;
+        track.setAttribute('aria-label', en ? `${viewName} ${label}` : `${viewName}${label}`);
+        const setHidden = hidden => {
+            bar.classList.toggle('is-hidden', hidden);
+            toggle.title = en ? `${hidden ? 'Show' : 'Hide'} ${label}` : `${hidden ? '显示' : '隐藏'}${label}`;
+            toggle.setAttribute('aria-label', toggle.title);
+            toggle.firstElementChild.className = hidden ? 'fas fa-eye' : 'fas fa-eye-slash';
+            track.hidden = hidden;
+            track.tabIndex = hidden ? -1 : 0;
+        };
+        // 每次打开都显示双轴，复用浮层时不继承上一张图的显隐状态。
+        setHidden(false);
+        attachScrollbarHoverHandlers(bar, axis);
+        const item = { bar, track, thumb, vertical, key: vertical ? 'y' : 'x', length: 0 };
+        bars.push(item);
+        viewport.appendChild(bar);
+        bar.addEventListener('pointerdown', event => event.stopPropagation());
+        bar.addEventListener('dblclick', event => event.stopPropagation());
+        toggle.addEventListener('click', () => {
+            setHidden(!track.hidden);
+            measure();
+        });
+        track.addEventListener('pointerdown', event => {
+            if (event.button !== 0 || drag) return;
+            event.preventDefault();
+            stopMotion();
+            measure();
+            if (!item.travel) return;
+            const pos = vertical ? event.clientY : event.clientX;
+            if (event.target !== thumb) {
+                const rect = track.getBoundingClientRect();
+                const start = vertical ? rect.top : rect.left;
+                move(item.key, item.start - clamp((pos - start - item.size / 2) / item.travel) * item.range);
+                return;
+            }
+            drag = { item, id: event.pointerId, pos, offset: getView()[item.key], confirmed: false };
+            window.addEventListener('pointermove', onMove, true);
+            window.addEventListener('pointerup', endDrag, true);
+            window.addEventListener('pointercancel', endDrag, true);
+            window.addEventListener('blur', endDrag);
+        });
+        track.addEventListener('lostpointercapture', endDrag);
+        track.addEventListener('keydown', event => {
+            const step = vertical ? { ArrowUp: -40, ArrowDown: 40 } : { ArrowLeft: -40, ArrowRight: 40 };
+            const delta = { ...step, PageUp: -item.view, PageDown: item.view, Home: -Infinity, End: Infinity }[event.key];
+            if (typeof delta !== 'number' || !item.travel) return;
+            event.preventDefault();
+            event.stopPropagation();
+            stopMotion();
+            const offset = getView()[item.key] - delta;
+            move(item.key, Math.max(item.start - item.range, Math.min(item.start, offset)));
+        });
+    }
+
+    function onMove(event) {
+        if (!drag || drag.id !== event.pointerId) return;
+        const { item, pos, offset } = drag;
+        const delta = (item.vertical ? event.clientY : event.clientX) - pos;
+        if (!drag.confirmed) {
+            if (Math.abs(delta) < 3) return;
+            drag.confirmed = true;
+            item.thumb.classList.add('dragging');
+            try { item.track.setPointerCapture(event.pointerId); } catch (_) { }
+        }
+        event.preventDefault();
+        const next = offset - delta * item.range / item.travel;
+        move(item.key, Math.max(item.start - item.range, Math.min(item.start, next)));
+    }
+
+    function endDrag(event) {
+        if (!drag || (event && event.pointerId != null && drag.id !== event.pointerId)) return;
+        const { item, id } = drag;
+        drag = null;
+        item.thumb.classList.remove('dragging');
+        window.removeEventListener('pointermove', onMove, true);
+        window.removeEventListener('pointerup', endDrag, true);
+        window.removeEventListener('pointercancel', endDrag, true);
+        window.removeEventListener('blur', endDrag);
+        try { if (item.track.hasPointerCapture(id)) item.track.releasePointerCapture(id); } catch (_) { }
+    }
+
+    // 平移和缩放只用缓存尺寸。画纸两端保留漫游空间，即使整张纸可见也能拖动。
+    function sync() {
+        const view = getView();
+        for (const item of bars) {
+            if (!item.length || !item.view || item.track.hidden) continue;
+            const offset = view[item.key];
+            if (drag?.item !== item) {
+                const extent = item.sheet * view.scale;
+                const margin = Math.min(64, item.view / 4, extent / 4);
+                item.start = Math.max(item.view - margin, offset);
+                item.range = item.start - Math.min(margin - extent, offset);
+                const size = Math.min(item.length, Math.max(28, item.length * item.view / (item.view + item.range)));
+                if (size !== item.size) {
+                    item.size = size;
+                    item.thumb.style[item.vertical ? 'height' : 'width'] = `${size}px`;
+                }
+                item.travel = item.length - size;
+            }
+            const ratio = clamp((item.start - offset) / item.range);
+            const position = ratio * item.travel;
+            if (item.position !== position) {
+                item.position = position;
+                item.thumb.style.transform = `translate${item.vertical ? 'Y' : 'X'}(${position}px)`;
+            }
+            const percent = Math.round(ratio * 100);
+            if (item.percent !== percent) {
+                item.percent = percent;
+                item.track.setAttribute('aria-valuenow', String(percent));
+            }
+        }
+    }
+
+    function measure() {
+        for (const item of bars) {
+            item.view = item.vertical ? viewport.clientHeight : viewport.clientWidth;
+            item.sheet = item.vertical ? sheet.offsetHeight : sheet.offsetWidth;
+            item.length = item.vertical ? item.track.clientHeight : item.track.clientWidth;
+        }
+        sync();
+    }
+
+    measure();
+    const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(measure) : null;
+    observer?.observe(viewport);
+    observer?.observe(sheet, { box: 'border-box' });
+    for (const { track } of bars) observer?.observe(track);
+    return {
+        sync,
+        measure,
+        destroy() {
+            endDrag();
+            observer?.disconnect();
+            for (const { bar } of bars) {
+                clearTimeout(scrollbarHoverState.get(bar)?.hideTimer);
+                bar.remove();
+            }
+        }
+    };
+}
+
 function __openCanvasMermaidLightbox(wrapper, options = {}) {
     if (!wrapper) return;
     const isInfo = !!options.infoOverview;
@@ -21400,6 +21569,7 @@ function __openCanvasMermaidLightbox(wrapper, options = {}) {
 
     // 核心画纸底板（Sheet），外层包裹 .pele-diagram-container 保证深浅色主题、高对比度徽章与字体无缝原生继承
     const sheet = document.createElement('div');
+    sheet.id = isInfo ? 'canvasInfoOverviewSheet' : 'canvasDiagramLightboxSheet';
     sheet.className = isTableLightbox
         ? 'pele-diagram-container pele-lightbox-sheet pele-lightbox-table-sheet'
         : 'pele-diagram-container pele-lightbox-sheet';
@@ -21540,6 +21710,7 @@ function __openCanvasMermaidLightbox(wrapper, options = {}) {
     };
 
     let lastAppliedInfoScale = null;
+    let lightboxScrollbars = null;
     const applyTransform = (immediateDisplay = false) => {
         content.style.transform = `translate3d(${translateX}px, ${translateY}px, 0) scale(${scale})`;
         // The value is inherited through the entire card; panning alone must
@@ -21548,6 +21719,7 @@ function __openCanvasMermaidLightbox(wrapper, options = {}) {
             sheet.style.setProperty('--canvas-info-view-scale', String(scale));
             lastAppliedInfoScale = scale;
         }
+        lightboxScrollbars?.sync();
         syncZoomDisplay(immediateDisplay);
     };
 
@@ -22191,21 +22363,26 @@ function __openCanvasMermaidLightbox(wrapper, options = {}) {
     };
 
     const infoPanAxis = {};
+    let lastVerticalPanAt = -Infinity;
     const infoScrollRemainders = new WeakMap();
     const findInfoScrollTargets = (event, deltaX, deltaY) => {
         const target = event.target && event.target.nodeType === 1 ? event.target : event.target && event.target.parentElement;
         const card = target && target.closest('.canvas-info-lightbox-card');
-        const result = { horizontal: null, vertical: null };
+        const result = { horizontal: null, vertical: null, hasHorizontalRange: false };
         if (!card || !viewport.contains(card)) return result;
         const dx = deltaX || (event.shiftKey ? deltaY : 0);
-        const dy = event.shiftKey && !deltaX ? 0 : deltaY;
+        const dy = event.shiftKey ? 0 : deltaY;
         if (!dx && !dy) return result;
         const canMove = (position, limit, delta) => limit > 1 && (delta < 0 ? position > 0.5 : delta > 0 && position < limit - 0.5);
         for (let element = target; element && element !== card; element = element.parentElement) {
             const style = window.getComputedStyle(element);
-            if (!result.horizontal && /^(auto|scroll|overlay)$/.test(style.overflowX) && canMove(element.scrollLeft, element.scrollWidth - element.clientWidth, dx)) result.horizontal = element;
-            if (!result.vertical && /^(auto|scroll|overlay)$/.test(style.overflowY) && canMove(element.scrollTop, element.scrollHeight - element.clientHeight, dy)) result.vertical = element;
-            if (result.horizontal && result.vertical) break;
+            if (dx && !result.horizontal && /^(auto|scroll|overlay)$/.test(style.overflowX)) {
+                const limit = element.scrollWidth - element.clientWidth;
+                if (limit > 1) result.hasHorizontalRange = true;
+                if (canMove(element.scrollLeft, limit, dx)) result.horizontal = element;
+            }
+            if (dy && !result.vertical && /^(auto|scroll|overlay)$/.test(style.overflowY) && canMove(element.scrollTop, element.scrollHeight - element.clientHeight, dy)) result.vertical = element;
+            if ((!dx || result.horizontal) && (!dy || result.vertical)) break;
         }
         return result;
     };
@@ -22301,6 +22478,18 @@ function __openCanvasMermaidLightbox(wrapper, options = {}) {
             // the browser cannot reintroduce the discarded horizontal motion.
             if (isInfo) {
                 const targets = findInfoScrollTargets(e, panDeltas.deltaX, panDeltas.deltaY);
+                // 横条放行的纵滑和栏目到边后的纵滑都交给大图，避免横向偏移抢走滚动。
+                if (targets.hasHorizontalRange || (panDeltas.deltaX && e.target.closest?.('.canvas-info-top-scroll'))) {
+                    lastPanDeltaX = 0;
+                    panInertiaVelocityX = 0;
+                    if (!e.shiftKey && !targets.vertical && Math.abs(panDeltas.deltaX) <= 1.5 * Math.abs(panDeltas.deltaY)) {
+                        targets.horizontal = null;
+                    }
+                    // 横向到边即停，Shift + 滚轮也不能再触发大图横移。
+                    if (!targets.horizontal) {
+                        panDeltas = { deltaX: 0, deltaY: e.shiftKey ? 0 : panDeltas.deltaY };
+                    }
+                }
                 if (targets.horizontal || targets.vertical) {
                     cancelAllZoomAnimations();
                     if (panDeltas.deltaX !== normalized.deltaX) {
@@ -22420,11 +22609,14 @@ function __openCanvasMermaidLightbox(wrapper, options = {}) {
             let horizontalDelta = panDeltas.deltaX;
             let verticalDelta = panDeltas.deltaY;
 
-            // Shift + 滚轮 横向滚动
-            if (e.shiftKey) {
+            // 纵滚途中经过底部横条时不改变方向；单独在横条上滚轮则横移。
+            const wheelOnHorizontalBar = !isPanTouchpad && now - lastVerticalPanAt >= 180 &&
+                e.target.closest?.('.canvas-lightbox-scrollbar.horizontal .scrollbar-track');
+            if (e.shiftKey || wheelOnHorizontalBar) {
                 horizontalDelta = horizontalDelta !== 0 ? horizontalDelta : verticalDelta;
                 verticalDelta = 0;
             }
+            if (Math.abs(verticalDelta) > Math.abs(horizontalDelta)) lastVerticalPanAt = now;
 
             if (horizontalDelta !== 0 || verticalDelta !== 0) {
                 if (panInertiaFrame) {
@@ -22486,8 +22678,8 @@ function __openCanvasMermaidLightbox(wrapper, options = {}) {
         if (isInfo && document.querySelector('.canvas-mermaid-lightbox-overlay.active:not(.canvas-info-lightbox-overlay)')) return;
         if (isInfo && e.target && e.target.closest && e.target.closest('input, textarea, select, [contenteditable="true"]')) return;
         if (isInfo && /^Arrow(Left|Right|Up|Down)$/.test(e.key) && e.target && e.target.closest && e.target.closest('.canvas-info-resize-handle')) return;
-        if (isInfo && /^(ArrowLeft|ArrowRight|Home|End|PageUp|PageDown)$/.test(e.key) && e.target && e.target.closest && e.target.closest('.canvas-info-top-scroll')) return;
-        if (isInfo && (e.key === ' ' || e.key === 'Enter') && e.target && e.target.closest && e.target.closest('summary, button')) return;
+        if (/^(ArrowLeft|ArrowRight|ArrowUp|ArrowDown|Home|End|PageUp|PageDown)$/.test(e.key) && e.target?.closest?.('.canvas-lightbox-scrollbar .scrollbar-track, .canvas-info-top-scroll')) return;
+        if ((e.key === ' ' || e.key === 'Enter') && e.target?.closest?.('summary, button')) return;
         if (isInfo && e.key === 'Escape') {
             if (overlay.querySelector('.canvas-info-metrics-header .is-dragging')) return;
             const menu = overlay.querySelector('#bookmark-context-menu');
@@ -22636,11 +22828,14 @@ function __openCanvasMermaidLightbox(wrapper, options = {}) {
     };
     const onWindowResize = () => {
         cachedVpRect = null;
+        lightboxScrollbars?.measure();
     };
     window.addEventListener('canvas-shortcuts-updated', onShortcutsUpdated);
     window.addEventListener('resize', onWindowResize);
 
     overlay.__cleanupListeners = () => {
+        lightboxScrollbars?.destroy();
+        lightboxScrollbars = null;
         cancelAllZoomAnimations();
         if (isPointerDown && activePointerId != null) {
             try {
@@ -22700,6 +22895,16 @@ function __openCanvasMermaidLightbox(wrapper, options = {}) {
             applyTransform();
         };
     }
+    lightboxScrollbars = __bindCanvasLightboxScrollbars(
+        viewport, sheet,
+        () => ({ x: translateX, y: translateY, scale }),
+        cancelAllZoomAnimations,
+        (key, value) => {
+            if (key === 'x') translateX = value;
+            else translateY = value;
+            applyTransform();
+        }
+    );
 }
 
 function __bindCanvasMermaidSelectionClear() {

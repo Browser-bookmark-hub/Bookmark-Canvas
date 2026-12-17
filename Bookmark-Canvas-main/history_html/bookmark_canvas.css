@@ -3226,7 +3226,7 @@ body.canvas-node-maximized-active #canvasContent>.canvas-node-maximized {
 /* Hide canvas scrollbars + floating zoom tools while a node is maximized */
 body.canvas-node-maximized-active #canvasVerticalScrollbar,
 body.canvas-node-maximized-active #canvasHorizontalScrollbar,
-body.canvas-node-maximized-active .canvas-scrollbar,
+body.canvas-node-maximized-active .canvas-scrollbar:not(.canvas-lightbox-scrollbar),
 body.canvas-node-maximized-active .canvas-zoom-indicator {
     display: none !important;
 }
