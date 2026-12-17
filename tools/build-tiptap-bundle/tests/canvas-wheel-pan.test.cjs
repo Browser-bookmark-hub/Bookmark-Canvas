@@ -159,6 +159,8 @@ function createPanHarness({
     extract('__getCanvasWheelDeltaModeScale'),
     extract('__normalizeCanvasWheelEventDeltas'),
     extract('__filterCanvasTouchpadPan'),
+    extract('__getCanvasTrackpadPanFactor'),
+    extract('__createCanvasTrackpadPanTail'),
     extract('__isLikelyCanvasDiscreteWheelEvent'),
     extract('__isCanvasDiscreteWheelEvent'),
     extract('__isMacDiscretePanWheelEvent'),
@@ -225,6 +227,189 @@ test('CANVAS_PAN_RATE_MIN allows fine adjustment down to 10%', () => {
   assert.equal(api.CANVAS_PAN_RATE_MIN, 0.1);
   assert.equal(api.CANVAS_PAN_RATE_MAX, 3.0);
   assert.equal(api.CANVAS_PAN_RATE_DEFAULT, 1.0);
+});
+
+test('trackpad easing starts immediately, rounds a turn and settles at the exact input distance', () => {
+  for (const hz of [60, 120, 144]) {
+    const { api, makeWheel, advanceMs, flushPump } = createPanHarness({ trackpadPanRate: 1.2 });
+    const pan = (deltaX, deltaY) => api.handleCanvasCustomScroll(makeWheel({ deltaX, deltaY }));
+    const state = api.getState();
+    pan(10.5, 0);
+    assert.equal(state.panOffsetX, -12.6);
+    advanceMs(8);
+    pan(10.5, 0);
+    assert.ok(state.panOffsetX < -18.9 && state.panOffsetX > -25.2);
+    const x = state.panOffsetX;
+    flushPump(1000 / hz, 1);
+    assert.ok(state.panOffsetX < x && state.panOffsetX > -25.2);
+    pan(0, 12.5);
+    const turnX = state.panOffsetX, turnY = state.panOffsetY;
+    assert.ok(turnY < 0 && turnY > -15);
+    flushPump(1000 / hz, 1);
+    assert.ok(state.panOffsetX < turnX && state.panOffsetY < turnY);
+    assert.ok(flushPump(1000 / hz) <= Math.ceil(hz * 0.11));
+    assert.ok(Math.abs(state.panOffsetX + 25.2) < 1e-8);
+    assert.ok(Math.abs(state.panOffsetY + 15) < 1e-8);
+    assert.equal(flushPump(), 0);
+  }
+});
+
+test('rapid small trackpad steps keep moving between inputs and settle without losing fractions', () => {
+  for (const hz of [60, 120, 144]) {
+    for (const amount of [0.125, 0.5, 1, 2]) {
+      const { api, makeWheel, flushPump } = createPanHarness({ wheelVerticalPanRate: 0.1 });
+      const distance = () => -api.getState().panOffsetY;
+      for (let n = 1; n <= 8; n++) {
+        const before = distance();
+        api.handleCanvasCustomScroll(makeWheel({ deltaY: amount, wheelDeltaY: -3 * amount }));
+        assert.ok(distance() > before && distance() < n * amount);
+        assert.equal(api.getState().touchpadState.isScrolling, true);
+        for (let frame = 0; frame < 3; frame++) {
+          const previous = distance();
+          flushPump(1000 / hz, 1);
+          assert.ok(distance() > previous && distance() < n * amount);
+        }
+      }
+      flushPump(1000 / hz);
+      assert.ok(Math.abs(distance() - 8 * amount) < 1e-8);
+      assert.equal(flushPump(), 0);
+    }
+  }
+});
+
+test('ambiguous small Mac steps ease only after repetition, never on wheel notches', () => {
+  for (const wheelDeltaX of [0, 120]) {
+    const { api, makeWheel, advanceMs, flushPump } = createPanHarness();
+    const pan = () => api.handleCanvasCustomScroll(makeWheel({ deltaX: 1, wheelDeltaX }));
+    pan();
+    assert.equal(flushPump(), 0);
+    advanceMs(120);
+    pan();
+    assert.equal(flushPump(), 0);
+    advanceMs(24);
+    pan();
+    assert.equal(flushPump() > 0, !wheelDeltaX);
+  }
+});
+
+test('a reversal cancels pending travel on that axis and cannot bounce back', () => {
+  const { api, makeWheel, advanceMs, flushPump } = createPanHarness();
+  const state = api.getState();
+  const pan = deltaX => api.handleCanvasCustomScroll(makeWheel({ deltaX }));
+  pan(9.5);
+  advanceMs(8);
+  pan(9.5);
+  const before = state.panOffsetX;
+  advanceMs(8);
+  pan(-5.5);
+  assert.ok(state.panOffsetX > before);
+  for (let i = 0; i < 16; i++) {
+    const previous = state.panOffsetX;
+    flushPump(8, 1);
+    assert.ok(state.panOffsetX >= previous && state.panOffsetX <= -13.5 + 1e-8);
+  }
+  assert.ok(Math.abs(state.panOffsetX + 13.5) < 1e-8);
+});
+
+test('opposing input equal to or smaller than the pending tail always moves on the first event', () => {
+  for (const key of ['X', 'Y']) {
+    for (const reversal of [0.5, 3.5, 4]) {
+      const { api, makeWheel, advanceMs, flushPump } = createPanHarness();
+      const pan = delta => api.handleCanvasCustomScroll(makeWheel({ ['delta' + key]: delta }));
+      const position = () => api.getState()['panOffset' + key];
+      pan(10.5);
+      advanceMs(8);
+      pan(10); // 3.5 pixels remain in the old direction
+      const before = position();
+      advanceMs(8);
+      pan(-reversal);
+      assert.ok(position() - before >= reversal * 0.3 - 1e-8);
+      const first = position();
+      flushPump(8, 1);
+      assert.ok(position() > first, 'the next frame continues in the new direction');
+      flushPump();
+      assert.ok(position() > first && position() <= before + reversal);
+    }
+  }
+});
+
+test('reversing just one axis does not interrupt the other axis during a diagonal pan', () => {
+  const { api, makeWheel, advanceMs, flushPump } = createPanHarness();
+  const pan = (deltaX, deltaY) => api.handleCanvasCustomScroll(makeWheel({ deltaX, deltaY }));
+  pan(10, 10);
+  advanceMs(8);
+  pan(10, 10);
+  const state = api.getState();
+  for (const dx of [-3.5, 3, -2, 1]) {
+    advanceMs(8);
+    const { panOffsetX, panOffsetY } = state;
+    pan(dx, 10);
+    assert.ok((state.panOffsetX - panOffsetX) * dx < 0);
+    assert.ok(state.panOffsetY < panOffsetY);
+  }
+  flushPump();
+  assert.ok(Math.abs(state.panOffsetY + 60) < 1e-8);
+});
+
+test('fast trackpad swipes travel less at the same angle across event rates and user speeds', () => {
+  for (const interval of [8, 16]) {
+    for (const trackpadPanRate of [0.5, 1, 1.5]) {
+      const { api, makeWheel, advanceMs, flushPump } = createPanHarness({ trackpadPanRate });
+      const pan = (deltaX, deltaY) => api.handleCanvasCustomScroll(makeWheel({ deltaX, deltaY }));
+      pan(0.6, -0.8);
+      // 160 ms at 5 px/ms. The first 2 px/ms pass through and the other 3 retain 70%.
+      for (let t = 0; t < 160; t += interval) {
+        advanceMs(interval);
+        pan(3 * interval, -4 * interval);
+      }
+      flushPump();
+      const travel = (1 + 160 * 4.1) * trackpadPanRate;
+      const state = api.getState();
+      assert.ok(Math.abs(state.panOffsetX + 0.6 * travel) < 1e-8);
+      assert.ok(Math.abs(state.panOffsetY - 0.8 * travel) < 1e-8);
+    }
+  }
+});
+
+test('only fast samples are reduced and an immediate fine reversal stays responsive', () => {
+  const { api, makeWheel, advanceMs, flushPump } = createPanHarness();
+  const state = api.getState();
+  const pan = deltaY => api.handleCanvasCustomScroll(makeWheel({ deltaY }));
+  pan(24.5);
+  advanceMs(16);
+  pan(24.5);
+  flushPump();
+  assert.ok(Math.abs(state.panOffsetY + 49) < 1e-8);
+  pan(24.5);
+  advanceMs(8);
+  pan(24.5);
+  const before = state.panOffsetY;
+  assert.ok(Math.abs(before + 49 + 24.5 + (16 + 8.5 * 0.7) * 0.65) < 1e-8);
+  advanceMs(8);
+  pan(-0.5);
+  assert.ok(state.panOffsetY >= before + 0.15 - 1e-8);
+  flushPump();
+  const reversed = state.panOffsetY;
+  pan(-0.5);
+  flushPump();
+  assert.ok(Math.abs(state.panOffsetY - reversed - 0.5) < 1e-8);
+});
+
+test('easing is bounded for batched events and interrupted by a mouse wheel or card drag', () => {
+  for (const drag of [false, true]) {
+    const { api, makeWheel, flushPump } = createPanHarness();
+    const state = api.getState();
+    api.handleCanvasCustomScroll(makeWheel({ deltaY: 2.5 }));
+    api.handleCanvasCustomScroll(makeWheel({ deltaY: 300.5 }));
+    // Same-tick delivery uses the 7 ms minimum interval. At most 48 px stay queued.
+    const adjusted = 2.5 + 14 + (300.5 - 14) * 0.7;
+    assert.ok(Math.abs(state.panOffsetY + adjusted - 48) < 1e-8);
+    state.dragState.wheelScrollEnabled = drag;
+    const before = state.panOffsetY;
+    api.handleCanvasCustomScroll(makeWheel(drag ? { deltaY: 5.5 } : { deltaY: 120, wheelDeltaY: 120 }));
+    assert.equal(state.panOffsetY, before - (drag ? 5.5 : 48));
+    assert.equal(flushPump(), 0);
+  }
 });
 
 test('macOS mouse wheel notches apply directly like Shift+Wheel without delayed pump stutter and obey wheelVerticalPanRate', () => {
@@ -297,7 +482,7 @@ test('Shift + Wheel always obeys wheelHorizontalPanRate on macOS and Windows reg
 });
 
 test('macOS trackpad swipes retain vertical 1:1 speed while removing slight horizontal drift', () => {
-  const { api, makeWheel, advanceMs } = createPanHarness({
+  const { api, makeWheel, advanceMs, flushPump } = createPanHarness({
     isMac: true,
     wheelVerticalPanRate: 0.1,
     wheelHorizontalPanRate: 0.1,
@@ -316,6 +501,7 @@ test('macOS trackpad swipes retain vertical 1:1 speed while removing slight hori
   const momentumTail = makeWheel({ deltaX: 0, deltaY: 8 });
   assert.equal(api.__isCanvasPanTouchpadInput(momentumTail), true);
   api.handleCanvasCustomScroll(momentumTail);
+  flushPump();
   assert.ok(Math.abs(api.getState().panOffsetY - ((-6.5 - 8) * 1.5)) < 1e-9);
 
   // Switching to a mouse wheel after 400ms returns cleanly to mouse wheel rate
@@ -326,11 +512,12 @@ test('macOS trackpad swipes retain vertical 1:1 speed while removing slight hori
 
 test('nearly vertical trackpad streams suppress sideways jitter and tiny momentum tails across platforms', () => {
   for (const platform of [{ isMac: true }, { isMac: false, isWindows: true }, { isMac: false, isLinux: true }]) {
-    const { api, makeWheel, advanceMs } = createPanHarness(platform);
+    const { api, makeWheel, advanceMs, flushPump } = createPanHarness(platform);
     for (const [dx, dy] of [[0.6, 8.5], [-1.2, 7.5], [0.8, 5.5], [-0.4, 2.0], [0.3, 0]]) {
       api.handleCanvasCustomScroll(makeWheel({ deltaX: dx, deltaY: dy }));
       advanceMs(16);
     }
+    flushPump();
     assert.equal(api.getState().panOffsetX, 0, JSON.stringify(platform));
     assert.ok(Math.abs(api.getState().panOffsetY + 23.5) < 1e-9, JSON.stringify(platform));
   }
@@ -341,7 +528,9 @@ test('intentional diagonal movement, horizontal turns, and a new gesture are not
   first.api.handleCanvasCustomScroll(first.makeWheel({ deltaX: 0.5, deltaY: 6.5 }));
   first.advanceMs(16);
   first.api.handleCanvasCustomScroll(first.makeWheel({ deltaX: 4.5, deltaY: 7.0 }));
-  assert.equal(first.api.getState().panOffsetX, -4.5, 'clear diagonal responds immediately');
+  assert.ok(first.api.getState().panOffsetX < 0, 'clear diagonal responds immediately');
+  first.flushPump();
+  assert.ok(Math.abs(first.api.getState().panOffsetX + 4.5) < 1e-8);
 
   const turning = createPanHarness();
   turning.api.handleCanvasCustomScroll(turning.makeWheel({ deltaX: 0.4, deltaY: 6.0 }));
@@ -349,13 +538,16 @@ test('intentional diagonal movement, horizontal turns, and a new gesture are not
     turning.advanceMs(16);
     turning.api.handleCanvasCustomScroll(turning.makeWheel({ deltaX: 0.8, deltaY: 0 }));
   }
+  turning.flushPump();
   assert.ok(Math.abs(turning.api.getState().panOffsetX + 4) < 1e-9, 'slow horizontal turn recovers accumulated movement');
 
   const next = createPanHarness();
   next.api.handleCanvasCustomScroll(next.makeWheel({ deltaX: 0.4, deltaY: 6.0 }));
   next.advanceMs(200);
   next.api.handleCanvasCustomScroll(next.makeWheel({ deltaX: 0.5, deltaY: 0 }));
-  assert.equal(next.api.getState().panOffsetX, -0.5, 'a later horizontal gesture starts immediately');
+  assert.ok(next.api.getState().panOffsetX < 0, 'a later horizontal gesture starts immediately');
+  next.flushPump();
+  assert.ok(Math.abs(next.api.getState().panOffsetX + 0.5) < 1e-9);
 });
 
 test('continuous trackpad turns respond promptly while vertical jitter stays filtered', () => {
@@ -382,18 +574,23 @@ test('continuous trackpad turns respond promptly while vertical jitter stays fil
   }
 });
 
-test('a slow turn from vertical to horizontal is released without waiting for four pixels', () => {
-  const { api, makeWheel, advanceMs } = createPanHarness();
-  api.handleCanvasCustomScroll(makeWheel({ deltaX: 0.3, deltaY: 6 }));
-  advanceMs(8);
-  api.handleCanvasCustomScroll(makeWheel({ deltaX: 0.8, deltaY: 0 }));
-  assert.equal(api.getState().panOffsetX, 0, 'an isolated tiny tail is still filtered');
-  advanceMs(8);
-  api.handleCanvasCustomScroll(makeWheel({ deltaX: 0.8, deltaY: 0 }));
-  assert.ok(Math.abs(api.getState().panOffsetX + 1.6) < 1e-9, 'two consistent samples start the turn');
-  advanceMs(8);
-  api.handleCanvasCustomScroll(makeWheel({ deltaX: -0.8, deltaY: 0 }));
-  assert.ok(Math.abs(api.getState().panOffsetX + 0.8) < 1e-9, 'reversing direction takes effect immediately');
+test('two consistent subpixel steps start a slow turn and a reversal takes effect immediately', () => {
+  for (const dx of [0.15, 0.8]) {
+    const { api, makeWheel, advanceMs, flushPump } = createPanHarness();
+    api.handleCanvasCustomScroll(makeWheel({ deltaX: 0.3, deltaY: 6 }));
+    advanceMs(8);
+    api.handleCanvasCustomScroll(makeWheel({ deltaX: dx }));
+    assert.equal(api.getState().panOffsetX, 0, 'an isolated tiny tail is still filtered');
+    advanceMs(8);
+    api.handleCanvasCustomScroll(makeWheel({ deltaX: dx }));
+    const partial = api.getState().panOffsetX;
+    assert.ok(partial < 0 && partial > -2 * dx);
+    flushPump(8, 1);
+    const before = api.getState().panOffsetX;
+    assert.ok(before < partial);
+    api.handleCanvasCustomScroll(makeWheel({ deltaX: -dx }));
+    assert.ok(api.getState().panOffsetX > before);
+  }
 });
 
 test('a gesture that starts diagonally keeps following as it turns towards vertical', () => {
@@ -591,6 +788,14 @@ test('Settings modal pan rate UI applies on input, clamps to 10%..300%, and flus
 
   ctx.api.openCanvasOtherSettingsModal();
   const modal = document.getElementById('canvasOtherSettingsModal');
+  assert.equal(modal.querySelector('h3').textContent, '视野设置');
+  assert.match(modal.querySelector('.other-trackpad-pan-label').textContent, /触控板（建议双指间隔滑动）/);
+  const help = modal.querySelector('#otherTrackpadPanHelpBtn');
+  help.click();
+  assert.equal(help.getAttribute('aria-expanded'), 'true');
+  assert.equal(modal.querySelector('#otherTrackpadPanHelpPopover input'), null);
+  assert.match(modal.querySelector('#otherTrackpadPanHelpPopover').textContent, /抬起双指后再换向滑动/);
+  help.click();
   const vertInput = modal.querySelector('#otherWheelVerticalPanRate');
   const horizInput = modal.querySelector('#otherWheelHorizontalPanRate');
   assert.equal(vertInput.getAttribute('min'), '10');

@@ -905,8 +905,9 @@ test('lightbox suppresses sideways jitter during vertical trackpad panning and k
   wheel({ deltaX: 0.3, deltaY: 0 });
   const after = overlay.__getTranslate();
   assert.equal(after.x, start.x);
-  assert.equal(after.y, start.y - 16);
+  assert.ok(after.y < start.y - 8.5);
   await sleep(180);
+  assert.ok(Math.abs(overlay.__getTranslate().y - (start.y - 16)) < 1e-8);
   assert.equal(overlay.__getTranslate().x, start.x, 'the inertia tail does not reintroduce sideways movement');
   overlay.__closeLightbox();
 
@@ -944,6 +945,17 @@ test('lightbox panning does not measure viewport geometry on the wheel path', ()
   overlay.__closeLightbox();
 });
 
+test('lightbox softens a large initial trackpad swipe without delaying it', () => {
+  const { overlay, wheel } = openTestLightbox();
+  const start = overlay.__getTranslate();
+  wheel({ deltaX: 60, deltaY: -80 });
+  const moved = overlay.__getTranslate();
+  // A 100 px first sample travels 32 + 68 * 0.7 px along the original diagonal.
+  assert.ok(Math.abs(moved.x - start.x + 47.76) < 1e-8);
+  assert.ok(Math.abs(moved.y - start.y - 63.68) < 1e-8);
+  overlay.__closeLightbox();
+});
+
 test('lightbox follows trackpad input through gaps and reversals without adding its own momentum', async () => {
   const { overlay, wheel } = openTestLightbox();
   const start = overlay.__getTranslate();
@@ -973,9 +985,70 @@ test('lightbox follows trackpad input through gaps and reversals without adding 
   // System momentum arrives as more wheel input and must still move the view.
   wheel({ deltaX: -1.25, deltaY: -0.75 });
   const momentum = overlay.__getTranslate();
-  assert.equal(momentum.x, integerTail.x + 1.25);
-  assert.equal(momentum.y, integerTail.y + 0.75);
+  assert.ok(momentum.x > integerTail.x && momentum.x < integerTail.x + 1.25);
+  assert.ok(momentum.y > integerTail.y && momentum.y < integerTail.y + 0.75);
+  await sleep(150);
+  assert.ok(Math.abs(overlay.__getTranslate().x - integerTail.x - 1.25) < 1e-8);
+  assert.ok(Math.abs(overlay.__getTranslate().y - integerTail.y - 0.75) < 1e-8);
   overlay.__closeLightbox();
+});
+
+test('lightbox tail eases only received movement and stops on zoom, pointer takeover or close', () => {
+  const { window } = runtime;
+  let now = 100;
+  let id = 0;
+  const frames = new Map();
+  window.performance.now = () => now;
+  window.requestAnimationFrame = cb => { frames.set(++id, cb); return id; };
+  window.cancelAnimationFrame = key => frames.delete(key);
+  const step = ms => {
+    now += ms;
+    const batch = Array.from(frames.values());
+    frames.clear();
+    batch.forEach(cb => cb(now));
+  };
+  const { overlay, wheel } = openTestLightbox();
+  const viewport = overlay.querySelector('.canvas-mermaid-lightbox-viewport');
+  const input = () => wheel({ deltaX: 10.5 });
+  const start = overlay.__getTranslate().x;
+  input();
+  assert.equal(overlay.__getTranslate().x, start - 10.5);
+  step(8);
+  input();
+  const partial = overlay.__getTranslate().x;
+  assert.ok(partial < start - 10.5 && partial > start - 21);
+  step(55);
+  const middle = overlay.__getTranslate().x;
+  assert.ok(middle < partial && middle > start - 21);
+  step(55);
+  assert.ok(Math.abs(overlay.__getTranslate().x - (start - 21)) < 1e-8);
+  step(150);
+  assert.ok(Math.abs(overlay.__getTranslate().x - (start - 21)) < 1e-8);
+  input();
+  step(8);
+  wheel({ deltaX: 10 });
+  const beforeTurn = overlay.__getTranslate().x;
+  step(8);
+  wheel({ deltaX: -2 });
+  const reversed = overlay.__getTranslate().x;
+  assert.ok(reversed > beforeTurn);
+  step(16);
+  assert.ok(overlay.__getTranslate().x > reversed);
+  step(150);
+  for (const interrupt of [
+    () => overlay.__zoomAtPoint(100, 100, 1.25),
+    () => viewport.dispatchEvent(new window.MouseEvent('pointerdown', { button: 0, bubbles: true })),
+    () => overlay.__closeLightbox()
+  ]) {
+    input();
+    step(8);
+    input();
+    interrupt();
+    const stopped = overlay.__getTranslate();
+    step(180);
+    assert.deepEqual(overlay.__getTranslate(), stopped);
+    window.dispatchEvent(new window.MouseEvent('pointerup', { bubbles: true }));
+  }
 });
 
 test('lightbox keeps its mouse-wheel inertia after separating trackpad input', async () => {

@@ -3156,7 +3156,7 @@ html.side-panel-mode .sidepanel-settings-modal .modal-body {
     justify-content: flex-end;
 }
 
-/* 其他设置弹窗样式（滚动与缩放设置，采用与外观一致的现代化卡片排版） */
+/* 其他设置弹窗样式（视野设置，采用与外观一致的现代化卡片排版） */
 .other-settings-modal {
     width: 540px;
     max-width: 92vw;
@@ -3261,6 +3261,13 @@ html.side-panel-mode .sidepanel-settings-modal .modal-body {
     gap: 5px;
     flex: 0 0 auto;
     margin-left: auto;
+}
+
+.other-trackpad-pan-label {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    white-space: normal;
 }
 
 .other-toggle-switch {
@@ -4640,7 +4647,7 @@ html.side-panel-mode .appearance-settings-modal .appearance-section-body {
     padding: 8px 10px 10px !important;
 }
 
-/* 滚动与缩放设置在侧边栏模式下的精细化排版 */
+/* 视野设置在侧边栏模式下的精细化排版 */
 html.side-panel-mode .other-settings-fields-row {
     padding: 3px 5px !important;
     gap: 2px !important;

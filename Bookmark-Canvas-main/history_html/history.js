@@ -2049,8 +2049,8 @@ const i18n = {
         'en': 'Appearance'
     },
     canvasOtherSettingsText: {
-        'zh_CN': '滚动',
-        'en': 'Scroll'
+        'zh_CN': '视野',
+        'en': 'View'
     },
     canvasManageSectionGeneralText: {
         'zh_CN': '常规',
@@ -2733,8 +2733,8 @@ const i18n = {
         'en': 'Pan canvas'
     },
     canvasHelpTouchpadScrollTooltip: {
-        'zh_CN': '受 Web 平台输入机制限制，双指一直贴住触控板连续变向（如画圈）时，画面可能出现掉帧卡顿。\n推荐「一下一下」地间隔滑动（滑动后手指自然抬起），或改用「<u>空格 / Ctrl + 左键拖动</u>」平移画布，可获得最顺滑的体验。',
-        'en': 'Due to web platform input limits, keeping two fingers on the trackpad while continuously changing direction (e.g. circling) may drop frames.\nTip: swipe in short strokes (lift your fingers between swipes), or use "<u>Space / Ctrl + drag</u>" for the smoothest panning.'
+        'zh_CN': '受 Web 平台输入机制限制，双指贴住触控板连续变向（如画圈）时，部分输入可能被拦截，导致画面停住。\n建议抬起双指后再换向滑动，或用「<u>空格 / Ctrl + 左键拖动</u>」平移画布。',
+        'en': 'Web input limits can cause some movements to be ignored when you change direction repeatedly without lifting your fingers (for example, when drawing circles). Panning may stop.\nLift both fingers before swiping in a new direction, or <u>hold Space or Ctrl and drag with the left mouse button</u> to pan.'
     },
     canvasShortcutSettingsText: {
         'zh_CN': '快捷键',

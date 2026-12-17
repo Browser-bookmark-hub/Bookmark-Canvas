@@ -3854,8 +3854,8 @@ function __applyPerfLinkedStyles() {
     const isEn = lang === 'en';
     if (magnetJumpLabel) {
         magnetJumpLabel.textContent = flags
-            ? (isEn ? 'Source: Scroll & Zoom Settings → 2.3 Zoom Speed' : '来源：滚动与缩放设置 → 2.3 缩放速率调节')
-            : (isEn ? 'Go to Scroll & Zoom Settings → 2.3 Zoom Speed' : '跳转到滚动与缩放设置 → 2.3 缩放速率调节');
+            ? (isEn ? 'Source: View Settings → 2.3 Zoom Speed' : '来源：视野设置 → 2.3 缩放速率调节')
+            : (isEn ? 'Go to View Settings → 2.3 Zoom Speed' : '跳转到视野设置 → 2.3 缩放速率调节');
         toggleLinkedText(magnetJumpLabel);
     }
     if (magnetJumpBtn) {
@@ -9521,6 +9521,7 @@ function setupCanvasZoomAndPan() {
 
     window.addEventListener('blur', () => {
         const wasPanning = CanvasState.isPanning;
+        CanvasState.touchpadState.panTail?.cancel();
         CanvasState.isSpacePressed = false;
         CanvasState.isCtrlPressed = false;
         CanvasState.isPanning = false;
@@ -9540,6 +9541,8 @@ function setupCanvasZoomAndPan() {
         }
         __cancelCanvasActiveZoomGesture('blur');
     });
+
+    workspace.addEventListener('pointerdown', () => CanvasState.touchpadState.panTail?.cancel(), true);
 
     // 空格/Control + 鼠标拖动画布（Obsidian方式）
     workspace.addEventListener('mousedown', (e) => {
@@ -21759,6 +21762,11 @@ function __openCanvasMermaidLightbox(wrapper, options = {}) {
     let lastPanDeltaY = 0;
     let lastPanTime = 0;
     let wheelScrollEndTimer = null;
+    const panTail = __createCanvasTrackpadPanTail((dx, dy) => {
+        translateX += dx;
+        translateY += dy;
+        applyTransform();
+    });
 
     let smoothZoomTargetScale = null;
     let smoothZoomCenterX = null;
@@ -21966,6 +21974,7 @@ function __openCanvasMermaidLightbox(wrapper, options = {}) {
     };
 
     const cancelAllZoomAnimations = () => {
+        panTail.cancel();
         cancelLightboxPinchZoomInertia();
         cancelLightboxDirectZoom(true);
         cancelLightboxSmoothZoom();
@@ -22297,6 +22306,7 @@ function __openCanvasMermaidLightbox(wrapper, options = {}) {
     }
 
     const onPointerDown = (e) => {
+        panTail.cancel();
         if (helpPopover && helpPopover.style.display !== 'none' && (!helpBtn || !helpBtn.contains(e.target))) {
             helpPopover.style.display = 'none';
             if (helpBtn) helpBtn.classList.remove('active');
@@ -22369,7 +22379,7 @@ function __openCanvasMermaidLightbox(wrapper, options = {}) {
     const findInfoScrollTargets = (event, deltaX, deltaY) => {
         const target = event.target && event.target.nodeType === 1 ? event.target : event.target && event.target.parentElement;
         const card = target && target.closest('.canvas-info-lightbox-card');
-        const result = { horizontal: null, vertical: null, hasHorizontalRange: false };
+        const result = { horizontal: null, vertical: null, hasHorizontalRange: false, hasVerticalRange: false };
         if (!card || !viewport.contains(card)) return result;
         const dx = deltaX || (event.shiftKey ? deltaY : 0);
         const dy = event.shiftKey ? 0 : deltaY;
@@ -22382,7 +22392,11 @@ function __openCanvasMermaidLightbox(wrapper, options = {}) {
                 if (limit > 1) result.hasHorizontalRange = true;
                 if (canMove(element.scrollLeft, limit, dx)) result.horizontal = element;
             }
-            if (dy && !result.vertical && /^(auto|scroll|overlay)$/.test(style.overflowY) && canMove(element.scrollTop, element.scrollHeight - element.clientHeight, dy)) result.vertical = element;
+            if (dy && !result.vertical && /^(auto|scroll|overlay)$/.test(style.overflowY)) {
+                const limit = element.scrollHeight - element.clientHeight;
+                if (limit > 1) result.hasVerticalRange = true;
+                if (canMove(element.scrollTop, limit, dy)) result.vertical = element;
+            }
             if ((!dx || result.horizontal) && (!dy || result.vertical)) break;
         }
         return result;
@@ -22457,7 +22471,9 @@ function __openCanvasMermaidLightbox(wrapper, options = {}) {
             : { deltaX: e.deltaX || 0, deltaY: e.deltaY || 0 };
         let panDeltas = normalized;
         let isPanTouchpad = false;
+        let fromScrollableCard = false;
         if (isZoom) {
+            panTail.cancel();
             infoPanAxis.lastTime = 0;
             infoPanAxis.vertical = false;
             infoPanAxis.pendingX = 0;
@@ -22479,6 +22495,7 @@ function __openCanvasMermaidLightbox(wrapper, options = {}) {
             // the browser cannot reintroduce the discarded horizontal motion.
             if (isInfo) {
                 const targets = findInfoScrollTargets(e, panDeltas.deltaX, panDeltas.deltaY);
+                fromScrollableCard = targets.hasVerticalRange || targets.hasHorizontalRange;
                 // 横条放行的纵滑和栏目到边后的纵滑都交给大图，避免横向偏移抢走滚动。
                 if (targets.hasHorizontalRange || (panDeltas.deltaX && e.target.closest?.('.canvas-info-top-scroll'))) {
                     lastPanDeltaX = 0;
@@ -22638,9 +22655,16 @@ function __openCanvasMermaidLightbox(wrapper, options = {}) {
                 if (!viewport.classList.contains('is-scrolling')) {
                     viewport.classList.add('is-scrolling');
                 }
-                translateX += panDeltaX;
-                translateY += panDeltaY;
-                applyTransform();
+                const easePan = isPanTouchpad && !isPointerDown && !fromScrollableCard;
+                if (easePan) {
+                    const factor = __getCanvasTrackpadPanFactor(panDeltaX, panDeltaY, infoPanAxis.intervalMs);
+                    panTail.push(panDeltaX * factor, panDeltaY * factor);
+                } else {
+                    panTail.cancel();
+                    translateX += panDeltaX;
+                    translateY += panDeltaY;
+                    applyTransform();
+                }
 
                 if (isPanTouchpad) {
                     // The OS already sends its momentum as wheel events. A
@@ -22659,9 +22683,10 @@ function __openCanvasMermaidLightbox(wrapper, options = {}) {
                 if (wheelScrollEndTimer) clearTimeout(wheelScrollEndTimer);
                 wheelScrollEndTimer = setTimeout(() => {
                     wheelScrollEndTimer = null;
+                    panTail.finish();
                     viewport.classList.remove('is-scrolling');
                     if (!isPanTouchpad) startLightboxInertiaPan();
-                }, 60);
+                }, easePan ? panTail.duration + 16 : 60);
             }
         }
     };
@@ -22832,6 +22857,7 @@ function __openCanvasMermaidLightbox(wrapper, options = {}) {
         lightboxScrollbars?.measure();
     };
     window.addEventListener('canvas-shortcuts-updated', onShortcutsUpdated);
+    window.addEventListener('blur', panTail.cancel);
     window.addEventListener('resize', onWindowResize);
 
     overlay.__cleanupListeners = () => {
@@ -22869,6 +22895,7 @@ function __openCanvasMermaidLightbox(wrapper, options = {}) {
         window.removeEventListener('keydown', onKeyDown, true);
         window.removeEventListener('keyup', onKeyUp, true);
         window.removeEventListener('canvas-shortcuts-updated', onShortcutsUpdated);
+        window.removeEventListener('blur', panTail.cancel);
         window.removeEventListener('resize', onWindowResize);
         overlay.querySelector('.canvas-mermaid-lightbox-header').removeEventListener('click', onHeaderClick);
     };
@@ -38506,10 +38533,10 @@ function __isMacDiscretePanWheelEvent(event) {
 
     if (primaryDelta >= DISCRETE_WHEEL_EVENT_DELTA_MIN) return true;
 
-    const axisWheelDelta = absDeltaY > 0
-        ? Math.abs(Number(event.wheelDeltaY) || 0)
-        : Math.abs(Number(event.wheelDeltaX) || 0);
+    const axisWheelDelta = Math.abs(Number((absDeltaY > 0 ? event.wheelDeltaY : event.wheelDeltaX) || event.wheelDelta) || 0);
     if (axisWheelDelta >= 120 && (axisWheelDelta % 120 === 0)) return true;
+    // Chromium 的精细滚动有时只上报单轴整数像素，但仍保留 3 倍的旧式轴增量。
+    if (!event.shiftKey && primaryDelta <= 4 && axisWheelDelta === primaryDelta * 3) return false;
 
     if (primaryDelta >= 1 || event.shiftKey) {
         const state = CanvasState.touchpadState;
@@ -38595,6 +38622,88 @@ function __syncCanvasPanVisualImmediate() {
     __scheduleLightweightScrollbarUpdate();
 }
 
+// 按输入速度只压低快滑超出的部分。两轴共用比例，避免斜滑偏转。
+// 限制采样间隔，避免事件挤在同一毫秒或长时间断档时速率突变。
+function __getCanvasTrackpadPanFactor(dx, dy, intervalMs) {
+    const distance = Math.hypot(dx, dy);
+    const fullSpeedDistance = 2 * Math.max(7, Math.min(24, intervalMs));
+    if (distance <= fullSpeedDistance) return 1;
+    return 1 - 0.3 * (distance - fullSpeedDistance) / distance;
+}
+
+// 只缓出已收到的位移，不预测速度。轻推从第一笔开始分帧，长滑仍立即起步。
+// 每个视口只有一个待显示的位移向量和一个 rAF。
+function __createCanvasTrackpadPanTail(move) {
+    const duration = 110;
+    let x = 0, y = 0;
+    let lastStep = 0, end = 0;
+    let frame = null;
+
+    function cancel() {
+        if (frame !== null) cancelAnimationFrame(frame);
+        frame = null;
+        end = 0;
+        x = y = 0;
+    }
+
+    function finish() {
+        const dx = x, dy = y;
+        cancel();
+        if (dx || dy) move(dx, dy);
+    }
+
+    function step() {
+        frame = null;
+        const now = performance.now();
+        if (now >= end) {
+            finish();
+            return;
+        }
+        const remaining = ((end - now) / (end - lastStep)) ** 2;
+        const dx = x * (1 - remaining), dy = y * (1 - remaining);
+        x -= dx;
+        y -= dy;
+        lastStep = now;
+        if (dx || dy) move(dx, dy);
+        frame = requestAnimationFrame(step);
+    }
+
+    function hold(delta, fine, first) {
+        if (first) return delta * fine * 0.45;
+        const normal = 0.35 * Math.min(1, Math.max(0, (Math.abs(delta) - 2) / 2));
+        return delta * (normal + (0.65 - normal) * fine);
+    }
+
+    function push(dx, dy) {
+        const now = performance.now();
+        // 按整笔运动判断微调，避免斜滑时两轴使用不同的微调强度。
+        // 2px 内优先填补输入间隙，过渡到 4px 后恢复普通滑动手感。
+        const fine = Math.min(1, Math.max(0, (4 - Math.max(Math.abs(dx), Math.abs(dy))) / 2));
+        const first = now >= end;
+
+        // 逐轴处理反向。旧余量最多抵消新输入的 5/8，其余旧余量丢弃。
+        // 反向首帧至少走新位移的 30%，另一轴的缓出不受影响。
+        const reverseX = !first && x * dx < 0;
+        const reverseY = !first && y * dy < 0;
+        if (reverseX && Math.abs(x) > Math.abs(dx) * 0.625) x = -dx * 0.625;
+        if (reverseY && Math.abs(y) > Math.abs(dy) * 0.625) y = -dy * 0.625;
+        const remaining = first ? 0 : ((end - now) / (end - lastStep)) ** 2;
+        const totalX = x + dx, totalY = y + dy;
+        x = reverseX ? totalX * 0.2 : x * remaining + hold(dx, fine, first);
+        y = reverseY ? totalY * 0.2 : y * remaining + hold(dy, fine, first);
+        // 限制快速甩动或批量到达时的最大跟随距离（屏幕像素）。
+        const limit = Math.max(1, Math.hypot(x, y) / 48);
+        x /= limit;
+        y /= limit;
+        lastStep = now;
+        end = now + duration - fine * 24;
+        move(totalX - x, totalY - y);
+        if ((x || y) && frame === null) frame = requestAnimationFrame(step);
+    }
+
+    return { push, cancel, finish, duration };
+}
+
 function __getCanvasWheelDeltaModeScale(event) {
     if (!event) return 1;
     const mode = Number(event.deltaMode);
@@ -38625,10 +38734,16 @@ function __filterCanvasTouchpadPan(state, event, deltas, isTouchpad, now = Date.
     if (!state || !event) return { deltaX: dx, deltaY: dy };
     const gap = now - (Number(state.lastTime) || 0);
     const continuous = state.lastTime > 0 && gap >= 0 && gap <= 180;
-    const rawWheel = Math.abs(Number(event.wheelDelta) || 0);
+    const rawWheel = Math.abs(Number(event.wheelDelta || event.wheelDeltaY || event.wheelDeltaX) || 0);
     const discrete = rawWheel >= 120 && rawWheel % 120 === 0;
-    const continuation = continuous && Number(event.deltaMode) === 0 && !event.shiftKey && !discrete && Math.max(Math.abs(dx), Math.abs(dy)) < 64;
-    if (!isTouchpad && !continuation) {
+    const pixelPan = Number(event.deltaMode) === 0 && !event.shiftKey && !discrete;
+    const magnitude = Math.max(Math.abs(dx), Math.abs(dy));
+    const continuation = continuous && pixelPan && magnitude < 64;
+    // 缺少明确设备特征时，单个小整数仍按滚轮处理。短时间内连续的小步可以接入缓动。
+    const tiny = !isTouchpad && pixelPan && magnitude > 0 && magnitude <= 3 && rawWheel <= magnitude * 3;
+    const repeated = tiny && state.tinyAt > 0 && now >= state.tinyAt && now - state.tinyAt <= 50;
+    state.tinyAt = tiny ? now : 0;
+    if (!isTouchpad && !continuation && !repeated) {
         state.lastTime = 0;
         state.vertical = false;
         state.freePan = false;
@@ -38642,13 +38757,16 @@ function __filterCanvasTouchpadPan(state, event, deltas, isTouchpad, now = Date.
         state.pendingX = 0;
         state.pendingCount = 0;
     }
+    state.intervalMs = continuous ? gap : 16;
     state.lastTime = now;
     const absX = Math.abs(dx), absY = Math.abs(dy);
+    const reversingX = state.freePan && absX >= 1 && state.lastX * dx < 0;
+    state.lastX = dx;
 
     // Once a turn is established, follow both axes immediately until the
     // input becomes clearly vertical again. This also allows fast reversals.
     if (state.freePan) {
-        if (!(absY > 0 && absX <= absY * 0.12)) return { deltaX: dx, deltaY: dy };
+        if (reversingX || !(absY > 0 && absX <= absY * 0.12)) return { deltaX: dx, deltaY: dy };
         state.freePan = false;
         state.vertical = true;
         state.pendingX = 0;
@@ -38691,7 +38809,7 @@ function __filterCanvasTouchpadPan(state, event, deltas, isTouchpad, now = Date.
         state.pendingX = previous + dx;
         state.pendingCount = (Number(state.pendingCount) || 0) + 1;
     }
-    if (state.pendingCount >= 2 && Math.abs(state.pendingX) >= 1.5) {
+    if (state.pendingCount >= 2 && (absY === 0 || Math.abs(state.pendingX) >= 1.5)) {
         const pending = state.pendingX;
         state.vertical = false;
         state.freePan = true;
@@ -43623,6 +43741,7 @@ function updateCanvasZoomValueDisplay(zoom, options = {}) {
 }
 
 function setCanvasZoom(zoom, centerX = null, centerY = null, options = {}) {
+    CanvasState.touchpadState?.panTail?.cancel();
     const container = getCachedContainer();
     const workspace = document.getElementById('canvasWorkspace');
     if (!container || !workspace) return;
@@ -43789,6 +43908,7 @@ function markScrolling() {
     // 设置新的停止计时器
     scrollStopTimer = setTimeout(() => {
         scrollStopTimer = null;
+        CanvasState.touchpadState.panTail?.finish();
         onScrollStop();
     }, SCROLL_STOP_DELAY);
 }
@@ -44202,6 +44322,7 @@ function __startWinWheelPanPump() {
 }
 
 function __cancelCanvasWheelPanMotion() {
+    CanvasState.touchpadState?.panTail?.cancel();
     if (CanvasState.touchpadState) CanvasState.touchpadState.panAxisFilter = null;
     if (scrollStopTimer) {
         clearTimeout(scrollStopTimer);
@@ -49156,9 +49277,6 @@ function handleCanvasCustomScroll(event) {
 
     CanvasState.lastCanvasScrollTime = Date.now();
 
-    // 标记正在滚动
-    markScrolling();
-
     const preserveDragHorizontalInertia = !!(
         CanvasState.dragState &&
         CanvasState.dragState.wheelScrollEnabled &&
@@ -49192,17 +49310,21 @@ function handleCanvasCustomScroll(event) {
     }
 
     // 检测是否为触控板（触控板的 delta 值较小且连续，deltaMode 通常为 0）
-    const isTouchpad = __isCanvasPanTouchpadInput(event, normalizedWheel);
-    const isDiscretePanWheel = !isTouchpad && __isCanvasDiscretePanWheelEvent(event);
+    let isTouchpad = __isCanvasPanTouchpadInput(event, normalizedWheel);
     if (isTouchpad && __hasCanvasTouchpadPanSignature(event, normalizedWheel) && CanvasState.touchpadState) {
         CanvasState.touchpadState.lastSignatureTime = Date.now();
     }
-    const axisState = CanvasState.touchpadState && (CanvasState.touchpadState.panAxisFilter || (isTouchpad ? (CanvasState.touchpadState.panAxisFilter = {}) : null));
-    if (axisState) {
-        const filtered = __filterCanvasTouchpadPan(axisState, event, { deltaX: horizontalDelta, deltaY: verticalDelta }, isTouchpad);
-        horizontalDelta = filtered.deltaX;
-        verticalDelta = filtered.deltaY;
-    }
+    const touchpad = CanvasState.touchpadState;
+    const axisState = touchpad.panAxisFilter || (touchpad.panAxisFilter = {});
+    const filtered = __filterCanvasTouchpadPan(axisState, event, { deltaX: horizontalDelta, deltaY: verticalDelta }, isTouchpad, CanvasState.lastCanvasScrollTime);
+    horizontalDelta = filtered.deltaX;
+    verticalDelta = filtered.deltaY;
+    // 与大图一致，换向时短暂变成单轴整数的输入仍可延续同一段双指运动。
+    const easePan = !isDraggingCanvasNode && !CanvasState.isPanning && axisState.lastTime === CanvasState.lastCanvasScrollTime;
+    if (easePan) isTouchpad = true;
+    const isDiscretePanWheel = !isTouchpad && __isCanvasDiscretePanWheelEvent(event);
+    if (!easePan) touchpad.panTail?.cancel();
+    markScrolling();
     // While dragging a card, preserve horizontal trackpad momentum through
     // the drag surface. Vertical momentum remains on the native stream.
     const dragTrackpadHorizontalInertia = isDraggingCanvasNode && isTouchpad && !(axisState && axisState.vertical) && (
@@ -49227,7 +49349,7 @@ function handleCanvasCustomScroll(event) {
     }
 
     // 双指滑动状态追踪：当检测到画布级别的滚动时，标记状态并设置超时清除
-    if (isTouchpad && (Math.abs(horizontalDelta) > 0.5 || Math.abs(verticalDelta) > 0.5)) {
+    if (isTouchpad && (horizontalDelta || verticalDelta)) {
         CanvasState.touchpadState.isScrolling = true;
         CanvasState.touchpadState.lastScrollTime = Date.now();
 
@@ -49244,7 +49366,7 @@ function handleCanvasCustomScroll(event) {
         }, 300);
     }
 
-    // 触控板连续输入保留原有缩放补偿；鼠标滚轮平移使用屏幕像素步长，避免低缩放跳太远、高缩放太慢。
+    // 触控板和鼠标滚轮的平移都按屏幕像素计算。
     const zoomForScroll = getCanvasZoomForScrollFactor();
     let scrollFactor = 1.0;
 
@@ -49260,8 +49382,11 @@ function handleCanvasCustomScroll(event) {
     );
 
     if (isTouchpad) {
-        // 触控板平移：1:1 绝对像素直通跟随（与 Figma / Miro / 浏览器原生一致，消除 0.8 阻尼与滞后）
-        scrollFactor = 1.0 * trackpadPanRate;
+        // 先按原始输入判断快滑，再叠加用户设置的速率。拖动卡片时保持原速。
+        scrollFactor = trackpadPanRate;
+        if (easePan) {
+            scrollFactor *= __getCanvasTrackpadPanFactor(horizontalDelta, verticalDelta, axisState.intervalMs);
+        }
     } else {
         scrollFactor *= 0.8;
         if (isDraggingCanvasNode) {
@@ -49357,6 +49482,18 @@ function handleCanvasCustomScroll(event) {
             const pendingPumpY = winWheelPanAccumY;
             winWheelPanAccumX = 0;
             winWheelPanAccumY = 0;
+            if (easePan) {
+                if (!touchpad.panTail) {
+                    touchpad.panTail = __createCanvasTrackpadPanTail((dx, dy) => {
+                        CanvasState.panOffsetX += dx;
+                        CanvasState.panOffsetY += dy;
+                        __syncCanvasPanVisualImmediate();
+                    });
+                }
+                touchpad.panTail.push(panDeltaX + pendingPumpX, panDeltaY + pendingPumpY);
+                event.preventDefault();
+                return;
+            }
             const totalPanX = panDeltaX + pendingPumpX;
             const totalPanY = panDeltaY + pendingPumpY;
             CanvasState.panOffsetX += totalPanX;
@@ -54142,14 +54279,14 @@ function createCanvasOtherSettingsModal() {
         : `默认还原：磁1（X=${DEFAULT_PERF_BASELINE.enterLowDetail}%，Y=${defaultM1Speed}%），磁2（X=50%，Y=${defaultM2Speed}%）。`;
     const touchpadScrollHelp = (typeof window !== 'undefined' && window.i18n && window.i18n.canvasHelpTouchpadScrollTooltip
         && window.i18n.canvasHelpTouchpadScrollTooltip[isEn ? 'en' : 'zh_CN']) || (isEn
-        ? 'Due to web platform input limits, keeping two fingers on the trackpad while continuously changing direction (e.g. circling) may drop frames.\nTip: swipe in short strokes (lift your fingers between swipes), or use "<u>Space / Ctrl + drag</u>" for the smoothest panning.'
-        : '受 Web 平台输入机制限制，双指一直贴住触控板连续变向（如画圈）时，画面可能出现掉帧卡顿。\n推荐「一下一下」地间隔滑动（滑动后手指自然抬起），或改用「<u>空格 / Ctrl + 左键拖动</u>」平移画布，可获得最顺滑的体验。');
+        ? 'Web input limits can cause some movements to be ignored when you change direction repeatedly without lifting your fingers (for example, when drawing circles). Panning may stop.\nLift both fingers before swiping in a new direction, or <u>hold Space or Ctrl and drag with the left mouse button</u> to pan.'
+        : '受 Web 平台输入机制限制，双指贴住触控板连续变向（如画圈）时，部分输入可能被拦截，导致画面停住。\n建议抬起双指后再换向滑动，或用「<u>空格 / Ctrl + 左键拖动</u>」平移画布。');
 
     modal.innerHTML = `
         <div class="modal-content other-settings-modal">
             <div class="modal-header">
                 <div class="modal-header-left">
-                    <h3>${isEn ? 'Scroll & Zoom Settings' : '滚动与缩放设置'}</h3>
+                    <h3>${isEn ? 'View Settings' : '视野设置'}</h3>
                 </div>
                 <button class="perf-modal-close" id="otherModalCloseBtn"><i class="fas fa-times"></i></button>
             </div>
@@ -54187,8 +54324,8 @@ function createCanvasOtherSettingsModal() {
                             </div>
                         </div>
                         <div class="other-settings-field">
-                            <div class="other-settings-field-label" style="display: flex; align-items: center; gap: 4px;">
-                                <span>${isEn ? 'Trackpad <span class="other-field-subnote">(Two-finger)</span>' : '触控板<span class="other-field-subnote">（双指滑动）</span>'}</span>
+                            <div class="other-settings-field-label other-trackpad-pan-label">
+                                <span>${isEn ? 'Trackpad <span class="other-field-subnote">(Pause between two-finger swipes)</span>' : '触控板<span class="other-field-subnote">（建议双指间隔滑动）</span>'}</span>
                                 <button type="button" class="perf-help-btn" id="otherTrackpadPanHelpBtn" aria-label="${isEn ? 'About two-finger scrolling' : '双指滑动说明'}" aria-controls="otherTrackpadPanHelpPopover" aria-expanded="false"><i class="fas fa-question-circle" aria-hidden="true"></i></button>
                                 <div class="perf-help-popover" id="otherTrackpadPanHelpPopover" role="tooltip" style="white-space: normal; font-weight: normal; box-sizing: border-box; width: min(320px, calc(100vw - 16px));">
                                     <div class="perf-help-popover-content">${touchpadScrollHelp.replace(/\n/g, '<br>')}</div>
@@ -55636,8 +55773,8 @@ function createCanvasPerfSettingsModal() {
         <div class="perf-help-popover" id="perfZoomHelpPopover">
             <div class="perf-help-popover-content">
                 ${isEn
-            ? '<b>Auto-triggered Zoom Percentage</b>: When the zoom level drops below this threshold, cards automatically collapse into simple color blocks with centered titles, greatly reducing layout and painting overhead. You can use the link icon next to it to adjust the zoom magnet behaviors.<br><b>Magnet Point 1</b>: Synchronized with Magnet Point 1 X in "Scroll & Zoom Settings"; reduces the zoom rate (adsorbs) at this threshold to allow buffer time for card rendering.'
-            : '<b>自动触发的缩放比例</b>：当缩放比例低于此设定值时，卡片会自动简化为居中标题的大字色块，以减少平移和缩放时的渲染开销。你可以点击旁边的链接图标跳转微调缩放磁矩（吸附）设置。<br><b>磁矩点1</b>：与<b>「滚动与缩放设置」</b>中的磁矩点1的X值<b>同步</b>，在此缩放比例处降低缩放变化率（吸附），为卡片渲染切换提供缓冲。'}
+            ? '<b>Auto-triggered Zoom Percentage</b>: When the zoom level drops below this threshold, cards automatically collapse into simple color blocks with centered titles, greatly reducing layout and painting overhead. You can use the link icon next to it to adjust the zoom magnet behaviors.<br><b>Magnet Point 1</b>: Synchronized with Magnet Point 1 X in "View Settings"; reduces the zoom rate (adsorbs) at this threshold to allow buffer time for card rendering.'
+            : '<b>自动触发的缩放比例</b>：当缩放比例低于此设定值时，卡片会自动简化为居中标题的大字色块，以减少平移和缩放时的渲染开销。你可以点击旁边的链接图标跳转微调缩放磁矩（吸附）设置。<br><b>磁矩点1</b>：与<b>「视野设置」</b>中的磁矩点1的X值<b>同步</b>，在此缩放比例处降低缩放变化率（吸附），为卡片渲染切换提供缓冲。'}
             </div>
         </div>
 
