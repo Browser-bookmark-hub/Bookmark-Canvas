@@ -688,16 +688,14 @@
         // Visit map (optional if HistoryStatsService is available)
         let visitMap = null;
         let rangeOutOfBoundsNote = '';
-        const visitRevision = root.HistoryStatsService?.getVisitRevision?.() || 0;
         if (root.HistoryStatsService) {
             try {
-                // Secondary visit counts must use the same selected date range as
-                // the primary time/wake metric, across all entity groupings.
-                if (bounds && (rankingState.metric === 'visits' || root.HistoryStatsService.isCacheReady?.())) {
+                // Every sort displays visits, even on the first render after a reload.
+                if (bounds) {
                     const cachedWin = root.HistoryStatsService.getCachedVisitWindow?.(bounds);
                     const win = cachedWin?.urlMap instanceof Map ? cachedWin : await root.HistoryStatsService.ensureVisitWindow(bounds);
                     visitMap = win?.urlMap || null;
-                } else if (rankingState.metric === 'visits' || root.HistoryStatsService.isCacheReady?.()) {
+                } else {
                     await root.HistoryStatsService.ensureMemoryLoaded?.({ awaitSync: false });
                     visitMap = root.HistoryStatsService.getCachedMetrics?.({})?.urlMap || null;
                 }
@@ -753,7 +751,8 @@
             return folder.canonicalUrls;
         };
 
-        const cacheKey = `${summaryKey}|${visitRevision}|${rankingState.metric === 'visits' && bounds ? 'win' : 'all'}`;
+        const visitRevision = root.HistoryStatsService?.getVisitRevision?.() || 0;
+        const cacheKey = `${summaryKey}|${visitRevision}`;
         if (!baseRankingCache || baseRankingCache.key !== cacheKey || baseRankingCache.catalog !== catalog || baseRankingCache.visitMap !== visitMap) {
             baseRankingCache = {
                 key: cacheKey,

@@ -80,11 +80,12 @@ test('Info & Tracking modal renders origin banner, live sessions, multi-mode ran
     renderTempSection: () => {},
     saveCanvasState: () => {}
   };
+  let visitsLoaded = false;
   window.HistoryStatsService = {
-    isCacheReady: () => true,
-    ensureMemoryLoaded: async () => {},
+    isCacheReady: () => visitsLoaded,
+    ensureMemoryLoaded: async () => { visitsLoaded = true; },
     getCachedMetrics: () => ({
-      urlMap: new Map([
+      urlMap: visitsLoaded && new Map([
         ['github.com/a', { visitCount: 25, lastVisitTime: now - 1000, domain: 'github.com', title: 'Alpha Repo' }],
         ['docs.example/b', { visitCount: 4, lastVisitTime: now - 5000, domain: 'docs.example', title: 'Beta Docs' }]
       ])
@@ -194,6 +195,9 @@ test('Info & Tracking modal renders origin banner, live sessions, multi-mode ran
     await window.CanvasInfoManage.open();
     const modal = window.document.getElementById('canvasInfoManageModal');
     assert.ok(modal.open, 'modal opens');
+    assert.equal(modal.querySelector('select[aria-label="排行指标"]').value, 'composite');
+    assert.equal(modal.querySelector('.info-ranking-secondary').textContent, '唤醒 6 · 访问 25',
+      'first render includes visits before changing metrics or polling');
 
     // Both sections default to collapsed, and the empty status bar stays hidden (no phantom bottom gap).
     let rankingSectionInit = modal.querySelector('[data-section="ranking"]');

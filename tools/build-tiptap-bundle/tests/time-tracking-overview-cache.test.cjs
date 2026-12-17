@@ -67,13 +67,15 @@ test('ranking visit counts use the selected range for every metric and grouping'
         recentDays: { [day]: [10000, 10000, 2, now] } }], pending: {}, activeSessions: [], settings: {} };
     const lifetime = new Map([[url, { visitCount: 100, domain: 'example.com' }]]);
     const windows = new Map();
+    let ready = false;
     const service = {
-        isCacheReady: () => true,
+        isCacheReady: () => ready,
         getVisitRevision: () => 1,
-        ensureMemoryLoaded: async () => {},
-        getCachedMetrics: () => ({ urlMap: lifetime }),
+        ensureMemoryLoaded: async () => { ready = true; },
+        getCachedMetrics: () => ({ urlMap: ready ? lifetime : null }),
         getCachedVisitWindow: bounds => windows.get(bounds.start),
         async ensureVisitWindow(bounds) {
+            ready = true;
             const days = (bounds.end - bounds.start) / 86400000;
             const value = { urlMap: new Map([[url, { visitCount: days, domain: 'example.com' }]]) };
             windows.set(bounds.start, value);
@@ -92,10 +94,14 @@ test('ranking visit counts use the selected range for every metric and grouping'
     vm.runInNewContext(source, ctx);
     for (const metric of ['composite', 'wakes', 'visits']) {
         for (const entity of ['bookmark', 'folder', 'domain']) {
-            for (const [range, expected] of [['1', 1], ['7', 7], ['30', 30], ['all', 100]]) {
+            for (const [range, expected] of [['1', 1], ['7', 7], ['30', 30], ['90', 90], ['all', 100]]) {
+                ready = false;
+                windows.clear();
                 ctx.CanvasInfoManage.configure(snapshot, range, metric, entity);
                 const { rankingRows } = await ctx.CanvasInfoManage.computeLiveAndRankingData();
                 assert.equal(rankingRows[0]?.visitCount, expected, `${metric}/${entity}/${range}`);
+                assert.equal(rankingRows[0].wakeCount, 2);
+                assert.equal(rankingRows[0].compositeMs, 10000);
             }
         }
     }
