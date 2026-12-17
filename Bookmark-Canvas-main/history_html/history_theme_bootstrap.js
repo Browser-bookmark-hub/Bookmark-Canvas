@@ -1,3 +1,20 @@
+// Brightness follows the chosen mode, including an independent system preference.
+function pageBrightnessKey(mode) {
+  return 'pageBrightness.' + (mode === 'system' || mode === 'light' ? mode : 'dark');
+}
+
+function defaultPageBrightness() {
+  return 95;
+}
+
+function readPageBrightness(mode) {
+  try {
+    const value = Number(localStorage.getItem(pageBrightnessKey(mode)));
+    if (Number.isInteger(value) && value >= 50 && value <= 100) return value;
+  } catch (_) { }
+  return defaultPageBrightness();
+}
+
 // Apply theme early to avoid flash (no inline script for CSP)
 (function () {
   try {
@@ -28,6 +45,10 @@
     if (theme === 'dark') document.documentElement.setAttribute('data-theme', 'dark');
     else document.documentElement.removeAttribute('data-theme');
     document.documentElement.style.colorScheme = theme;
+    const brightness = readPageBrightness(pref);
+    if (brightness < 100) {
+      document.documentElement.style.setProperty('--initial-page-dimming', String((100 - brightness) / 100));
+    }
   } catch (_) { }
 })();
 

@@ -9666,7 +9666,6 @@ function setupCanvasManageModal() {
 
     // 加载保存的快捷键设置
     loadCanvasShortcuts();
-    setupCanvasSidePanelSettingsBtn();
 
     const openManageModal = (options = {}) => {
         if (!manageModal) return;
@@ -9725,6 +9724,11 @@ function setupCanvasManageModal() {
     manageBtn.addEventListener('click', (e) => {
         e.stopPropagation();
         openManageModal({ anchorToSettings: false });
+    });
+
+    document.getElementById('canvasClipboardOpenBtn')?.addEventListener('click', (e) => {
+        e.stopPropagation();
+        window.CanvasClipboard.open(manageModal.dataset.anchoredTo);
     });
 
     if (manageModalClose) {
@@ -10769,25 +10773,6 @@ function setupCanvasViewSyncControls() {
         'canvasViewSyncCameraBtn',
         'canvasViewSyncFullscreenBtn'
     );
-}
-
-function setupCanvasSidePanelSettingsBtn() {
-    const bindSidePanelBtn = (buttonId, modalId) => {
-        const btn = document.getElementById(buttonId);
-        if (!btn || btn.dataset.bound === 'true') return;
-        btn.dataset.bound = 'true';
-        btn.addEventListener('click', (e) => {
-            e.preventDefault();
-            e.stopPropagation();
-            try {
-                const modal = document.getElementById(modalId);
-                if (modal) modal.style.display = 'none';
-            } catch (_) { }
-            openCanvasSidePanelSettingsModal();
-        });
-    };
-
-    bindSidePanelBtn('canvasSidePanelSettingsBtn', 'canvasManageModal');
 }
 
 function setupCanvasShortcutsSettingsBtn() {
@@ -50178,6 +50163,7 @@ window.CanvasModule = {
     init: initCanvasView,
     resetCanvasCtrlState: resetCanvasCtrlState,
     openShortcuts: openCanvasShortcutsModal,
+    openSidePanelSettings: openCanvasSidePanelSettingsModal,
     openHelp: openCanvasHelpModal,
     openOpenSource: openCanvasOpenSourceModal,
     closeOpenSource: closeCanvasOpenSourceModal,
@@ -52256,8 +52242,7 @@ function createCanvasSidePanelSettingsModal() {
                 <button class="perf-modal-close" id="sidePanelModalCloseBtn"><i class="fas fa-times"></i></button>
             </div>
             <div class="modal-body">
-                <div class="detail-section">
-                    <div class="detail-section-title">${isEn ? 'System' : '系统设置'}</div>
+                <div class="sidepanel-settings-rows">
                     <div class="appearance-row">
                         <div class="appearance-row-label appearance-row-label-inline">
                             <span>${positionLabel}</span>

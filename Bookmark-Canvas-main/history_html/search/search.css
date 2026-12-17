@@ -29,7 +29,6 @@
 
 /* ==================== 搜索结果面板容器 ==================== */
 .search-results-panel {
-    --canvas-search-scrollbar-thumb: rgba(0, 0, 0, 0.45);
     /* 网格卡片和表格行共用悬停、键盘选中两档底色。 */
     --search-candidate-surface: #f9fafb;
     --search-candidate-hover: color-mix(in srgb, var(--accent-primary) 6%, var(--search-candidate-surface));
@@ -344,15 +343,6 @@ body.header-dock-bottom:not(.header-compact) .search-panel-resize-handle.handle-
 .search-results-panel::-webkit-scrollbar-track {
     background: transparent;
     margin-block: 4px;
-}
-
-.search-results-panel::-webkit-scrollbar-thumb {
-    background: var(--border-color, rgba(0, 0, 0, 0.22));
-    border-radius: 4px;
-}
-
-.search-results-panel::-webkit-scrollbar-thumb:hover {
-    background: var(--accent-primary, #1a73e8);
 }
 
 /* 网格模式隐藏原生滚动条，全面采用丝滑解耦的自定义垂直滚动条 */
@@ -763,6 +753,25 @@ body.header-dock-bottom .search-results-panel.view-table .search-panel-resize-ha
     color: #60a5fa;
 }
 
+.canvas-tabulator-top-scrollbar-thumb,
+.canvas-tabulator-right-scrollbar-thumb,
+.canvas-grid-right-scrollbar-thumb {
+    position: absolute;
+    border-radius: 4px;
+    background: var(--scrollbar-thumb);
+    cursor: grab;
+    transition: background-color 0.15s ease;
+    touch-action: none;
+}
+
+:is(.canvas-tabulator-top-scrollbar-thumb, .canvas-tabulator-right-scrollbar-thumb, .canvas-grid-right-scrollbar-thumb):hover,
+.canvas-tabulator-top-scrollbar.is-dragging .canvas-tabulator-top-scrollbar-thumb,
+.canvas-tabulator-right-scrollbar.is-dragging .canvas-tabulator-right-scrollbar-thumb,
+.canvas-grid-right-scrollbar.is-dragging .canvas-grid-right-scrollbar-thumb {
+    background: var(--scrollbar-thumb-hover);
+    cursor: grabbing;
+}
+
 /* ==================== 表头上方横向滚动条（解耦自定义滑块架构，丝滑无掉帧） ==================== */
 .canvas-tabulator-top-scrollbar {
     display: none;
@@ -780,37 +789,15 @@ body.header-dock-bottom .search-results-panel.view-table .search-panel-resize-ha
     overflow: hidden;
 }
 
-.canvas-tabulator-top-scrollbar-thumb {
-    position: absolute;
-    top: 1px;
-    bottom: 1px;
-    height: 6px;
-    border-radius: 4px;
-    background: var(--canvas-search-scrollbar-thumb, var(--border-color, rgba(0, 0, 0, 0.3)));
-    cursor: grab;
-    transition: background-color 0.15s ease;
-    touch-action: none;
-    will-change: left, width;
-}
-
-.canvas-tabulator-top-scrollbar-thumb:hover,
-.canvas-tabulator-top-scrollbar.is-dragging .canvas-tabulator-top-scrollbar-thumb {
-    background: var(--accent-primary, #1a73e8);
-    cursor: grabbing;
-}
-
 [data-theme="dark"] .canvas-tabulator-top-scrollbar {
     background: var(--bg-secondary, rgba(255, 255, 255, 0.03));
-    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+    border-bottom-color: rgba(255, 255, 255, 0.08);
 }
 
-[data-theme="dark"] .canvas-tabulator-top-scrollbar-thumb {
-    background: rgba(255, 255, 255, 0.28);
-}
-
-[data-theme="dark"] .canvas-tabulator-top-scrollbar-thumb:hover,
-[data-theme="dark"] .canvas-tabulator-top-scrollbar.is-dragging .canvas-tabulator-top-scrollbar-thumb {
-    background: #60a5fa;
+.canvas-tabulator-top-scrollbar-thumb {
+    /* 8px 轨道扣除底边框后剩 7px，6px 滑块在两条分隔线之间居中。 */
+    inset-block: 0.5px;
+    will-change: left, width;
 }
 
 /* 彻底隐藏 Tabulator 表格内置的原生水平与垂直滚动条（完全由解耦自定义滑块接管，消除掉帧与失控） */
@@ -855,44 +842,12 @@ body.header-dock-bottom .search-results-panel.view-table .search-panel-resize-ha
     box-sizing: border-box;
     overflow: hidden;
     pointer-events: none;
-    transition: background-color 0.15s ease;
-}
-
-.canvas-tabulator-right-scrollbar:hover {
-    background: rgba(0, 0, 0, 0.04);
 }
 
 .canvas-tabulator-right-scrollbar-thumb {
-    position: absolute;
-    left: 1px;
-    right: 1px;
-    width: 6px;
-    border-radius: 4px;
-    background: var(--canvas-search-scrollbar-thumb, var(--border-color, rgba(0, 0, 0, 0.3)));
-    cursor: grab;
-    transition: background-color 0.15s ease;
-    touch-action: none;
+    inset-inline: 1px;
     pointer-events: auto;
     will-change: top, height;
-}
-
-.canvas-tabulator-right-scrollbar-thumb:hover,
-.canvas-tabulator-right-scrollbar.is-dragging .canvas-tabulator-right-scrollbar-thumb {
-    background: var(--accent-primary, #1a73e8);
-    cursor: grabbing;
-}
-
-[data-theme="dark"] .canvas-tabulator-right-scrollbar:hover {
-    background: rgba(255, 255, 255, 0.04);
-}
-
-[data-theme="dark"] .canvas-tabulator-right-scrollbar-thumb {
-    background: rgba(255, 255, 255, 0.28);
-}
-
-[data-theme="dark"] .canvas-tabulator-right-scrollbar-thumb:hover,
-[data-theme="dark"] .canvas-tabulator-right-scrollbar.is-dragging .canvas-tabulator-right-scrollbar-thumb {
-    background: #60a5fa;
 }
 
 /* ==================== 网格右侧垂直滚动条（解耦自定义滑块架构，彻底模拟流畅滚轮体验） ==================== */
@@ -911,43 +866,11 @@ body.header-dock-bottom .search-results-panel.view-table .search-panel-resize-ha
     box-sizing: border-box;
     overflow: hidden;
     pointer-events: auto;
-    transition: background-color 0.15s ease;
-}
-
-.canvas-grid-right-scrollbar:hover {
-    background: rgba(0, 0, 0, 0.04);
 }
 
 .canvas-grid-right-scrollbar-thumb {
-    position: absolute;
-    left: 1px;
-    right: 1px;
-    width: 6px;
-    border-radius: 4px;
-    background: var(--canvas-search-scrollbar-thumb, var(--border-color, rgba(0, 0, 0, 0.3)));
-    cursor: grab;
-    transition: background-color 0.15s ease;
-    touch-action: none;
+    inset-inline: 1px;
     will-change: top, height;
-}
-
-.canvas-grid-right-scrollbar-thumb:hover,
-.canvas-grid-right-scrollbar.is-dragging .canvas-grid-right-scrollbar-thumb {
-    background: var(--accent-primary, #1a73e8);
-    cursor: grabbing;
-}
-
-[data-theme="dark"] .canvas-grid-right-scrollbar:hover {
-    background: rgba(255, 255, 255, 0.04);
-}
-
-[data-theme="dark"] .canvas-grid-right-scrollbar-thumb {
-    background: rgba(255, 255, 255, 0.28);
-}
-
-[data-theme="dark"] .canvas-grid-right-scrollbar-thumb:hover,
-[data-theme="dark"] .canvas-grid-right-scrollbar.is-dragging .canvas-grid-right-scrollbar-thumb {
-    background: #60a5fa;
 }
 
 /* Tabulator UI Overrides */

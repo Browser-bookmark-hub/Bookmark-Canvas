@@ -1,0 +1,30 @@
+/* 原生滚动条与画布、搜索、信息总览的自绘滑块共用配色。 */
+:root {
+    --scrollbar-thumb: #b6b9b4;
+    --scrollbar-thumb-hover: #969a94;
+}
+
+:root[data-theme="dark"] {
+    --scrollbar-thumb: #46494c;
+    --scrollbar-thumb-hover: #606468;
+}
+
+::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+}
+
+::-webkit-scrollbar-track,
+::-webkit-scrollbar-corner {
+    background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+    background-color: var(--scrollbar-thumb);
+    border-radius: 4px;
+}
+
+::-webkit-scrollbar-thumb:hover,
+::-webkit-scrollbar-thumb:active {
+    background-color: var(--scrollbar-thumb-hover);
+}

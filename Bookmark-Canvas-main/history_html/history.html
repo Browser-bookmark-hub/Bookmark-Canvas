@@ -36,6 +36,7 @@
         }
     </style>
     <script src="history_theme_bootstrap.js"></script>
+    <link rel="stylesheet" href="scrollbars.css">
     <link rel="stylesheet" href="history.css?v=2.3">
     <link rel="stylesheet" href="bookmark_canvas.css?v=2.2">
     <link rel="stylesheet" href="canvas_modals.css?v=2.1">
@@ -86,6 +87,7 @@
 </head>
 
 <body>
+    <div id="pageBrightnessOverlay" aria-hidden="true"></div>
     <!-- 头部导航 -->
     <header class="history-header">
         <div class="header-left">
@@ -297,6 +299,9 @@
             </div>
             <!-- 侧边栏模式：设置菜单 -->
             <div id="settingsMenu" class="settings-menu" hidden>
+                <button class="settings-menu-item" data-action="open-info-manage" type="button">
+                    <i class="fas fa-chart-bar"></i><span id="settingsInfoManageText">记录与追踪</span>
+                </button>
                 <div class="settings-view-sync-dropdown">
                     <button class="settings-menu-item settings-menu-item-expandable" id="canvasViewSyncToggleBtn"
                         type="button" aria-expanded="false">
@@ -354,10 +359,6 @@
                         </div>
                     </div>
                 </div>
-                <button class="settings-menu-item" data-action="open-sidepanel-settings" type="button" style="display: none;">
-                    <i class="fas fa-columns"></i>
-                    <span id="settingsSidePanelText"></span>
-                </button>
                 <div class="settings-menu-divider" aria-hidden="true" style="display: none;"></div>
                 <div class="settings-storage-block" id="settingsStorageSyncBlock" style="display: none;">
                     <div class="settings-storage-split" role="group"
@@ -419,16 +420,13 @@
                     <i class="fas fa-sliders-h"></i>
                     <span id="settingsOtherManageText"></span>
                 </button>
-                <button class="settings-menu-item" data-action="open-canvas-clipboard" type="button">
-                    <i class="fas fa-clipboard"></i>
-                    <span id="settingsCanvasClipboardText">剪贴板</span>
-                </button>
-                <button class="settings-menu-item" data-action="open-info-manage" type="button">
-                    <i class="fas fa-chart-bar"></i><span id="settingsInfoManageText">记录与追踪</span>
-                </button>
                 <button class="settings-menu-item" data-action="open-canvas-manage" type="button">
                     <i class="fas fa-palette"></i>
                     <span id="settingsCanvasManageText">画布管理</span>
+                </button>
+                <button class="settings-menu-item" data-action="open-sidepanel-settings" type="button">
+                    <i class="fas fa-columns"></i>
+                    <span id="settingsSidePanelText">侧边栏管理</span>
                 </button>
                 <button class="settings-menu-item" data-action="open-window-marker" type="button">
                     <i class="fas fa-tasks"></i>
@@ -437,7 +435,7 @@
                 <div class="settings-menu-divider" aria-hidden="true"></div>
                 <div class="settings-theme-dropdown">
                     <button class="settings-menu-item settings-menu-item-expandable" data-action="open-theme-choice"
-                        id="settingsThemeToggle" type="button" aria-expanded="false">
+                        id="settingsThemeToggle" type="button" aria-expanded="false" aria-controls="settingsThemePanel">
                         <i id="settingsThemeIcon" class="fas fa-adjust" aria-hidden="true"></i>
                         <span id="settingsThemeText">主题：深色</span>
                         <i class="fas fa-chevron-down settings-submenu-caret" aria-hidden="true"></i>
@@ -450,6 +448,14 @@
                                 aria-pressed="false">浅色</button>
                             <button class="theme-segment-btn" data-theme-mode="system" type="button"
                                 aria-pressed="false">系统</button>
+                        </div>
+                        <div class="settings-brightness">
+                            <label id="pageBrightnessLabel" for="pageBrightness">页面亮度</label>
+                            <output id="pageBrightnessValue" for="pageBrightness">95%</output>
+                            <button id="pageBrightnessReset" type="button" title="还原亮度（95%）" aria-label="还原亮度（95%）">
+                                <i class="fas fa-undo" aria-hidden="true"></i>
+                            </button>
+                            <input id="pageBrightness" type="range" min="50" max="100" step="1" value="95">
                         </div>
                     </div>
                 </div>
@@ -923,9 +929,9 @@
                                             <i class="fas fa-sliders-h"></i>
                                             <span id="canvasOtherSettingsText">滚动</span>
                                         </button>
-                                        <button id="canvasSidePanelSettingsBtn" class="canvas-manage-btn canvas-manage-btn-split">
-                                            <i class="fas fa-columns"></i>
-                                            <span id="canvasSidePanelSettingsText">侧边栏</span>
+                                        <button id="canvasClipboardOpenBtn" class="canvas-manage-btn canvas-manage-btn-split" type="button">
+                                            <i class="fas fa-clipboard"></i>
+                                            <span id="settingsCanvasClipboardText">剪贴板</span>
                                         </button>
                                         <button id="canvasShortcutSettingsBtn" class="canvas-manage-btn canvas-manage-btn-split canvas-manage-btn-split-right">
                                             <i class="fas fa-keyboard"></i>

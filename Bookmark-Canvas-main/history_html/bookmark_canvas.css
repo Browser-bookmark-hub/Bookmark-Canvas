@@ -1422,19 +1422,6 @@
     width: 5px;
 }
 
-.special-temp-label-popover-body::-webkit-scrollbar-track {
-    background: transparent;
-}
-
-.special-temp-label-popover-body::-webkit-scrollbar-thumb {
-    background: rgba(0, 0, 0, 0.15);
-    border-radius: 4px;
-}
-
-[data-theme="dark"] .special-temp-label-popover-body::-webkit-scrollbar-thumb {
-    background: rgba(255, 255, 255, 0.2);
-}
-
 .special-temp-label-divider {
     height: 1px;
     background: var(--border-color, rgba(0, 0, 0, 0.08));
@@ -2976,17 +2963,8 @@
     height: 12px;
 }
 
-.canvas-workspace::-webkit-scrollbar-track,
-.md-canvas-text::-webkit-scrollbar-track,
-.permanent-section-tip::-webkit-scrollbar-track,
-.temp-node-description::-webkit-scrollbar-track {
-    background: var(--bg-tertiary);
-    border-radius: 6px;
-}
-
-.permanent-section-body::-webkit-scrollbar-track,
-.temp-node-body::-webkit-scrollbar-track {
-    background: transparent;
+/* 卡片滚动容器保持直角，避免平移时的圆角遮罩开销（5629068）。 */
+:is(.permanent-section-body, .temp-node-body)::-webkit-scrollbar-track {
     margin-bottom: 8px;
     margin-top: 4px;
 }
@@ -2997,22 +2975,9 @@
 .md-canvas-text::-webkit-scrollbar-thumb,
 .permanent-section-tip::-webkit-scrollbar-thumb,
 .temp-node-description::-webkit-scrollbar-thumb {
-    background: var(--border-hover);
+    background-clip: padding-box;
+    border: 2px solid transparent;
     border-radius: 6px;
-    border: 2px solid var(--bg-tertiary);
-}
-
-.canvas-workspace::-webkit-scrollbar-thumb:hover,
-.permanent-section-body::-webkit-scrollbar-thumb:hover,
-.temp-node-body::-webkit-scrollbar-thumb:hover,
-.md-canvas-text::-webkit-scrollbar-thumb:hover,
-.permanent-section-tip::-webkit-scrollbar-thumb:hover,
-.temp-node-description::-webkit-scrollbar-thumb:hover {
-    background: var(--text-tertiary);
-}
-
-.canvas-workspace::-webkit-scrollbar-corner {
-    background: var(--bg-tertiary);
 }
 
 /* ------------------------
@@ -6041,31 +6006,6 @@ html[lang="en"] .canvas-zoom-indicator #zoomLocateBtn>span {
     color: #8a8d91 !important;
 }
 
-/* 增强滚动条显示 */
-.canvas-workspace::-webkit-scrollbar {
-    width: 12px;
-    height: 12px;
-}
-
-.canvas-workspace::-webkit-scrollbar-track {
-    background: var(--bg-tertiary);
-    border-radius: 6px;
-}
-
-.canvas-workspace::-webkit-scrollbar-thumb {
-    background: var(--border-hover);
-    border-radius: 6px;
-    border: 2px solid var(--bg-tertiary);
-}
-
-.canvas-workspace::-webkit-scrollbar-thumb:hover {
-    background: var(--text-tertiary);
-}
-
-.canvas-workspace::-webkit-scrollbar-corner {
-    background: var(--bg-tertiary);
-}
-
 [data-theme="dark"] .md-canvas-text a {
     color: #93c5fd;
 }
@@ -6087,79 +6027,10 @@ html[lang="en"] .canvas-zoom-indicator #zoomLocateBtn>span {
     cursor: text !important;
 }
 
-/* 鼠标悬停时滚动条更明显 */
-.md-canvas-node:hover .md-canvas-text::-webkit-scrollbar-thumb {
-    background: var(--border-color);
-}
-
-/* 编辑模式下滚动条始终可见 */
-.md-canvas-node.editing .md-canvas-text::-webkit-scrollbar-thumb {
-    background: var(--border-hover);
-}
-
-/* 深色主题：优化右侧垂直轨道颜色（更暗、更低干扰） */
-[data-theme="dark"] .md-canvas-text::-webkit-scrollbar-track {
-    /* 更深的轨道色，避免在深色主题下显得偏亮，且与自定义滚动条风格一致 */
-    background: #0f1012 !important;
-}
-
-[data-theme="dark"] .md-canvas-text::-webkit-scrollbar-thumb {
-    background: #3a3d40 !important;
-    /* 深色thumb，避免看起来偏亮 */
-    border-color: #0f1012 !important;
-    /* 与轨道统一，避免边缘亮线 */
-}
-
 /* 明确声明深色配色方案，促使浏览器原生滚动条与控件采用深色渲染，减少初次渲染时的浅色闪烁 */
 [data-theme="dark"] .md-canvas-text,
 [data-theme="dark"] .md-canvas-editor {
     color-scheme: dark;
-}
-
-/* 统一 Canvas 视图内所有滚动条为更深配色（包括工作区、临时/永久栏目等）*/
-[data-theme="dark"] #canvasView ::-webkit-scrollbar-track {
-    background: #121315 !important;
-}
-
-[data-theme="dark"] #canvasView ::-webkit-scrollbar-thumb {
-    background: #3b3f43 !important;
-    border-color: #121315 !important;
-}
-
-/* 关键：内容区（右侧主滚动容器）的滚动条设为深色（未进入编辑时看到的“外侧”轨道） */
-[data-theme="dark"] .content-area::-webkit-scrollbar-track {
-    background: #121315 !important;
-}
-
-[data-theme="dark"] .content-area::-webkit-scrollbar-thumb {
-    background: #3b3f43 !important;
-    border: 2px solid #121315 !important;
-}
-
-/* 编辑模式（textarea）的滚动条也改为深色 */
-[data-theme="dark"] .md-canvas-editor::-webkit-scrollbar-track {
-    background: #121315 !important;
-}
-
-[data-theme="dark"] .md-canvas-editor::-webkit-scrollbar-thumb {
-    background: #3b3f43 !important;
-    border-color: #121315 !important;
-}
-
-/* 全局兜底：在深色主题下，所有原生滚动条都使用深色轨道与滑块（覆盖未被单独指定的容器） */
-[data-theme="dark"] html::-webkit-scrollbar-track,
-[data-theme="dark"] body::-webkit-scrollbar-track,
-[data-theme="dark"] .view::-webkit-scrollbar-track,
-[data-theme="dark"] .main-container::-webkit-scrollbar-track {
-    background: #0f1012 !important;
-}
-
-[data-theme="dark"] html::-webkit-scrollbar-thumb,
-[data-theme="dark"] body::-webkit-scrollbar-thumb,
-[data-theme="dark"] .view::-webkit-scrollbar-thumb,
-[data-theme="dark"] .main-container::-webkit-scrollbar-thumb {
-    background: #3a3e42 !important;
-    border: 2px solid #0f1012 !important;
 }
 
 /* 编辑器和视图共享的 Markdown 元素样式 */
@@ -7607,32 +7478,6 @@ body.header-dock-bottom:not(.header-compact) .canvas-fullscreen-guide-toast {
 .tiptap.ProseMirror pre::-webkit-scrollbar,
 .md-canvas-text pre::-webkit-scrollbar {
     height: 6px;
-}
-
-.tiptap.ProseMirror pre::-webkit-scrollbar-track,
-.md-canvas-text pre::-webkit-scrollbar-track {
-    background: transparent;
-}
-
-.tiptap.ProseMirror pre::-webkit-scrollbar-thumb,
-.md-canvas-text pre::-webkit-scrollbar-thumb {
-    background: rgba(0, 0, 0, 0.18);
-    border-radius: 3px;
-}
-
-[data-theme="dark"] .tiptap.ProseMirror pre::-webkit-scrollbar-thumb,
-[data-theme="dark"] .md-canvas-text pre::-webkit-scrollbar-thumb {
-    background: rgba(255, 255, 255, 0.22);
-}
-
-.tiptap.ProseMirror pre::-webkit-scrollbar-thumb:hover,
-.md-canvas-text pre::-webkit-scrollbar-thumb:hover {
-    background: rgba(0, 0, 0, 0.32);
-}
-
-[data-theme="dark"] .tiptap.ProseMirror pre::-webkit-scrollbar-thumb:hover,
-[data-theme="dark"] .md-canvas-text pre::-webkit-scrollbar-thumb:hover {
-    background: rgba(255, 255, 255, 0.38);
 }
 
 /* 行内代码（Inline Code） - 方案 A：文字继承正文色，依托精致底框和等宽字体，杜绝与蓝色超链接混淆 */

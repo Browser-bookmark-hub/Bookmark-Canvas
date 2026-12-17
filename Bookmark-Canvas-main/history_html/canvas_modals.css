@@ -2187,27 +2187,6 @@ html[lang="en"] #canvasManageModal .canvas-manage-split-group.canvas-manage-hori
     padding: 6px;
     /* 确保滚动流畅 */
     -webkit-overflow-scrolling: touch;
-    /* 自定义滚动条样式 */
-    scrollbar-width: thin;
-    scrollbar-color: var(--accent-primary) var(--bg-secondary);
-}
-
-.manual-selector-list::-webkit-scrollbar {
-    width: 8px;
-}
-
-.manual-selector-list::-webkit-scrollbar-track {
-    background: var(--bg-secondary);
-    border-radius: 4px;
-}
-
-.manual-selector-list::-webkit-scrollbar-thumb {
-    background: var(--accent-primary);
-    border-radius: 4px;
-}
-
-.manual-selector-list::-webkit-scrollbar-thumb:hover {
-    background: var(--accent-hover);
 }
 
 .manual-selector-item {
@@ -4302,23 +4281,10 @@ body.canvas-popover-active .md-align-popover {
     background: var(--bg-elevated);
 }
 
-#globalExportModal .modal-body::-webkit-scrollbar {
-    background: transparent;
-}
-
 #globalExportModal .modal-body::-webkit-scrollbar-thumb {
     border-radius: 999px;
-    border: 2px solid var(--bg-elevated);
+    border: 2px solid transparent;
     background-clip: padding-box;
-}
-
-#globalExportModal .modal-body::-webkit-scrollbar-track {
-    border-radius: 999px;
-    background: transparent;
-}
-
-#globalExportModal .modal-body::-webkit-scrollbar-corner {
-    background: transparent;
 }
 
 /* Global Export: thumb active glow should follow accent (blue), not delete (red) */
@@ -6269,8 +6235,6 @@ html:lang(en) .sidebar:not(.mini) .sidebar-tab-btn .sidebar-tab-icon,
     overflow-x: hidden;
     flex: 3.5 3.5 0%;
     min-height: 0;
-    scrollbar-width: thin;
-    scrollbar-color: rgba(140, 140, 140, 0.25) transparent;
     scrollbar-gutter: stable;
 }
 
@@ -7054,20 +7018,6 @@ html:lang(en) .sidebar:not(.mini) .sidebar-tab-btn .sidebar-tab-icon,
     margin-bottom: 8px;
 }
 
-.anchor-slots-container::-webkit-scrollbar-thumb,
-.temp-anchor-slots-container::-webkit-scrollbar-thumb,
-.history-items-container::-webkit-scrollbar-thumb {
-    background: var(--border-hover, rgba(140, 140, 140, 0.4));
-    border-radius: 3px;
-    transition: background 0.15s ease;
-}
-
-.anchor-slots-container::-webkit-scrollbar-thumb:hover,
-.temp-anchor-slots-container::-webkit-scrollbar-thumb:hover,
-.history-items-container::-webkit-scrollbar-thumb:hover {
-    background: var(--accent-primary, #3b82f6);
-}
-
 /* Flash highlight animation for slot rows (已移除黄色闪烁背景，保持直接纯粹切换) */
 .slot-highlight-flash {
     /* 直接切换，无黄色闪烁背景 */
@@ -7320,16 +7270,6 @@ html:lang(en) .sidebar:not(.mini) .sidebar-tab-btn .sidebar-tab-icon,
     background: transparent;
     margin-top: 4px;
     margin-bottom: 4px;
-}
-
-.sidebar.mini .anchor-slots-container::-webkit-scrollbar-thumb {
-    background: var(--border-hover, rgba(140, 140, 140, 0.45));
-    border-radius: 99px;
-    transition: background 0.15s ease;
-}
-
-.sidebar.mini .anchor-slots-container::-webkit-scrollbar-thumb:hover {
-    background: var(--accent-primary, #3b82f6);
 }
 
 .sidebar.mini .anchor-slot-row {

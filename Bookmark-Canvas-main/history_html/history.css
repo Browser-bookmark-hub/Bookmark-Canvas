@@ -193,6 +193,26 @@ html {
     scrollbar-gutter: auto;
 }
 
+/* 同一张遮罩用于首屏和浏览器顶层。覆盖 popover 默认的内容尺寸和居中边距。 */
+#pageBrightnessOverlay {
+    position: fixed;
+    inset: 0;
+    width: auto;
+    height: auto;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    z-index: 2147483647;
+    pointer-events: none;
+    background: #000;
+    opacity: var(--initial-page-dimming, 0);
+}
+
+#pageBrightnessOverlay::backdrop {
+    background: transparent;
+    pointer-events: none;
+}
+
 /* Canvas 视图需要“真正贴边铺满”，不保留 scrollbar gutter（否则右侧会出现一条空隙/黑边） */
 html.canvas-view-active {
     scrollbar-gutter: auto;
@@ -1547,35 +1567,6 @@ html.side-panel-mode .search-mode-trigger.mode-color-green {
     /* width: 420px; -> Removed expansion */
 }
 
-/* [User Request] Global Scrollbar Styling - Refined "Floating" Style */
-::-webkit-scrollbar {
-    width: 10px;
-    height: 10px;
-}
-
-::-webkit-scrollbar-track {
-    background: transparent;
-    border-radius: 5px;
-}
-
-::-webkit-scrollbar-thumb {
-    /* "Floating" effect: solid color with transparent border to simulate margin */
-    background-color: rgba(140, 140, 140, 0.35);
-    /* Neutral grey */
-    border: 3px solid transparent;
-    background-clip: content-box;
-    border-radius: 99px;
-    /* Pill shape */
-}
-
-::-webkit-scrollbar-thumb:hover {
-    background-color: rgba(140, 140, 140, 0.55);
-}
-
-::-webkit-scrollbar-corner {
-    background: transparent;
-}
-
 /* Input Area */
 .search-input-wrapper {
     flex: 1;
@@ -2914,8 +2905,8 @@ body.header-dock-bottom:not(.header-compact) .settings-menu {
 }
 
 body.header-dock-bottom:not(.header-compact) .settings-theme-panel {
-    top: calc(100% + 4px);
-    bottom: auto;
+    top: auto;
+    bottom: calc(100% + 4px);
 }
 
 .settings-theme-panel .theme-segmented-control {
@@ -2925,6 +2916,46 @@ body.header-dock-bottom:not(.header-compact) .settings-theme-panel {
 .settings-theme-panel .theme-segment-btn {
     flex: 1 1 0;
     min-width: 0;
+}
+
+.settings-brightness {
+    display: grid;
+    grid-template-columns: 1fr auto auto;
+    align-items: center;
+    column-gap: 6px;
+    margin-top: 8px;
+    border-top: 1px solid var(--border-color);
+    padding: 6px 2px 0;
+    color: var(--text-primary);
+    font-size: 12px;
+}
+
+#pageBrightnessValue {
+    color: var(--text-secondary);
+    font-variant-numeric: tabular-nums;
+}
+
+#pageBrightnessReset {
+    width: 24px;
+    height: 24px;
+    background: transparent;
+    color: var(--text-secondary);
+    border: none;
+    border-radius: 6px;
+    cursor: pointer;
+}
+
+#pageBrightnessReset:is(:hover, :focus-visible) {
+    background: var(--bg-tertiary);
+    color: var(--text-primary);
+}
+
+#pageBrightness {
+    grid-column: 1 / -1;
+    width: 100%;
+    height: 24px;
+    cursor: pointer;
+    accent-color: var(--accent-primary);
 }
 
 .settings-submenu-caret {
@@ -3632,16 +3663,6 @@ body.header-dock-bottom:not(.header-compact) .btn-tooltip::before {
     background: transparent;
     margin-top: 4px;
     margin-bottom: 4px;
-}
-
-.sidebar.mini .nav-tabs::-webkit-scrollbar-thumb {
-    background: var(--border-hover, rgba(140, 140, 140, 0.45));
-    border-radius: 99px;
-    transition: background 0.15s ease;
-}
-
-.sidebar.mini .nav-tabs::-webkit-scrollbar-thumb:hover {
-    background: var(--accent-primary, #3b82f6);
 }
 
 /* 侧边栏收起状态：仅保留折叠按钮 */
@@ -4646,16 +4667,6 @@ body.sidebar-resizing * {
     background: transparent;
     margin-top: 4px;
     margin-bottom: 8px;
-}
-
-.nav-tabs::-webkit-scrollbar-thumb {
-    background: var(--border-hover, rgba(140, 140, 140, 0.4));
-    border-radius: 3px;
-    transition: background 0.15s ease;
-}
-
-.nav-tabs::-webkit-scrollbar-thumb:hover {
-    background: var(--accent-primary, #3b82f6);
 }
 
 .nav-tab {
@@ -7220,25 +7231,6 @@ html.side-panel-mode .bookmark-add-secondary-actions .modal-btn {
     color: var(--text-secondary);
 }
 
-/* ==================== 滚动条样式 ==================== */
-::-webkit-scrollbar {
-    width: 8px;
-    height: 8px;
-}
-
-::-webkit-scrollbar-track {
-    background: var(--bg-secondary);
-}
-
-::-webkit-scrollbar-thumb {
-    background: var(--border-color);
-    border-radius: 4px;
-}
-
-::-webkit-scrollbar-thumb:hover {
-    background: var(--border-hover);
-}
-
 /* ==================== 响应式设计 ==================== */
 /* 在中等屏幕（1024px以下）时，自动收缩侧边栏 */
 @media (max-width: 1024px) {
@@ -9481,11 +9473,6 @@ html.side-panel-mode .bookmark-add-secondary-actions .modal-btn {
     width: 6px;
 }
 
-.batch-help-popover-body::-webkit-scrollbar-thumb {
-    background: rgba(140, 140, 140, 0.45);
-    border-radius: 99px;
-}
-
 .batch-help-popover-title {
     margin-right: 28px;
     color: var(--text-primary);
@@ -9921,8 +9908,6 @@ html.side-panel-mode .bookmark-add-secondary-actions .modal-btn {
     max-height: 100%;
     box-sizing: border-box;
     background: transparent;
-    scrollbar-width: thin;
-    scrollbar-color: rgba(140, 140, 140, 0.35) transparent;
 }
 
 /* 自定义批量操作面板内容区域的垂直与横向滚动条，使其更细，防止 Windows 系统下占用过多空间且防与拖拽手柄误触 */
@@ -9936,14 +9921,9 @@ html.side-panel-mode .bookmark-add-secondary-actions .modal-btn {
 }
 
 .batch-panel-content::-webkit-scrollbar-thumb {
-    background-color: rgba(140, 140, 140, 0.35);
     border: 1.5px solid transparent;
     background-clip: content-box;
     border-radius: 99px;
-}
-
-.batch-panel-content::-webkit-scrollbar-thumb:hover {
-    background-color: rgba(140, 140, 140, 0.55);
 }
 
 .batch-panel-content .context-menu-item {

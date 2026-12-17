@@ -674,6 +674,10 @@
         window.requestAnimationFrame(() => {
             const target = modalEl || document.getElementById('canvasClipboardModal');
             if (!target || target.style.display === 'none') return;
+            if (target.dataset.anchoredTo === 'zoom-indicator' && typeof window.positionModalNearZoomIndicator === 'function') {
+                window.positionModalNearZoomIndicator(target);
+                return;
+            }
             const repositionFn = window.positionManageModalUnderSettingsBtn ||
                 (typeof positionManageModalUnderSettingsBtn === 'function' ? positionManageModalUnderSettingsBtn : null);
             if (typeof repositionFn === 'function') {
@@ -745,13 +749,8 @@
             const path = typeof event.composedPath === 'function' ? event.composedPath() : [];
             const clickedInsideModal = path.length ? path.includes(modal) : modal.contains(event.target);
             if (modal.style.display !== 'block' || clickedInsideModal) return;
-            const isTrigger = event.target && event.target.closest && (
-                event.target.closest('.settings-menu-item[data-action="open-canvas-clipboard"]')
-            );
-            if (!isTrigger) {
-                hideItemTooltip();
-                modal.style.display = 'none';
-            }
+            hideItemTooltip();
+            modal.style.display = 'none';
         });
         document.addEventListener('copy', (event) => { if (!shouldCaptureTextCopy(event)) return; const selection = getCopiedCanvasText(event); if (selection.trim()) addText(selection); });
     }
@@ -805,9 +804,10 @@
     global.CanvasClipboard = {
         init, addStructured, addText, getActivePayload, consumeActiveCut, claimActiveStructuredForPaste, finishClaimedCut,
         cancelActiveCut, activateSelected, deactivateActive, removeEntry, clear, setLimit, saveSettings,
-        open() {
+        open(anchor = 'settings') {
             const modal = document.getElementById('canvasClipboardModal');
             if (!modal) return;
+            modal.dataset.anchoredTo = anchor;
             try { document.getElementById('canvasHelpModal').style.display = 'none'; } catch (_) { }
             try { document.getElementById('canvasShortcutsModal').style.display = 'none'; } catch (_) { }
             try { document.getElementById('canvasManageModal').style.display = 'none'; } catch (_) { }
@@ -817,8 +817,6 @@
             modal.style.display = 'block';
             modal.style.zIndex = '20000';
             render();
-            // Reuse the shortcut modal's settings-anchor positioning so the
-            // panel follows a top- or bottom-docked title bar.
             repositionModal(modal);
         },
         getState: () => clone(state),

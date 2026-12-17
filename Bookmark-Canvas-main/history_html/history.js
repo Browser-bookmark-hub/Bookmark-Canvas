@@ -2040,14 +2040,6 @@ const i18n = {
         'zh_CN': '其他管理',
         'en': 'Other Manage'
     },
-    canvasSidePanelSettingsText: {
-        'zh_CN': '侧边栏',
-        'en': 'Side Panel'
-    },
-    canvasSidePanelSettingsTitle: {
-        'zh_CN': '侧边栏管理',
-        'en': 'Side Panel'
-    },
     canvasPerfSettingsText: {
         'zh_CN': '性能',
         'en': 'Performance'
@@ -3249,8 +3241,82 @@ function getThemeModeLabel(mode) {
     return labels[normalizeThemeMode(mode)] || labels[THEME_MODES.DARK];
 }
 
+// 顶层元素按打开顺序绘制，普通 z-index 无法盖住原生对话框和浮窗。
+function syncPageBrightnessOverlay(overlay, bringToFront = false) {
+    if (typeof overlay.showPopover !== 'function' || !overlay.isConnected) return;
+    const dimmed = overlay.style.opacity !== '0';
+    try {
+        if (overlay.matches(':popover-open')) {
+            if (dimmed && !bringToFront) return;
+            overlay.hidePopover();
+        }
+        if (dimmed) {
+            overlay.popover = 'manual';
+            overlay.showPopover();
+        }
+    } catch (_) {
+        // 顶层不可用时保留首屏的普通固定遮罩。
+        overlay.removeAttribute('popover');
+    }
+}
+
+function applyPageBrightness(value) {
+    const slider = document.getElementById('pageBrightness');
+    if (!slider) return;
+    const percent = value + '%';
+    slider.value = String(value);
+    slider.setAttribute('aria-valuetext', percent);
+    document.getElementById('pageBrightnessValue').value = percent;
+    const overlay = document.getElementById('pageBrightnessOverlay');
+    overlay.style.opacity = String((100 - value) / 100);
+    syncPageBrightnessOverlay(overlay);
+}
+
+function setupPageBrightness() {
+    const slider = document.getElementById('pageBrightness');
+    if (!slider) return;
+    const overlay = document.getElementById('pageBrightnessOverlay');
+    if (typeof overlay.showPopover === 'function') {
+        const raiseOverlay = () => syncPageBrightnessOverlay(overlay, true);
+        document.addEventListener('beforetoggle', (event) => {
+            if (event.target === overlay || event.newState !== 'open' || !event.target.hasAttribute('popover')) return;
+            // 等 showPopover() 完成后、下一次绘制前，将同一张遮罩移回最上方。
+            queueMicrotask(raiseOverlay);
+        }, true);
+        // 部分浏览器的 dialog 不触发 beforetoggle，只监听 open 属性变化。
+        new MutationObserver((records) => {
+            if (records.some(({ target }) => target.matches('dialog:modal'))) raiseOverlay();
+        }).observe(document.body, { subtree: true, attributes: true, attributeFilter: ['open'] });
+        document.addEventListener('fullscreenchange', raiseOverlay);
+    }
+    const commit = (value) => {
+        applyPageBrightness(value);
+        __saveLocalStorageRaw(pageBrightnessKey(currentThemePreference), value);
+    };
+    slider.addEventListener('input', () => applyPageBrightness(slider.valueAsNumber));
+    slider.addEventListener('change', () => commit(slider.valueAsNumber));
+    document.getElementById('pageBrightnessReset').addEventListener('click', () => {
+        __removeLocalStorageKey(pageBrightnessKey(currentThemePreference));
+        applyPageBrightness(defaultPageBrightness());
+    });
+    window.addEventListener('storage', (event) => {
+        if (event.key === null || event.key === pageBrightnessKey(currentThemePreference)) {
+            applyPageBrightness(readPageBrightness(currentThemePreference));
+        }
+    });
+}
+
 function updateThemeControls() {
     const mode = normalizeThemeMode(currentThemePreference);
+    const reset = document.getElementById('pageBrightnessReset');
+    if (reset) {
+        const isEn = currentLang === 'en';
+        document.getElementById('pageBrightnessLabel').textContent = isEn ? 'Page brightness' : '页面亮度';
+        const defaultValue = defaultPageBrightness();
+        reset.title = isEn ? `Reset brightness (${defaultValue}%)` : `还原亮度（${defaultValue}%）`;
+        reset.setAttribute('aria-label', reset.title);
+        applyPageBrightness(readPageBrightness(mode));
+    }
     const iconClass = mode === THEME_MODES.DARK
         ? 'fas fa-sun'
         : (mode === THEME_MODES.LIGHT ? 'fas fa-moon' : 'fas fa-adjust');
@@ -3503,10 +3569,6 @@ function applyLanguage() {
         canvasFloatingToolsToggleBtn.title = i18n.floatingToolsHideTitle[currentLang];
         canvasFloatingToolsToggleBtn.setAttribute('aria-label', i18n.floatingToolsHideTitle[currentLang]);
     }
-    const canvasSidePanelSettingsText = document.getElementById('canvasSidePanelSettingsText');
-    if (canvasSidePanelSettingsText) canvasSidePanelSettingsText.textContent = i18n.canvasSidePanelSettingsText[currentLang];
-    const canvasSidePanelSettingsBtn = document.getElementById('canvasSidePanelSettingsBtn');
-    if (canvasSidePanelSettingsBtn) canvasSidePanelSettingsBtn.title = i18n.canvasSidePanelSettingsTitle[currentLang];
     const canvasAppearanceSettingsText = document.getElementById('canvasAppearanceSettingsText');
     if (canvasAppearanceSettingsText) canvasAppearanceSettingsText.textContent = i18n.canvasAppearanceSettingsText[currentLang];
     const canvasOtherSettingsText = document.getElementById('canvasOtherSettingsText');
@@ -4363,7 +4425,6 @@ function setupSidePanelSettingsMenu() {
         if (themeModeBtn && menu.contains(themeModeBtn)) {
             e.stopPropagation();
             setThemePreference(themeModeBtn.dataset.themeMode);
-            closeThemeChoicePanel();
             return;
         }
 
@@ -4425,12 +4486,7 @@ function setupSidePanelSettingsMenu() {
         }
 
         if (action === 'open-sidepanel-settings') {
-            const sidePanelBtn = document.getElementById('canvasSidePanelSettingsBtn');
-            if (sidePanelBtn && typeof sidePanelBtn.click === 'function') {
-                window.setTimeout(() => {
-                    try { sidePanelBtn.click(); } catch (_) { }
-                }, 0);
-            }
+            window.CanvasModule.openSidePanelSettings();
             return;
         }
         if (action === 'open-other-manage') {
@@ -4439,12 +4495,6 @@ function setupSidePanelSettingsMenu() {
                 window.setTimeout(() => {
                     try { otherBtn.click(); } catch (_) { }
                 }, 0);
-            }
-            return;
-        }
-        if (action === 'open-canvas-clipboard') {
-            if (window.CanvasClipboard && typeof window.CanvasClipboard.open === 'function') {
-                window.CanvasClipboard.open();
             }
             return;
         }
@@ -7996,7 +8046,7 @@ function initializeUI() {
     });
 
     // 工具按钮
-    document.querySelectorAll('.theme-segmented-control .theme-segment-btn').forEach((button) => {
+    document.querySelectorAll('#themeToggle .theme-segment-btn').forEach((button) => {
         button.addEventListener('click', (event) => {
             event.stopPropagation();
             setThemePreference(button.dataset.themeMode);
@@ -8033,6 +8083,7 @@ function initializeUI() {
         });
     }
 
+    setupPageBrightness();
     setupSidePanelSettingsMenu();
     setupCanvasFloatingToolsMenu();
     setupCanvasFloatingMiniToggle();

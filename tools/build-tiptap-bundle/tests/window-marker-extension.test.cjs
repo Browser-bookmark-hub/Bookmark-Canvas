@@ -1320,20 +1320,29 @@ test('single bookmark and hyperlink new-window paths obey singleNewWindowWithMar
   assert.equal(h.tabCreateCalls.length, createsBeforeSingleOff);
 });
 
-test('history.html and history.js wire up Tab Manager menu item below Canvas Management', () => {
+test('settings place records above sync and group canvas, side panel and tab management in order', () => {
   const dom = new JSDOM(historyHtml);
   const doc = dom.window.document;
-  const menuItems = Array.from(doc.querySelectorAll('#settingsMenu .settings-menu-item'));
-  const canvasIdx = menuItems.findIndex((el) => el.getAttribute('data-action') === 'open-canvas-manage');
-  const markerIdx = menuItems.findIndex((el) => el.getAttribute('data-action') === 'open-window-marker');
-  assert.ok(canvasIdx >= 0);
-  assert.equal(markerIdx, canvasIdx + 1);
+  const menu = doc.getElementById('settingsMenu');
+  const records = menu.querySelector('[data-action="open-info-manage"]');
+  assert.equal(menu.firstElementChild, records);
+  assert.ok(records.nextElementSibling.contains(doc.getElementById('canvasViewSyncToggleBtn')));
+  const canvas = menu.querySelector('[data-action="open-canvas-manage"]');
+  const sidePanel = canvas.nextElementSibling;
+  assert.equal(sidePanel.dataset.action, 'open-sidepanel-settings');
+  assert.notEqual(sidePanel.style.display, 'none');
+  assert.equal(sidePanel.nextElementSibling.dataset.action, 'open-window-marker');
+  assert.equal(menu.querySelector('[data-action="open-canvas-clipboard"]'), null);
   assert.equal(doc.getElementById('settingsWindowMarkerText').textContent, '网页管理');
 
   // Verify history.js i18n and click dispatch
   assert.match(historyJs, /settingsWindowMarkerText:\s*\{\s*'zh_CN':\s*'网页管理',\s*'en':\s*'Tab Manager'\s*\}/);
   let called = 0;
   dom.window.openCurrentWindowMarkerPage = () => { called++; };
+  let panelOpens = 0;
+  dom.window.CanvasModule = { openSidePanelSettings: () => { panelOpens++; } };
+  let recordOpens = 0;
+  dom.window.CanvasInfoManage = { open: () => { recordOpens++; } };
   const setupFnSource = extractBlock(historyJs, 'function setupSidePanelSettingsMenu()');
   const ctx = vm.createContext({
     window: dom.window,
@@ -1348,11 +1357,15 @@ test('history.html and history.js wire up Tab Manager menu item below Canvas Man
   });
   vm.runInContext(`${setupFnSource}\nsetupSidePanelSettingsMenu();`, ctx);
 
-  const menuEl = doc.getElementById('settingsMenu');
-  menuEl.removeAttribute('hidden');
-  doc.querySelector('[data-action="open-window-marker"]').click();
+  for (const item of [records, sidePanel, doc.querySelector('[data-action="open-window-marker"]')]) {
+    menu.hidden = false;
+    item.querySelector('span').click();
+    assert.equal(menu.hidden, true);
+  }
   assert.equal(called, 1);
-  assert.equal(menuEl.hasAttribute('hidden'), true);
+  assert.equal(panelOpens, 1);
+  assert.equal(recordOpens, 1);
+  dom.window.close();
 });
 
 test('window_marker shares official favicon_cache.js, prewarms FaviconCache before first render, and falls back to official fallbackIcon on error', async () => {

@@ -314,20 +314,15 @@ html.side-panel-mode .canvas-scrollbar.vertical .scrollbar-controls {
 
 .canvas-scrollbar .scrollbar-track {
     position: relative;
-    background: rgba(0, 0, 0, 0.05);
+    background: transparent;
     border-radius: 6px;
     pointer-events: auto;
     overflow: hidden;
     cursor: pointer;
-    transition: background 0.15s ease;
     z-index: 1;
     user-select: none;
     -webkit-user-select: none;
     touch-action: none;
-}
-
-.canvas-scrollbar .scrollbar-track:hover {
-    background: rgba(0, 0, 0, 0.09);
 }
 
 .canvas-scrollbar.vertical .scrollbar-track {
@@ -360,10 +355,9 @@ html.side-panel-mode .canvas-scrollbar.horizontal .scrollbar-track {
     transform: translate(-50%, -50%);
 }
 
-/* 原生中性半透明灰阶滑块（浅色模式） */
 .canvas-scrollbar .scrollbar-thumb {
     position: absolute;
-    background: rgba(0, 0, 0, 0.22);
+    background: var(--scrollbar-thumb);
     border-radius: 6px;
     cursor: grab;
     pointer-events: auto;
@@ -387,11 +381,11 @@ html.side-panel-mode .canvas-scrollbar.horizontal .scrollbar-track {
 }
 
 .canvas-scrollbar .scrollbar-thumb:hover {
-    background: rgba(0, 0, 0, 0.38);
+    background: var(--scrollbar-thumb-hover);
 }
 
 .canvas-scrollbar .scrollbar-thumb.dragging {
-    background: rgba(0, 0, 0, 0.52);
+    background: var(--scrollbar-thumb-hover);
     cursor: grabbing !important;
 }
 
@@ -479,32 +473,6 @@ body.canvas-scrollbar-dragging * {
     background: transparent;
     border: none;
     box-shadow: none;
-}
-
-[data-theme="dark"] .canvas-scrollbar .scrollbar-track {
-    background: rgba(255, 255, 255, 0.06) !important;
-}
-
-[data-theme="dark"] .canvas-scrollbar .scrollbar-track:hover {
-    background: rgba(255, 255, 255, 0.10) !important;
-}
-
-/* 明确指定纵向滚动条轨道为半透明深色，覆盖可能的继承样式 */
-[data-theme="dark"] .canvas-scrollbar.vertical .scrollbar-track {
-    background: rgba(255, 255, 255, 0.06) !important;
-}
-
-/* 原生中性半透明灰阶滑块（深色模式） */
-[data-theme="dark"] .canvas-scrollbar .scrollbar-thumb {
-    background: rgba(255, 255, 255, 0.20);
-}
-
-[data-theme="dark"] .canvas-scrollbar .scrollbar-thumb:hover {
-    background: rgba(255, 255, 255, 0.35);
-}
-
-[data-theme="dark"] .canvas-scrollbar .scrollbar-thumb.dragging {
-    background: rgba(255, 255, 255, 0.48);
 }
 
 [data-theme="dark"] .canvas-scrollbar .scrollbar-btn {
@@ -2542,7 +2510,36 @@ body.canvas-scrollbar-dragging * {
 }
 
 .sidepanel-settings-modal .modal-body {
-    padding: 20px;
+    padding: 18px;
+}
+
+html.side-panel-mode .sidepanel-settings-modal .modal-body {
+    padding: 14px;
+}
+
+.sidepanel-settings-rows {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+}
+
+#canvasSidePanelSettingsModal .sidepanel-settings-rows > .appearance-row {
+    margin: 0 !important;
+}
+
+#canvasSidePanelSettingsModal .sidepanel-row-content {
+    flex-wrap: wrap;
+    max-width: 64% !important;
+}
+
+#sidePanelSidebarAutoCollapseInputs.is-hidden {
+    display: none !important;
+}
+
+.sidepanel-settings-rows .sidepanel-position-value {
+    min-height: 24px;
+    height: auto;
+    max-width: 100%;
 }
 
 .sidepanel-position-value {
@@ -3242,17 +3239,6 @@ body.canvas-scrollbar-dragging * {
 .other-curve-plot-scroll.is-scrollable {
     overflow-x: auto;
     overflow-y: hidden;
-    scrollbar-width: thin;
-    scrollbar-color: var(--border-color) transparent;
-}
-
-.other-curve-plot-scroll.is-scrollable::-webkit-scrollbar {
-    height: 8px;
-}
-
-.other-curve-plot-scroll.is-scrollable::-webkit-scrollbar-thumb {
-    background: var(--border-color);
-    border-radius: 4px;
 }
 
 .other-curve-canvas {
@@ -5465,8 +5451,7 @@ html.side-panel-mode .perf-tri-state button {
     height: clamp(2px, calc(12px / var(--canvas-info-view-scale, 1)), 60px);
     box-sizing: border-box;
     overflow: hidden;
-    background: var(--bg-secondary, rgba(0, 0, 0, .03));
-    border-bottom: 1px solid var(--border-color, rgba(0, 0, 0, .08));
+    background: transparent;
     cursor: pointer;
     user-select: none !important;
     -webkit-user-select: none !important;
@@ -5477,17 +5462,13 @@ html.side-panel-mode .perf-tri-state button {
     bottom: calc(2px / var(--canvas-info-view-scale, 1));
     left: 0;
     border-radius: 4px;
-    background: var(--border-color, rgba(0, 0, 0, .3));
+    background: var(--scrollbar-thumb);
     cursor: grab;
     touch-action: none;
     transition: background-color .15s ease;
 }
 .canvas-info-lightbox-card .canvas-info-top-scroll-thumb:hover,
-.canvas-info-lightbox-card .canvas-info-top-scroll.is-dragging .canvas-info-top-scroll-thumb { background: var(--accent-primary, #1a73e8); cursor: grabbing; }
-[data-theme="dark"] .canvas-info-lightbox-card .canvas-info-top-scroll { background: var(--bg-secondary, rgba(255, 255, 255, .03)); border-color: rgba(255, 255, 255, .08); }
-[data-theme="dark"] .canvas-info-lightbox-card .canvas-info-top-scroll-thumb { background: rgba(255, 255, 255, .28); }
-[data-theme="dark"] .canvas-info-lightbox-card .canvas-info-top-scroll-thumb:hover,
-[data-theme="dark"] .canvas-info-lightbox-card .canvas-info-top-scroll.is-dragging .canvas-info-top-scroll-thumb { background: #60a5fa; }
+.canvas-info-lightbox-card .canvas-info-top-scroll.is-dragging .canvas-info-top-scroll-thumb { background: var(--scrollbar-thumb-hover); cursor: grabbing; }
 .canvas-info-lightbox-card .canvas-info-top-scroll[hidden] { display: none; }
 .canvas-info-lightbox-card .canvas-info-top-scroll:focus-visible { outline: 2px solid var(--accent-primary, #2563eb); outline-offset: 1px; }
 .canvas-info-lightbox-card .canvas-info-top-scroll-host::-webkit-scrollbar:horizontal { height: 0; }
