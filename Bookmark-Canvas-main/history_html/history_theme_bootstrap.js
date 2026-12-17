@@ -15,6 +15,30 @@ function readPageBrightness(mode) {
   return defaultPageBrightness();
 }
 
+// Shared by first paint, layout controls and the side panel settings guide.
+function getCanvasDockDefaults(sidePanel) {
+  return sidePanel
+    ? { header: 'bottom', directory: 'right', tools: { edge: 'top', ratio: 1 } }
+    : { header: 'top', directory: 'left', tools: { edge: 'top', ratio: 0 } };
+}
+
+function getCanvasDockKeys(sidePanel) {
+  return sidePanel
+    ? { directory: 'sidepanelSidebarDockSide', header: 'sidepanelHeaderDockSide', tools: 'sidepanelFloatingToolsDockV1' }
+    : { directory: 'sidebarDockSide', header: 'headerDockSide', tools: 'canvasFloatingToolsDockV1' };
+}
+
+function readCanvasToolsDock(sidePanel) {
+  try {
+    const saved = JSON.parse(localStorage.getItem(getCanvasDockKeys(sidePanel).tools));
+    const edge = saved?.edge;
+    if (['left', 'right', 'top', 'bottom'].includes(edge) && Number.isFinite(saved.ratio)) {
+      return { edge, ratio: Math.max(0, Math.min(1, saved.ratio)) };
+    }
+  } catch (_) { }
+  return getCanvasDockDefaults(sidePanel).tools;
+}
+
 // Apply theme early to avoid flash (no inline script for CSP)
 (function () {
   try {
@@ -87,10 +111,6 @@ function readPageBrightness(mode) {
       if (value === 'bottom') return 'bottom';
       if (value === 'top') return 'top';
       return null;
-    };
-
-    const normalizeSidebarDock = (raw) => {
-      return String(raw || '').toLowerCase() === 'right' ? 'right' : 'left';
     };
 
     const normalizeSidebarWidth = (raw) => {
@@ -245,14 +265,12 @@ function readPageBrightness(mode) {
     const headerLayoutKeys = isSidePanelMode
       ? {
         collapseState: 'sidepanelHeaderCollapseState',
-        dockSide: 'sidepanelHeaderDockSide',
         compactLeftLegacy: 'sidepanelHeaderCompactToggleLeft',
         compactLeftTop: 'sidepanelHeaderCompactToggleLeftTop',
         compactLeftBottom: 'sidepanelHeaderCompactToggleLeftBottom'
       }
       : {
         collapseState: 'headerCollapseState',
-        dockSide: 'headerDockSide',
         compactLeftLegacy: 'headerCompactToggleLeft',
         compactLeftTop: 'headerCompactToggleLeftTop',
         compactLeftBottom: 'headerCompactToggleLeftBottom'
@@ -263,7 +281,6 @@ function readPageBrightness(mode) {
         state: 'sidepanelSidebarCollapseState',
         legacyCollapsed: 'sidepanelSidebarCollapsed',
         manualOverride: 'sidepanelSidebarManualOverride',
-        dockSide: 'sidepanelSidebarDockSide',
         expandedWidthLeft: 'sidepanelSidebarExpandedWidthLeft',
         expandedWidthRight: 'sidepanelSidebarExpandedWidthRight',
         toggleRatio: 'sidepanelSidebarToggleTopRatio',
@@ -273,16 +290,13 @@ function readPageBrightness(mode) {
         state: 'sidebarCollapseState',
         legacyCollapsed: 'sidebarCollapsed',
         manualOverride: 'sidebarManualOverride',
-        dockSide: 'sidebarDockSide',
         expandedWidthLeft: 'sidebarExpandedWidthLeft',
         expandedWidthRight: 'sidebarExpandedWidthRight',
         toggleRatio: 'sidebarToggleTopRatio',
         toggleMoved: 'sidebarToggleTopMoved'
       };
 
-    const floatingDockStorageKey = isSidePanelMode
-      ? 'sidepanelFloatingToolsDockV1'
-      : 'canvasFloatingToolsDockV1';
+    const dockKeys = getCanvasDockKeys(isSidePanelMode);
 
     const viewFromUrl = params.get('view');
     const viewFromStorage = readStorage('lastActiveView');
@@ -347,11 +361,8 @@ function readPageBrightness(mode) {
     }
 
     const headerState = normalizeHeaderState(readStorage(headerLayoutKeys.collapseState));
-    const defaultHeaderDock = isSidePanelMode ? 'bottom' : 'top';
-    const savedHeaderDockRaw = readStorage(headerLayoutKeys.dockSide);
-    const headerDock = (savedHeaderDockRaw == null)
-      ? defaultHeaderDock
-      : (normalizeHeaderDock(savedHeaderDockRaw) || defaultHeaderDock);
+    const dockDefaults = getCanvasDockDefaults(isSidePanelMode);
+    const headerDock = normalizeHeaderDock(readStorage(dockKeys.header)) || dockDefaults.header;
     if (headerState === 'compact') root.classList.add('layout-preload-header-compact');
     if (headerDock === 'bottom') root.classList.add('layout-preload-header-dock-bottom');
 
@@ -396,7 +407,8 @@ function readPageBrightness(mode) {
     })();
 
     const hasManualOverride = readStorage(sidebarLayoutKeys.manualOverride) === 'true';
-    const sidebarDock = normalizeSidebarDock(readStorage(sidebarLayoutKeys.dockSide));
+    const savedDock = String(readStorage(dockKeys.directory) || '').toLowerCase();
+    const sidebarDock = ['left', 'right'].includes(savedDock) ? savedDock : dockDefaults.directory;
     const hasStoredSidebarState = readStorage(sidebarLayoutKeys.state) != null
       || readStorage(sidebarLayoutKeys.legacyCollapsed) != null;
 
@@ -437,21 +449,9 @@ function readPageBrightness(mode) {
       root.style.setProperty('--content-area-right', '0px');
     }
 
-    try {
-      const dockRaw = readStorage(floatingDockStorageKey);
-      if (dockRaw) {
-        const parsed = JSON.parse(dockRaw);
-        if (parsed && parsed.edge) {
-          const edge = String(parsed.edge).toLowerCase();
-          if (['left', 'right', 'top', 'bottom'].includes(edge)) {
-            root.classList.add('preload-canvas-floating-dock-' + edge);
-            if (Number.isFinite(parsed.ratio)) {
-              root.style.setProperty('--preload-canvas-floating-dock-ratio', String(parsed.ratio));
-            }
-          }
-        }
-      }
-    } catch (_) { }
+    const floatingDock = readCanvasToolsDock(isSidePanelMode);
+    root.style.setProperty('--preload-canvas-floating-dock-ratio', String(floatingDock.ratio));
+    root.classList.add('preload-canvas-floating-dock-' + floatingDock.edge);
 
     document.addEventListener('DOMContentLoaded', () => {
       try {

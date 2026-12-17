@@ -4978,7 +4978,7 @@ body.canvas-popover-active .permanent-section-action-btn:hover::after,
     transition: none;
 }
 
-/* 缩放指示器 - 固定在画布左上角 */
+/* 可沿画布四边停靠的悬浮工具窗 */
 .canvas-zoom-indicator {
     position: absolute;
     top: 20px;
@@ -4991,7 +4991,7 @@ body.canvas-popover-active .permanent-section-action-btn:hover::after,
     z-index: 1000;
     font-size: 12px;
     min-width: max-content;
-    transition: background 0.2s ease, border-color 0.2s ease, box-shadow 0.22s ease, padding 0.22s ease;
+    transition: background 0.2s ease, border-color 0.2s ease, box-shadow 0.22s ease;
 }
 
 .canvas-floating-toggle-mini {
@@ -5782,17 +5782,6 @@ html[lang="en"] .canvas-zoom-indicator {
     flex: 0 0 var(--canvas-manual-icon-btn-width);
 }
 
-/* Side docks retain the original tool layout and rotate the complete surface. */
-.canvas-zoom-indicator:not(.floating-tools-collapsed)[data-dock-edge="right"] {
-    transform: rotate(90deg);
-    transform-origin: center;
-}
-
-.canvas-zoom-indicator:not(.floating-tools-collapsed)[data-dock-edge="left"] {
-    transform: rotate(-90deg);
-    transform-origin: center;
-}
-
 .canvas-floating-tools-toggle-btn {
     flex: 0 0 34px;
     width: 34px;
@@ -5879,6 +5868,74 @@ html[lang="en"] .canvas-zoom-indicator #zoomLocateBtn>span {
     border-radius: 999px;
     opacity: 0.58;
     pointer-events: none;
+}
+
+/* Docking measures the final button sizes immediately, including on return to a horizontal edge. */
+.canvas-zoom-indicator :is(.zoom-btn, .canvas-fullscreen-btn) {
+    transition-property: background-color, border-color, color, transform, box-shadow;
+}
+
+/* Side docks keep the two strips in their original positions without rotating the controls. */
+#canvasZoomIndicator:not(.floating-tools-collapsed):is([data-dock-edge="left"], [data-dock-edge="right"]) {
+    display: flex;
+    gap: 6px;
+    --tool-column: column;
+
+    &[data-dock-edge="right"] {
+        flex-direction: row-reverse;
+    }
+
+    &[data-dock-edge="left"] {
+        --tool-column: column-reverse;
+    }
+
+    & :is(.canvas-zoom-header, .canvas-zoom-controls) {
+        display: flex;
+        flex-direction: var(--tool-column);
+        gap: var(--canvas-manual-btn-gap);
+        margin: 0;
+        width: 30px;
+    }
+
+    & .canvas-zoom-meter {
+        display: contents;
+    }
+
+    & :is(.zoom-btn, .canvas-fullscreen-btn, .canvas-floating-tools-inline, .zoom-value) {
+        flex: none;
+        width: 100%;
+        min-width: 0;
+        height: 40px;
+        padding: 0;
+    }
+
+    & :is(#canvasFullscreenBtn, #canvasManageBtn, #zoomLocateBtn) {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        white-space: nowrap;
+        line-height: 1;
+    }
+
+    &:lang(zh) :is(#canvasFullscreenBtn, #canvasManageBtn, #zoomLocateBtn) {
+        writing-mode: vertical-rl;
+        text-orientation: upright;
+        letter-spacing: 2px;
+    }
+
+    & :is(#canvasFullscreenBtn, #canvasManageBtn) {
+        height: 44px;
+    }
+
+    & #zoomLocateText {
+        transform: none;
+    }
+
+    & .zoom-value {
+        font-size: 11px;
+        width: 40px;
+    }
+
 }
 
 .canvas-floating-tools-panel {

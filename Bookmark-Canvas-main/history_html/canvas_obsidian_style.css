@@ -2502,7 +2502,7 @@ body.canvas-scrollbar-dragging * {
 }
 
 
-/* 侧边栏管理弹窗样式 */
+/* 布局管理弹窗样式 */
 .sidepanel-settings-modal {
     width: 460px;
     max-width: 92vw;
@@ -2523,6 +2523,176 @@ html.side-panel-mode .sidepanel-settings-modal .modal-body {
     gap: 8px;
 }
 
+.sidepanel-settings-rows .appearance-section-divider {
+    margin: 4px 0;
+}
+
+.sidepanel-collapse-options {
+    display: inline-flex;
+    gap: 4px;
+}
+
+.sidepanel-layout {
+    width: 100%;
+    table-layout: fixed;
+    border-spacing: 0;
+    font-size: 12px;
+    line-height: 1.5;
+    color: var(--text-primary);
+}
+
+.sidepanel-layout :is(th, td) {
+    padding: 4px 2px;
+    text-align: center;
+    font-weight: 400;
+}
+
+.sidepanel-layout th:first-child {
+    width: 31%;
+    padding-left: 5px;
+    text-align: left;
+}
+
+.sidepanel-layout thead th {
+    color: var(--text-secondary);
+    font-weight: 600;
+}
+
+/* The two layout columns can be narrower than a standard Appearance field. */
+#canvasSidePanelSettingsModal .sidepanel-layout select {
+    box-sizing: border-box;
+    width: min(136px, 100%) !important;
+    min-width: 0 !important;
+    padding-inline: 4px !important;
+    text-align: center;
+    cursor: pointer;
+}
+
+@supports (appearance: base-select) {
+    .sidepanel-layout select,
+    .sidepanel-layout select::picker(select) {
+        appearance: base-select;
+    }
+
+    #canvasSidePanelSettingsModal .sidepanel-layout select {
+        height: auto !important;
+        min-height: 28px;
+        gap: 2px;
+        align-items: center;
+    }
+
+    /* Keep the arrow out of the centered label and preview. */
+    #canvasSidePanelSettingsModal .sidepanel-layout select:has(selectedcontent) {
+        position: relative;
+        justify-content: center;
+        padding-inline: 10px !important;
+    }
+
+    .sidepanel-layout select:has(selectedcontent)::picker-icon {
+        position: absolute;
+        inset-inline-end: 2px;
+    }
+
+    .sidepanel-layout select::picker-icon {
+        color: var(--text-secondary);
+        font-size: 10px;
+    }
+
+    .sidepanel-layout select::picker(select) {
+        width: max-content;
+        min-width: max(anchor-size(width), 132px);
+        padding: 4px;
+        border: 1px solid var(--border-color);
+        border-radius: 8px;
+        color: var(--text-primary);
+        background: var(--bg-primary);
+        box-shadow: 0 4px 16px rgba(0, 0, 0, .18);
+    }
+
+    .sidepanel-layout :is(selectedcontent, option) {
+        display: flex;
+        align-items: center;
+        gap: 5px;
+    }
+
+    .sidepanel-layout selectedcontent {
+        width: 100%;
+        min-width: 0;
+        gap: 4px;
+        justify-content: center;
+        white-space: normal;
+        line-height: 1.25;
+    }
+
+    .sidepanel-layout option {
+        padding: 6px 8px;
+        border-radius: 4px;
+        cursor: pointer;
+    }
+
+    .sidepanel-layout option:checked {
+        color: var(--accent-primary);
+        background: color-mix(in srgb, currentColor 10%, transparent);
+    }
+
+    .sidepanel-layout option:is(:hover, :focus-visible) {
+        background: var(--bg-hover);
+    }
+
+    .sidepanel-layout option .dock-preview {
+        margin-left: auto;
+    }
+
+    .sidepanel-layout [data-part="tools"] option:nth-of-type(3n+4) {
+        margin-top: 4px;
+        box-shadow: 0 -3px 0 -2px var(--border-color);
+    }
+
+    .sidepanel-layout .dock-preview {
+        flex: none;
+        width: 18px;
+        height: 15px;
+        box-sizing: border-box;
+        border: 1px solid currentColor;
+        border-radius: 3px;
+        padding: 1px;
+        background: linear-gradient(var(--accent-primary) 0 0) content-box no-repeat;
+        background-size: 4px 100%;
+    }
+
+    .dock-preview[data-edge="left"] { background-position: left var(--dock-offset, 50%); }
+    .dock-preview[data-edge="right"] { background-position: right var(--dock-offset, 50%); }
+    .dock-preview[data-edge="top"] { background-position: var(--dock-offset, 50%) top; }
+    .dock-preview[data-edge="bottom"] { background-position: var(--dock-offset, 50%) bottom; }
+
+    .dock-preview:is([data-edge="top"], [data-edge="bottom"]) {
+        background-size: 100% 4px;
+    }
+
+    .sidepanel-layout [data-part="tools"] .dock-preview {
+        background-size: 3px 6px;
+    }
+
+    .sidepanel-layout [data-part="tools"] .dock-preview:is([data-edge="top"], [data-edge="bottom"]) {
+        background-size: 7px 3px;
+    }
+}
+
+.sidepanel-defaults {
+    display: grid;
+    grid-template-columns: max-content 1fr;
+    gap: 6px 12px;
+    margin-top: 6px;
+}
+
+#canvasSidePanelSettingsModal .perf-help-popover {
+    box-sizing: border-box;
+    width: min(320px, calc(100vw - 32px));
+    max-height: calc(100vh - 32px);
+    overflow: auto;
+    transition-property: opacity, transform;
+}
+
 #canvasSidePanelSettingsModal .sidepanel-settings-rows > .appearance-row {
     margin: 0 !important;
 }
@@ -2536,26 +2706,28 @@ html.side-panel-mode .sidepanel-settings-modal .modal-body {
     display: none !important;
 }
 
-.sidepanel-settings-rows .sidepanel-position-value {
-    min-height: 24px;
-    height: auto;
-    max-width: 100%;
-}
-
-.sidepanel-position-value {
-    font-size: 12px;
-    font-weight: 600;
-    color: var(--text-primary);
+.sidepanel-row-content :is(.sidepanel-position-value, .sidepanel-settings-btn) {
     display: inline-flex;
     align-items: center;
     justify-content: center;
+    box-sizing: border-box;
+    font-family: inherit;
+    font-size: 12px;
+    font-weight: 600;
+    line-height: 16px;
+    text-align: center;
+}
+
+.sidepanel-position-value {
+    flex: 0 0 auto;
     min-width: 64px;
-    height: 24px;
+    max-width: 100%;
+    min-height: 24px;
+    color: var(--text-primary);
     padding: 0 10px;
     border: 1px solid var(--border-color);
     border-radius: 4px;
     background: var(--bg-secondary);
-    box-sizing: border-box;
 }
 
 .sidepanel-keyword-value {
@@ -2572,20 +2744,12 @@ html.side-panel-mode .sidepanel-settings-modal .modal-body {
     justify-content: flex-end;
 }
 
-.sidepanel-position-value {
-    flex: 0 0 auto;
-}
-
 .sidepanel-settings-btn {
     white-space: nowrap;
-}
-
-.sidepanel-settings-btn {
     height: 24px;
     padding: 0 10px;
     border-radius: 4px;
     font-size: 12px;
-    line-height: 24px;
     cursor: pointer;
     border: 1px solid var(--border-color);
     background: var(--bg-secondary);

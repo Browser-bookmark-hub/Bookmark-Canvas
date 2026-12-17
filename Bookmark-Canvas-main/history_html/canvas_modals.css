@@ -1480,7 +1480,7 @@ html[lang="en"] #canvasManageModal .canvas-manage-split-group.canvas-manage-hori
     border-color: var(--error) !important;
 }
 
-/* 侧边栏管理弹出层 */
+/* 布局管理弹出层 */
 .canvas-sidepanel-popover {
     position: fixed;
     background: var(--bg-primary);

@@ -1781,8 +1781,8 @@ const i18n = {
         'en': 'Show floating tools'
     },
     settingsSidePanelText: {
-        'zh_CN': '侧边栏管理',
-        'en': 'Side Panel'
+        'zh_CN': '布局管理',
+        'en': 'Layout Management'
     },
     settingsCanvasManageText: {
         'zh_CN': '画布管理',
@@ -2197,7 +2197,7 @@ const i18n = {
 <li><strong>双指滑动</strong>：拖动画布</li>
 </ul>
 <hr>
-<p><em>部分快捷键可在左上角「管理」中自定义</em></p>`,
+<p><em>部分快捷键可在悬浮工具窗的「管理」中自定义</em></p>`,
         'en': `<h2>Keyboard Shortcuts</h2>
 <h3>Ctrl Key Operations</h3>
 <ul>
@@ -2238,7 +2238,7 @@ const i18n = {
 <li><strong>Two-finger swipe</strong>: Drag canvas</li>
 </ul>
 <hr>
-<p><em>Some shortcuts can be customized in the "Manage" button at top-left</em></p>`
+<p><em>Customize shortcuts under "Manage" in the floating tools</em></p>`
     },
     canvasHelpPanelRelease: {
         'zh_CN': `<h2>画布基础</h2>
@@ -3479,6 +3479,28 @@ async function loadUserSettings() {
 }
 
 
+function updateCanvasFloatingToolLabels() {
+    const edge = document.getElementById('canvasZoomIndicator')?.dataset.dockEdge;
+    const compact = currentLang === 'en' && (edge === 'left' || edge === 'right');
+    const fullscreen = document.getElementById('canvasFullscreenBtn');
+    const exiting = fullscreen?.getAttribute('aria-pressed') === 'true';
+    const fullLabel = i18n[exiting ? 'canvasFullscreenExit' : 'canvasFullscreenEnter'][currentLang];
+
+    function setLabel(button, label, text, shortText, title) {
+        if (!button || !label) return;
+        label.textContent = compact ? shortText : text;
+        button.title = title;
+        button.setAttribute('aria-label', title);
+    }
+
+    setLabel(fullscreen, fullscreen, fullLabel, exiting ? 'Exit' : 'Full',
+        exiting && currentLang === 'en' ? 'Exit fullscreen' : fullLabel);
+    setLabel(document.getElementById('canvasManageBtn'), document.getElementById('canvasManageText'),
+        i18n.canvasManageText[currentLang], 'Mgr', i18n.canvasManageTitle[currentLang]);
+    setLabel(document.getElementById('zoomLocateBtn'), document.getElementById('zoomLocateText'),
+        i18n.zoomLocateText[currentLang], 'Loc', i18n.zoomLocateTitle[currentLang]);
+}
+
 function applyLanguage() {
     try {
         document.documentElement.lang = currentLang === 'zh_CN' ? 'zh' : 'en';
@@ -3551,14 +3573,6 @@ function applyLanguage() {
     if (zoomInBtn) zoomInBtn.title = i18n.zoomInTitle[currentLang];
     const zoomOutBtn = document.getElementById('zoomOutBtn');
     if (zoomOutBtn) zoomOutBtn.title = i18n.zoomOutTitle[currentLang];
-    const zoomLocateBtn = document.getElementById('zoomLocateBtn');
-    if (zoomLocateBtn) zoomLocateBtn.title = i18n.zoomLocateTitle[currentLang];
-    const zoomLocateText = document.getElementById('zoomLocateText');
-    if (zoomLocateText) zoomLocateText.textContent = i18n.zoomLocateText[currentLang];
-    const canvasManageText = document.getElementById('canvasManageText');
-    if (canvasManageText) canvasManageText.textContent = i18n.canvasManageText[currentLang];
-    const canvasManageBtn = document.getElementById('canvasManageBtn');
-    if (canvasManageBtn) canvasManageBtn.title = i18n.canvasManageTitle[currentLang];
     const canvasHelpBtn = document.getElementById('canvasHelpBtn');
     if (canvasHelpBtn) {
         canvasHelpBtn.title = i18n.canvasHelpBtnTitle[currentLang];
@@ -3864,13 +3878,10 @@ function applyLanguage() {
             || (window.CanvasModule && window.CanvasModule.CanvasState && window.CanvasModule.CanvasState.isFullscreen === true)
             || isEphemeralFullscreenMode
         );
-        const key = isFullscreen ? 'canvasFullscreenExit' : 'canvasFullscreenEnter';
-        const text = i18n[key] && i18n[key][currentLang] ? i18n[key][currentLang] : (key === 'canvasFullscreenExit' ? (currentLang === 'en' ? 'Exit' : '退出') : (currentLang === 'en' ? 'Fullscreen' : '全屏'));
-        fullscreenBtn.textContent = text;
-        fullscreenBtn.setAttribute('aria-label', text);
         fullscreenBtn.classList.toggle('fullscreen-active', Boolean(isFullscreen));
         fullscreenBtn.setAttribute('aria-pressed', isFullscreen ? 'true' : 'false');
     }
+    updateCanvasFloatingToolLabels();
 
     const permanentSectionTitle = document.getElementById('permanentSectionTitle');
     if (permanentSectionTitle) permanentSectionTitle.textContent = i18n.permanentSectionTitle[currentLang];
@@ -8369,7 +8380,6 @@ const CANVAS_FLOATING_TOOLS_MODE_KEY = 'canvasFloatingToolsMode';
 const HEADER_LAYOUT_STORAGE_KEYS = isSidePanelMode
     ? {
         collapseState: 'sidepanelHeaderCollapseState',
-        dockSide: 'sidepanelHeaderDockSide',
         compactLeftTop: 'sidepanelHeaderCompactToggleLeftTop',
         compactLeftBottom: 'sidepanelHeaderCompactToggleLeftBottom',
         compactLeftLegacy: 'sidepanelHeaderCompactToggleLeft',
@@ -8378,7 +8388,6 @@ const HEADER_LAYOUT_STORAGE_KEYS = isSidePanelMode
     }
     : {
         collapseState: 'headerCollapseState',
-        dockSide: 'headerDockSide',
         compactLeftTop: 'headerCompactToggleLeftTop',
         compactLeftBottom: 'headerCompactToggleLeftBottom',
         compactLeftLegacy: 'headerCompactToggleLeft',
@@ -8386,25 +8395,27 @@ const HEADER_LAYOUT_STORAGE_KEYS = isSidePanelMode
         compactLeftMovedBottom: 'headerCompactToggleLeftMovedBottom'
     };
 const HEADER_COLLAPSE_STATE_KEY = HEADER_LAYOUT_STORAGE_KEYS.collapseState;
-const HEADER_DOCK_SIDE_KEY = HEADER_LAYOUT_STORAGE_KEYS.dockSide;
+const CANVAS_DOCK_KEYS = getCanvasDockKeys(isSidePanelMode);
+const HEADER_DOCK_SIDE_KEY = CANVAS_DOCK_KEYS.header;
 const HEADER_COMPACT_LEFT_TOP_KEY = HEADER_LAYOUT_STORAGE_KEYS.compactLeftTop;
 const HEADER_COMPACT_LEFT_BOTTOM_KEY = HEADER_LAYOUT_STORAGE_KEYS.compactLeftBottom;
 const HEADER_COMPACT_LEFT_KEY = HEADER_LAYOUT_STORAGE_KEYS.compactLeftLegacy;
 const HEADER_COMPACT_LEFT_MOVED_TOP_KEY = HEADER_LAYOUT_STORAGE_KEYS.compactLeftMovedTop;
 const HEADER_COMPACT_LEFT_MOVED_BOTTOM_KEY = HEADER_LAYOUT_STORAGE_KEYS.compactLeftMovedBottom;
-const CANVAS_FLOATING_TOOLS_DOCK_KEY = isSidePanelMode
-    ? 'sidepanelFloatingToolsDockV1'
-    : 'canvasFloatingToolsDockV1';
+const CANVAS_FLOATING_TOOLS_DOCK_KEY = CANVAS_DOCK_KEYS.tools;
 const SIDE_PANEL_FLOATING_TOOLS_MODES = {
     NONE: 'none',
     HIDDEN: 'hidden',
     SHOWN: 'shown'
 };
-const CANVAS_FLOATING_DOCK_EDGES = ['left', 'right', 'top', 'bottom'];
+const CANVAS_DOCK_OPTIONS = {
+    directory: ['left', 'right'],
+    header: ['top', 'bottom'],
+    tools: ['left', 'right', 'top', 'bottom']
+};
 const CANVAS_FLOATING_EDGE_MARGIN_PX = 10;
 const CANVAS_FLOATING_EDGE_TRACK_INSET_PX = 120;
-const CANVAS_FLOATING_DEFAULT_DOCK_EDGE = 'top';
-const CANVAS_FLOATING_DEFAULT_DOCK_RATIO = 0;
+const CANVAS_DOCK_DEFAULTS = getCanvasDockDefaults(isSidePanelMode);
 const CANVAS_FLOATING_DRAG_ACTIVATE_THRESHOLD = 8;
 const CANVAS_FLOATING_HINT_HOLD_DELAY_MS = 160;
 const CANVAS_FLOATING_DRAG_SWITCH_THRESHOLD = 42;
@@ -8418,7 +8429,7 @@ let suppressCanvasFloatingToolsToggleClick = false;
 let canvasFloatingToolsResizeBound = false;
 
 let currentHeaderState = 'expanded';
-let currentHeaderDockSide = isSidePanelMode ? 'bottom' : 'top';
+let currentHeaderDockSide = CANVAS_DOCK_DEFAULTS.header;
 const LAYOUT_PRELOAD_CLASSES = [
     'layout-preload-active',
     'layout-preload-sidebar-mini',
@@ -8691,7 +8702,7 @@ function clampCanvasFloatingValue(value, min, max) {
 
 function normalizeCanvasFloatingDockEdge(edge) {
     const value = String(edge || '').toLowerCase();
-    return CANVAS_FLOATING_DOCK_EDGES.includes(value) ? value : 'top';
+    return CANVAS_DOCK_OPTIONS.tools.includes(value) ? value : CANVAS_DOCK_DEFAULTS.tools.edge;
 }
 
 function normalizeCanvasFloatingDockRatio(ratio) {
@@ -8700,37 +8711,46 @@ function normalizeCanvasFloatingDockRatio(ratio) {
     return clampCanvasFloatingValue(value, 0, 1);
 }
 
-function readCanvasFloatingToolsDockState() {
-    if (canvasFloatingToolsDockStateCache) {
-        return {
-            edge: canvasFloatingToolsDockStateCache.edge,
-            ratio: canvasFloatingToolsDockStateCache.ratio
-        };
-    }
-
-    let parsed = null;
+// Read the selected column from storage, even when it belongs to the other view.
+function readCanvasDockSetting(sidePanel, part) {
+    if (part === 'tools') return readCanvasToolsDock(sidePanel);
+    const key = getCanvasDockKeys(sidePanel)[part];
+    const options = CANVAS_DOCK_OPTIONS[part];
+    let saved;
     try {
-        const raw = localStorage.getItem(CANVAS_FLOATING_TOOLS_DOCK_KEY);
-        if (raw) {
-            parsed = JSON.parse(raw);
-        }
+        saved = localStorage.getItem(key);
     } catch (_) { }
-
-    const hasParsedRatio = parsed && Number.isFinite(Number(parsed.ratio));
-    const state = {
-        edge: normalizeCanvasFloatingDockEdge(parsed && parsed.edge),
-        ratio: hasParsedRatio
-            ? normalizeCanvasFloatingDockRatio(parsed && parsed.ratio)
-            : CANVAS_FLOATING_DEFAULT_DOCK_RATIO
-    };
-
-    if (!parsed || !parsed.edge) {
-        state.edge = CANVAS_FLOATING_DEFAULT_DOCK_EDGE;
-    }
-
-    canvasFloatingToolsDockStateCache = state;
-    return { edge: state.edge, ratio: state.ratio };
+    const value = String(saved || '').toLowerCase();
+    const edge = options.includes(value) ? value : getCanvasDockDefaults(sidePanel)[part];
+    return { edge };
 }
+
+function readCanvasFloatingToolsDockState() {
+    if (!canvasFloatingToolsDockStateCache) {
+        canvasFloatingToolsDockStateCache = readCanvasToolsDock(isSidePanelMode);
+    }
+    return { ...canvasFloatingToolsDockStateCache };
+}
+
+// A local write doesn't fire a storage event in its own document.
+const canvasDockHandlers = new Map();
+function setCanvasDockSetting(sidePanel, part, edge, ratio) {
+    if (!CANVAS_DOCK_OPTIONS[part]?.includes(edge)) return false;
+    const key = getCanvasDockKeys(sidePanel)[part];
+    const saved = part === 'tools'
+        ? __saveLocalStorageJSON(key, { edge, ratio: normalizeCanvasFloatingDockRatio(ratio) })
+        : __saveLocalStorageRaw(key, edge);
+    if (saved) canvasDockHandlers.get(key)?.();
+    return saved;
+}
+
+window.addEventListener('storage', event => {
+    canvasDockHandlers.get(event.key)?.();
+});
+canvasDockHandlers.set(CANVAS_FLOATING_TOOLS_DOCK_KEY, () => {
+    canvasFloatingToolsDockStateCache = null;
+    updateSidePanelFloatingToolsDisplay();
+});
 
 function writeCanvasFloatingToolsDockState(state) {
     const normalized = {
@@ -8935,6 +8955,12 @@ function applyCanvasFloatingToolsDockState(state, options = {}) {
     }
 
     const mode = normalizeSidePanelFloatingToolsMode(options.mode || getSidePanelFloatingToolsMode());
+    // Apply the dock layout before measuring its width and height.
+    const edge = normalizeCanvasFloatingDockEdge(state && state.edge);
+    if (zoomIndicator.dataset.dockEdge !== edge) {
+        zoomIndicator.dataset.dockEdge = edge;
+        updateCanvasFloatingToolLabels();
+    }
     const position = resolveCanvasFloatingIndicatorPosition(state, { mode });
     const normalized = {
         edge: normalizeCanvasFloatingDockEdge(position ? position.edge : (state && state.edge)),
@@ -8944,26 +8970,7 @@ function applyCanvasFloatingToolsDockState(state, options = {}) {
     if (position) {
         zoomIndicator.style.left = `${position.left}px`;
         zoomIndicator.style.top = `${position.top}px`;
-
-        // A side-docked expanded tool window is rotated. Align its rendered
-        // outer rectangle, rather than its unrotated layout box, to the dock.
-        if (mode === SIDE_PANEL_FLOATING_TOOLS_MODES.SHOWN
-            && (position.edge === 'left' || position.edge === 'right')) {
-            const workspaceRect = getCanvasFloatingToolsWorkspaceRect();
-            const renderedRect = zoomIndicator.getBoundingClientRect();
-            if (workspaceRect && renderedRect) {
-                const desiredLeft = workspaceRect.left + position.left;
-                const desiredTop = workspaceRect.top + position.top;
-                const deltaX = desiredLeft - renderedRect.left;
-                const deltaY = desiredTop - renderedRect.top;
-                if (Number.isFinite(deltaX) && Number.isFinite(deltaY)) {
-                    zoomIndicator.style.left = `${position.left + deltaX}px`;
-                    zoomIndicator.style.top = `${position.top + deltaY}px`;
-                }
-            }
-        }
     }
-    zoomIndicator.dataset.dockEdge = normalized.edge;
     if (typeof window.repositionSettingsAnchoredModals === 'function') {
         window.requestAnimationFrame(() => window.repositionSettingsAnchoredModals());
     }
@@ -9427,10 +9434,12 @@ function bindCanvasFloatingToolsGlobalDragEvents() {
 function bindCanvasFloatingToolsResizeHandler() {
     if (canvasFloatingToolsResizeBound) return;
     canvasFloatingToolsResizeBound = true;
-    window.addEventListener('resize', () => {
+    const reposition = () => {
         if (currentView !== 'canvas') return;
         applyCanvasFloatingToolsDockState(readCanvasFloatingToolsDockState(), { persist: false });
-    });
+    };
+    window.addEventListener('resize', reposition);
+    window.addEventListener('bcs:language-changed', reposition);
 }
 
 function updateSidePanelFloatingToolsDisplay() {
@@ -9443,7 +9452,7 @@ function updateSidePanelFloatingToolsDisplay() {
 
     if (zoomIndicator) {
         const shouldShowMain = inCanvasView && mode !== SIDE_PANEL_FLOATING_TOOLS_MODES.NONE;
-        zoomIndicator.style.display = shouldShowMain ? 'block' : 'none';
+        zoomIndicator.style.display = shouldShowMain ? '' : 'none';
         zoomIndicator.classList.toggle('floating-tools-collapsed', mode === SIDE_PANEL_FLOATING_TOOLS_MODES.HIDDEN);
         zoomIndicator.dataset.floatingMode = mode;
     }
@@ -9494,7 +9503,6 @@ function initSidebarToggle() {
             state: 'sidepanelSidebarCollapseState',
             manual: 'sidepanelSidebarManualOverride',
             legacyCollapsed: 'sidepanelSidebarCollapsed',
-            position: 'sidepanelSidebarDockSide',
             widthLeft: 'sidepanelSidebarExpandedWidthLeft',
             widthRight: 'sidepanelSidebarExpandedWidthRight',
             toggleRatio: 'sidepanelSidebarToggleTopRatio',
@@ -9504,7 +9512,6 @@ function initSidebarToggle() {
             state: 'sidebarCollapseState',
             manual: 'sidebarManualOverride',
             legacyCollapsed: 'sidebarCollapsed',
-            position: 'sidebarDockSide',
             widthLeft: 'sidebarExpandedWidthLeft',
             widthRight: 'sidebarExpandedWidthRight',
             toggleRatio: 'sidebarToggleTopRatio',
@@ -9513,13 +9520,13 @@ function initSidebarToggle() {
     const SIDEBAR_STATE_KEY = SIDEBAR_STORAGE_KEYS.state;
     const SIDEBAR_MANUAL_KEY = SIDEBAR_STORAGE_KEYS.manual;
     const LEGACY_COLLAPSED_KEY = SIDEBAR_STORAGE_KEYS.legacyCollapsed;
-    const SIDEBAR_POSITION_KEY = SIDEBAR_STORAGE_KEYS.position;
+    const SIDEBAR_POSITION_KEY = CANVAS_DOCK_KEYS.directory;
     const SIDEBAR_WIDTH_LEFT_KEY = SIDEBAR_STORAGE_KEYS.widthLeft;
     const SIDEBAR_WIDTH_RIGHT_KEY = SIDEBAR_STORAGE_KEYS.widthRight;
     const SIDEBAR_TOGGLE_TOP_RATIO_KEY = SIDEBAR_STORAGE_KEYS.toggleRatio;
     const SIDEBAR_TOGGLE_TOP_MOVED_KEY = SIDEBAR_STORAGE_KEYS.toggleMoved;
     const SIDEBAR_STATES = ['expanded', 'mini', 'compact'];
-    const SIDEBAR_POSITIONS = ['left', 'right'];
+    const SIDEBAR_POSITIONS = CANVAS_DOCK_OPTIONS.directory;
     const AUTO_COLLAPSE_WIDTH_DEFAULT = 600;
     const AUTO_COLLAPSE_WIDTH_MIN = 320;
     const AUTO_COLLAPSE_WIDTH_MAX = 2000;
@@ -9695,7 +9702,7 @@ function initSidebarToggle() {
 
     function normalizeSidebarPosition(raw) {
         const value = String(raw || '').toLowerCase();
-        return SIDEBAR_POSITIONS.includes(value) ? value : null;
+        return SIDEBAR_POSITIONS.includes(value) ? value : CANVAS_DOCK_DEFAULTS.directory;
     }
 
     function normalizeSidebarWidth(raw) {
@@ -9719,7 +9726,7 @@ function initSidebarToggle() {
         left: normalizeSidebarWidth(readStorage(SIDEBAR_WIDTH_LEFT_KEY)) || defaultExpandedWidth,
         right: normalizeSidebarWidth(readStorage(SIDEBAR_WIDTH_RIGHT_KEY)) || defaultExpandedWidth
     };
-    let sidebarPosition = normalizeSidebarPosition(readStorage(SIDEBAR_POSITION_KEY)) || 'left';
+    let sidebarPosition = normalizeSidebarPosition(readStorage(SIDEBAR_POSITION_KEY));
     const hasStoredSidebarState = readStorage(SIDEBAR_STATE_KEY) != null
         || readStorage(LEGACY_COLLAPSED_KEY) != null;
     const storedToggleTopRatio = normalizeToggleRatio(readStorage(SIDEBAR_TOGGLE_TOP_RATIO_KEY));
@@ -9733,13 +9740,13 @@ function initSidebarToggle() {
     }
 
     function getExpandedWidth(position) {
-        const safePosition = normalizeSidebarPosition(position) || 'left';
+        const safePosition = normalizeSidebarPosition(position);
         const width = expandedWidthBySide[safePosition];
         return normalizeSidebarWidth(width) || defaultExpandedWidth;
     }
 
     function setExpandedWidth(position, width, options = {}) {
-        const safePosition = normalizeSidebarPosition(position) || 'left';
+        const safePosition = normalizeSidebarPosition(position);
         const safeWidth = normalizeSidebarWidth(width) || defaultExpandedWidth;
         expandedWidthBySide[safePosition] = safeWidth;
         if (options && options.persist !== false) {
@@ -10264,7 +10271,7 @@ function initSidebarToggle() {
     }
 
     function applySidebarPosition(position, options = {}) {
-        const nextPosition = normalizeSidebarPosition(position) || 'left';
+        const nextPosition = normalizeSidebarPosition(position);
         const sideChanged = nextPosition !== sidebarPosition;
         stabilizeCanvasLayoutSafe({ syncBounds: false });
 
@@ -10465,6 +10472,9 @@ function initSidebarToggle() {
         }
     }
 
+    canvasDockHandlers.set(SIDEBAR_POSITION_KEY, () => {
+        applySidebarPosition(readStorage(SIDEBAR_POSITION_KEY), { persist: false });
+    });
     applySidebarPosition(sidebarPosition, { persist: false, refresh: false });
     setToggleTopRatio(toggleTopRatio, { persist: false });
 
@@ -10822,8 +10832,8 @@ function initHeaderToggle() {
     if (!header || !toggleBtn) return;
 
     const HEADER_STATES = ['expanded', 'compact'];
-    const HEADER_DOCK_SIDES = ['top', 'bottom'];
-    const DEFAULT_HEADER_DOCK_SIDE = isSidePanelMode ? 'bottom' : 'top';
+    const HEADER_DOCK_SIDES = CANVAS_DOCK_OPTIONS.header;
+    const DEFAULT_HEADER_DOCK_SIDE = CANVAS_DOCK_DEFAULTS.header;
     const TOGGLE_DRAG_ACTIVATE_THRESHOLD = 10;
     const TOGGLE_HINT_HOLD_DELAY_MS = 160;
     const TOGGLE_DRAG_DIRECTION_THRESHOLD = 8;
@@ -11359,6 +11369,9 @@ function initHeaderToggle() {
     }
 
     ensureToggleHints();
+    canvasDockHandlers.set(HEADER_DOCK_SIDE_KEY, () => {
+        applyHeaderDockSide(readStorage(HEADER_DOCK_SIDE_KEY), { persist: false });
+    });
     applyHeaderDockSide(savedDock, { persist: false });
     applyHeaderState(savedState, { persist: false, bootstrap: true });
     setCompactToggleLeft(compactLeft, { persist: false });

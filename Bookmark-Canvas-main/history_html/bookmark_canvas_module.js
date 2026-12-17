@@ -828,7 +828,7 @@ function __showCanvasSidePanelPopover(anchorEl) {
 
     const lang = typeof currentLang !== 'undefined' ? currentLang : 'zh';
     const isEn = lang === 'en' || lang === 'en_US' || lang === 'en-GB' || String(lang).toLowerCase().startsWith('en');
-    const title = isEn ? 'Side panel settings' : '侧边栏管理';
+    const title = isEn ? 'Layout Management' : '布局管理';
     const positionLabel = isEn ? 'Side panel position' : '侧边栏位置';
     const detectingText = isEn ? 'Detecting...' : '检测中...';
     const unknownText = isEn ? 'Unknown (open settings)' : '未知（打开设置查看）';
@@ -4204,8 +4204,8 @@ _Tip: This card can be freely edited or deleted_
 
     // 中文版：快捷操作（Markdown-first）
     const shortcutGuideMarkdown_zh = `## 快捷操作
-- **点击左上角悬浮工具窗的「<span style="color: #66bbff">定位</span>」按钮**：直接定位永久栏目
-- **点击右下角的按钮「<span style="color: #66bbff">HTML 页面</span>」**：打开/定位标签页(\`Ctrl+Shift+Space (Mac: Command+Shift+Space)\`)
+- **点击悬浮工具窗的「<span style="color: #66bbff">定位</span>」按钮**：直接定位永久栏目
+- **点击标题栏的按钮「<span style="color: #66bbff">HTML 页面</span>」**：打开/定位标签页(\`Ctrl+Shift+Space (Mac: Command+Shift+Space)\`)
 
 ---
 
@@ -4279,13 +4279,13 @@ _Tip: This card can be freely edited or deleted_
 
 ---
 
-_部分快捷键可在左上角「管理」中自定义_
+_部分快捷键可在悬浮工具窗的「管理」中自定义_
 `;
 
     // 英文版：快捷操作（Markdown-first）
     const shortcutGuideMarkdown_en = `## Quick Actions
-- **Click the 「<span style="color: #66bbff">Locate</span>」 button in the top-left floating tool window**: Directly locate the permanent column
-- **Click the 「<span style="color: #66bbff">HTML Page</span>」 button at bottom-right**: Open/locate the tab (\`Ctrl+Shift+Space (Mac: Command+Shift+Space)\`)
+- **Click the 「<span style="color: #66bbff">Locate</span>」 button in the floating tool window**: Directly locate the permanent column
+- **Click the 「<span style="color: #66bbff">HTML Page</span>」 button in the title bar**: Open/locate the tab (\`Ctrl+Shift+Space (Mac: Command+Shift+Space)\`)
 
 ---
 
@@ -4359,7 +4359,7 @@ _部分快捷键可在左上角「管理」中自定义_
 
 ---
 
-_Some shortcuts can be customized in the "Manage" button at top-left_
+_Customize shortcuts under "Manage" in the floating tools_
 `;
 
     const bookmarkGuideHtml_zh = `<h2>画布基础</h2>
@@ -4454,8 +4454,8 @@ _Some shortcuts can be customized in the "Manage" button at top-left_
 
     const shortcutGuideHtml_zh = `<h2>快捷操作</h2>
 <ul>
-<li><strong>点击左上角悬浮工具窗的「<span style="color: #66bbff">定位</span>」按钮</strong>：直接定位永久栏目</li>
-<li><strong>点击右下角的按钮「<span style="color: #66bbff">HTML 页面</span>」</strong>：打开/定位标签页(<code>Ctrl+Shift+Space (Mac: Command+Shift+Space)</code>)</li>
+<li><strong>点击悬浮工具窗的「<span style="color: #66bbff">定位</span>」按钮</strong>：直接定位永久栏目</li>
+<li><strong>点击标题栏的按钮「<span style="color: #66bbff">HTML 页面</span>」</strong>：打开/定位标签页(<code>Ctrl+Shift+Space (Mac: Command+Shift+Space)</code>)</li>
 </ul>
 
 <hr>
@@ -4527,13 +4527,13 @@ _Some shortcuts can be customized in the "Manage" button at top-left_
 <li><strong>常用操作</strong>：全屏、定位、置顶、颜色、重命名、删除、复制源码、导出当前</li>
 </ul>
 <hr>
-<p><em>部分快捷键可在左上角「管理」中自定义</em></p>
+<p><em>部分快捷键可在悬浮工具窗的「管理」中自定义</em></p>
 `;
 
     const shortcutGuideHtml_en = `<h2>Quick Actions</h2>
 <ul>
-<li><strong>Click the 「<span style="color: #66bbff">Locate</span>」 button in the top-left floating tool window</strong>: Directly locate the permanent column</li>
-<li><strong>Click the 「<span style="color: #66bbff">HTML Page</span>」 button at bottom-right</strong>: Open/locate the tab (<code>Ctrl+Shift+Space (Mac: Command+Shift+Space)</code>)</li>
+<li><strong>Click the 「<span style="color: #66bbff">Locate</span>」 button in the floating tool window</strong>: Directly locate the permanent column</li>
+<li><strong>Click the 「<span style="color: #66bbff">HTML Page</span>」 button in the title bar</strong>: Open/locate the tab (<code>Ctrl+Shift+Space (Mac: Command+Shift+Space)</code>)</li>
 </ul>
 
 <hr>
@@ -4605,7 +4605,7 @@ _Some shortcuts can be customized in the "Manage" button at top-left_
 <li><strong>Common actions</strong>: Fullscreen, locate, pin, color, rename, delete, copy source, export current</li>
 </ul>
 <hr>
-<p><em>Some shortcuts can be customized in the &quot;Manage&quot; button at top-left</em></p>
+<p><em>Customize shortcuts under &quot;Manage&quot; in the floating tools</em></p>
 `;
 
     const batchFeatureHtml_zh = `<h2>特色功能</h2>
@@ -46999,9 +46999,6 @@ function updateFullscreenButtonState() {
     const btn = document.getElementById('canvasFullscreenBtn');
     if (!btn) return;
 
-    const lang = getCanvasLanguage();
-    const enterLabel = getFullscreenLabel('canvasFullscreenEnter', lang);
-    const exitLabel = getFullscreenLabel('canvasFullscreenExit', lang);
     let isFullscreen = false;
     if (__isEphemeralFullscreenMode()) {
         isFullscreen = true;
@@ -47013,11 +47010,9 @@ function updateFullscreenButtonState() {
     }
 
     CanvasState.isFullscreen = isFullscreen;
-    const text = isFullscreen ? exitLabel : enterLabel;
-    btn.textContent = text;
-    btn.setAttribute('aria-label', text);
     btn.setAttribute('aria-pressed', isFullscreen ? 'true' : 'false');
     btn.classList.toggle('fullscreen-active', isFullscreen);
+    updateCanvasFloatingToolLabels();
 }
 
 function getCanvasLanguage() {
@@ -51472,7 +51467,7 @@ function createCanvasAppearanceSettingsModal() {
                         </div>
                         <div class="appearance-row">
                             <div class="appearance-row-label appearance-row-label-inline">
-                                <span>${isEn ? 'Directory collapse mode' : '目录栏折叠方式'}</span>
+                                <span>${isEn ? 'Directory / Anchors collapse mode' : '目录/锚点栏折叠方式'}</span>
                                 <button class="perf-help-btn" id="otherSidebarCollapseModeHelpBtn" title="${isEn ? 'View help' : '查看说明'}">
                                     <i class="fas fa-question-circle"></i>
                                 </button>
@@ -51641,8 +51636,8 @@ function createCanvasAppearanceSettingsModal() {
         <div class="perf-help-popover" id="otherSidebarCollapseModeHelpPopover">
             <div class="perf-help-popover-content">
                 ${isEn
-            ? '<b>Auto</b>: directory panel expands/collapses by the auto width threshold.<br><b>Manual takeover</b>: once you click the directory toggle (expand/collapse) in HTML page or side panel, it switches to Manual immediately.<br><b>Reset</b>: click <b>Auto</b> here to return to automatic mode.<br><b>Sync</b>: this setting is synchronized in both places.'
-            : '<b>自动</b>：目录栏会按“自动折叠阈值”自动展开/收起。<br><b>手动接管</b>：只要你在 HTML 页面或侧边栏手动点击目录栏开关（展开/收起），就会立即切到手动。<br><b>回正</b>：在这里点击<b>自动</b>按钮即可恢复自动模式。<br><b>同步</b>：侧边栏与html页面的这个开关是同步的。'}
+            ? 'At or below the width limit, Directory / Anchors shrinks to icons in the side panel and hides in a tab. Using the toggle switches to <b>Manual</b>. Select <b>Auto</b> to resume. Each view saves its own setting.'
+            : '宽度小于或等于阈值时，侧边栏中的目录/锚点栏缩为窄边，标签页中的会完全收起。点击展开或收起按钮后切换为<b>手动</b>，选回<b>自动</b>即可恢复。两处分别保存。'}
             </div>
         </div>
         <div class="perf-help-popover" id="otherTempColorUnlockHelpPopover">
@@ -52364,7 +52359,7 @@ function createCanvasAppearanceSettingsModal() {
 // =================================================================================
 
 // =============================================================================
-// 侧边栏管理面板 (Side Panel Settings)
+// 布局管理面板 (Layout Management)
 // =============================================================================
 
 function openCanvasSidePanelSettingsModal() {
@@ -52431,16 +52426,60 @@ function createCanvasSidePanelSettingsModal() {
 
     const lang = typeof currentLang !== 'undefined' ? currentLang : 'zh_CN';
     const isEn = lang === 'en' || lang === 'en_US' || lang === 'en-GB' || String(lang).toLowerCase().startsWith('en');
-    const title = isEn ? 'Side Panel' : '侧边栏管理';
+    const title = isEn ? 'Layout Management' : '布局管理';
     const positionLabel = isEn ? 'Side panel position' : '侧边栏位置';
     const shortcutLabel = isEn ? 'Side panel shortcut' : '侧边栏快捷键';
-    const directoryCollapseLabel = isEn ? 'Directory collapse mode' : '目录栏折叠方式';
+    const directoryCollapseLabel = isEn ? 'Directory / Anchors collapse mode' : '目录/锚点栏折叠方式';
     const manualText = isEn ? 'Manual' : '手动';
     const autoText = isEn ? 'Auto' : '自动';
-    const autoWidthLabel = isEn ? 'Auto collapse width (px)' : '自动折叠阈值（px）';
+    const autoWidthLabel = isEn ? 'Auto collapse width' : '自动折叠阈值';
     const detectingText = isEn ? 'Detecting...' : '检测中...';
     const openSettingsText = isEn ? 'Browser settings' : '浏览器设置';
     const openShortcutSettingsText = isEn ? 'Shortcut settings' : '快捷键设置';
+    const panelDefaults = getCanvasDockDefaults(true);
+    const tabDefaults = getCanvasDockDefaults(false);
+    const dockLabels = isEn
+        ? { left: 'Left', right: 'Right', top: 'Top', bottom: 'Bottom' }
+        : { left: '左侧', right: '右侧', top: '顶部', bottom: '底部' };
+    const columns = [isEn ? 'Side panel' : '侧边栏', isEn ? 'Tab' : '标签页'];
+    const layoutRows = [
+        ['header', isEn ? 'Title bar' : '标题栏'],
+        ['directory', isEn ? 'Directory / Anchors' : '目录/锚点栏'],
+        ['tools', isEn ? 'Floating tools' : '悬浮工具窗']
+    ];
+    const richDockSelect = CSS.supports('appearance', 'base-select') && 'HTMLSelectedContentElement' in window;
+    const dockArrows = { left: '←', right: '→', top: '↑', bottom: '↓' };
+    const toolStops = [0, 0.5, 1];
+    const verticalStops = isEn ? ['Top', 'Center', 'Bottom'] : ['靠上', '居中', '靠下'];
+    const horizontalStops = isEn ? ['Left', 'Center', 'Right'] : ['靠左', '居中', '靠右'];
+    const isVerticalEdge = edge => edge === 'left' || edge === 'right';
+    function dockLabel(edge, ratio) {
+        if (ratio == null) return dockLabels[edge];
+        const stops = isVerticalEdge(edge) ? verticalStops : horizontalStops;
+        const position = stops[toolStops.indexOf(ratio)] || Math.round(ratio * 100) + '%';
+        return dockLabels[edge] + (isEn ? ' · ' : '') + position;
+    }
+    function dockOption(edge, ratio) {
+        const label = dockLabel(edge, ratio);
+        const value = ratio == null ? edge : `${edge}:${ratio}`;
+        if (!richDockSelect) return `<option value="${value}">${label} ${dockArrows[edge]}</option>`;
+        const offset = ratio == null ? '' : `style="--dock-offset: ${ratio * 100}%"`;
+        return `<option value="${value}">
+            <span class="dock-label">${label}</span>
+            <span aria-hidden="true" class="dock-preview" data-edge="${edge}" ${offset}></span>
+        </option>`;
+    }
+    function dockOptions(part) {
+        return CANVAS_DOCK_OPTIONS[part].map(edge => part === 'tools'
+            ? toolStops.map(ratio => dockOption(edge, ratio)).join('')
+            : dockOption(edge)).join('');
+    }
+    const defaultSummary = defaults => layoutRows.map(([key, label]) => {
+        const position = key === 'tools'
+            ? dockLabel(defaults.tools.edge, defaults.tools.ratio)
+            : dockLabel(defaults[key]);
+        return isEn ? label + ' · ' + position : label + '在' + position;
+    }).join(isEn ? '<br>' : '，');
     modal.innerHTML = `
         <div class="modal-content sidepanel-settings-modal">
             <div class="modal-header">
@@ -52469,6 +52508,7 @@ function createCanvasSidePanelSettingsModal() {
                             <button class="sidepanel-settings-btn" id="canvasSidePanelShortcutOpenSettingsBtnMain" type="button">${openShortcutSettingsText}</button>
                         </div>
                     </div>
+                    <div class="appearance-section-divider"></div>
                     <div class="appearance-row">
                         <div class="appearance-row-label appearance-row-label-inline">
                             <span>${directoryCollapseLabel}</span>
@@ -52477,7 +52517,7 @@ function createCanvasSidePanelSettingsModal() {
                             </button>
                         </div>
                         <div class="appearance-row-content">
-                            <div class="appearance-mode-toggle" id="sidePanelSidebarCollapseModeGroup">
+                            <div class="sidepanel-collapse-options" id="sidePanelSidebarCollapseModeGroup">
                                 <label class="appearance-radio">
                                     <input type="radio" name="sidepanel-sidebar-collapse-mode" value="manual">
                                     <span>${manualText}</span>
@@ -52487,13 +52527,57 @@ function createCanvasSidePanelSettingsModal() {
                                     <span>${autoText}</span>
                                 </label>
                             </div>
-                            <div class="appearance-size-inputs" id="sidePanelSidebarAutoCollapseInputs">
-                                <label class="appearance-inline-input" for="sidePanelSidebarAutoCollapseWidth">
-                                    <span>${autoWidthLabel}</span>
-                                    <input type="number" id="sidePanelSidebarAutoCollapseWidth" min="320" max="2000" step="10">
-                                </label>
-                            </div>
                         </div>
+                    </div>
+                    <div class="appearance-row" id="sidePanelSidebarAutoCollapseInputs">
+                        <label class="appearance-row-label" for="sidePanelSidebarAutoCollapseWidth">${autoWidthLabel}</label>
+                        <div class="appearance-size-inputs">
+                            <input type="number" id="sidePanelSidebarAutoCollapseWidth" min="320" max="2000" step="10">
+                            <span>px</span>
+                        </div>
+                    </div>
+                    <div class="appearance-section-divider"></div>
+                    <table class="sidepanel-layout">
+                        <thead>
+                            <tr>
+                                <th scope="col">
+                                    <span class="appearance-row-label appearance-row-label-inline">
+                                        ${isEn ? 'Layout' : '布局位置'}
+                                        <button class="perf-help-btn" id="sidePanelLayoutHelpBtn" type="button"
+                                            aria-controls="sidePanelLayoutHelpPopover" title="${isEn ? 'View help' : '查看说明'}">
+                                            <i class="fas fa-question-circle"></i>
+                                        </button>
+                                    </span>
+                                </th>
+                                ${columns.map(label => `<th scope="col">${label}</th>`).join('')}
+                            </tr>
+                        </thead>
+                        <tbody>
+                            ${layoutRows.map(([key, label]) => `
+                                <tr>
+                                    <th scope="row">${label}</th>
+                                    ${columns.map((column, index) => `
+                                        <td>
+                                            <select class="appearance-name-select" data-part="${key}" data-column="${index}"
+                                                aria-label="${column} · ${label}">
+                                                ${richDockSelect ? '<button type="button"><selectedcontent></selectedcontent></button>' : ''}
+                                                ${dockOptions(key)}
+                                            </select>
+                                        </td>
+                                    `).join('')}
+                                </tr>`).join('')}
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+            <div class="perf-help-popover" id="sidePanelLayoutHelpPopover">
+                <div class="perf-help-popover-content">
+                    ${isEn
+                        ? 'The side panel and tab save positions separately. For floating tools, choose an edge first, then a spot along it.<br>Drag the directory toggle sideways, the title bar arrow up or down, or the wrench to any edge.<br><br><b>Default positions</b>'
+                        : '侧边栏和标签页分别保存位置。悬浮工具窗的选项先标明停靠边，再标明沿边的位置。<br>也可以左右拖动目录/锚点栏开关，上下拖动标题栏箭头，或拖动扳手将工具窗停靠到任意一边。<br><br><b>默认位置</b>'}
+                    <div class="sidepanel-defaults">
+                        <b>${columns[0]}</b><span>${defaultSummary(panelDefaults)}</span>
+                        <b>${columns[1]}</b><span>${defaultSummary(tabDefaults)}</span>
                     </div>
                 </div>
             </div>
@@ -52507,8 +52591,8 @@ function createCanvasSidePanelSettingsModal() {
             <div class="perf-help-popover" id="sidePanelSidebarCollapseHelpPopover">
                 <div class="perf-help-popover-content">
                     ${isEn
-            ? '<b>Auto</b>: directory panel expands/collapses by the auto width threshold.<br><b>Manual takeover</b>: once you click the directory toggle (expand/collapse) in HTML page or side panel, it switches to Manual immediately.<br><b>Reset</b>: click <b>Auto</b> here to return to automatic mode.<br><b>Sync</b>: this setting is synchronized in both places.'
-            : '<b>自动</b>：目录栏会按“自动折叠阈值”自动展开/收起。<br><b>手动接管</b>：只要你在 HTML 页面或侧边栏手动点击目录栏开关（展开/收起），就会立即切到手动。<br><b>回正</b>：在这里点击<b>自动</b>按钮即可恢复自动模式。<br><b>同步</b>：侧边栏与html页面的这个开关是同步的。'}
+            ? 'At or below the width limit, Directory / Anchors shrinks to icons in the side panel and hides in a tab. Using the toggle switches to <b>Manual</b>. Select <b>Auto</b> to resume. Each view saves its own setting.'
+            : '宽度小于或等于阈值时，侧边栏中的目录/锚点栏缩为窄边，标签页中的会完全收起。点击展开或收起按钮后切换为<b>手动</b>，选回<b>自动</b>即可恢复。两处分别保存。'}
                 </div>
             </div>
         </div>
@@ -52551,6 +52635,44 @@ function createCanvasSidePanelSettingsModal() {
         });
     }
 
+    const dockSelects = modal.querySelectorAll('.sidepanel-layout select');
+    const dockKeys = new Set([...Object.values(getCanvasDockKeys(true)), ...Object.values(getCanvasDockKeys(false))]);
+    function refreshDockSelects() {
+        dockSelects.forEach(select => {
+            const { part, column } = select.dataset;
+            const { edge, ratio } = readCanvasDockSetting(column === '0', part);
+            if (part !== 'tools') {
+                select.value = edge;
+                return;
+            }
+            // Keep an exact drag position until the user chooses a preset.
+            const value = `${edge}:${ratio}`;
+            if (select.value === value) return;
+            select.querySelector('option[data-custom]')?.remove();
+            if (!toolStops.includes(ratio)) {
+                select.insertAdjacentHTML('beforeend', dockOption(edge, ratio));
+                select.lastElementChild.dataset.custom = 'true';
+            }
+            select.value = value;
+        });
+    }
+    dockSelects.forEach(select => {
+        select.addEventListener('change', () => {
+            const { part, column } = select.dataset;
+            const [edge, ratio] = select.value.split(':');
+            if (setCanvasDockSetting(column === '0', part, edge, ratio)) {
+                select.querySelector('option[data-custom]:not(:checked)')?.remove();
+            } else {
+                refreshDockSelects();
+            }
+        });
+    });
+    const onDockStorage = event => {
+        if (dockKeys.has(event.key)) refreshDockSelects();
+    };
+    window.addEventListener('storage', onDockStorage);
+    refreshDockSelects();
+
     const sidePanelCollapseModeRadios = modal.querySelectorAll('input[name="sidepanel-sidebar-collapse-mode"]');
     const sidePanelAutoWidthInput = modal.querySelector('#sidePanelSidebarAutoCollapseWidth');
     const sidePanelAutoInputs = modal.querySelector('#sidePanelSidebarAutoCollapseInputs');
@@ -52583,45 +52705,23 @@ function createCanvasSidePanelSettingsModal() {
         updateSidePanelAutoInputs();
     };
 
-    let sidePanelCollapseSaveTimer = null;
-    const scheduleSidePanelCollapseSave = () => {
-        if (sidePanelCollapseSaveTimer) {
-            clearTimeout(sidePanelCollapseSaveTimer);
-        }
-        sidePanelCollapseSaveTimer = setTimeout(() => {
-            sidePanelCollapseSaveTimer = null;
-            const mode = getSidePanelCollapseModeFromUI();
-            const widthRaw = sidePanelAutoWidthInput ? parseInt(sidePanelAutoWidthInput.value, 10) : 600;
-            const width = __clampNumber(widthRaw, 320, 2000, 600);
-            if (sidePanelAutoWidthInput) {
-                sidePanelAutoWidthInput.value = String(width);
-            }
-            setCanvasDirectoryCollapsePrefs(
-                { mode, width },
-                {
-                    forSidePanel: __isCanvasInSidePanelMode(),
-                    dispatch: true
-                }
-            );
-        }, 120);
+    const saveCollapsePrefs = () => {
+        const width = __clampNumber(parseInt(sidePanelAutoWidthInput.value, 10), 320, 2000, 600);
+        sidePanelAutoWidthInput.value = String(width);
+        setCanvasDirectoryCollapsePrefs(
+            { mode: getSidePanelCollapseModeFromUI(), width },
+            { forSidePanel: __isCanvasInSidePanelMode(), dispatch: true }
+        );
     };
 
-    sidePanelCollapseModeRadios.forEach((radio) => {
+    sidePanelCollapseModeRadios.forEach(radio => {
         radio.addEventListener('change', () => {
             updateSidePanelAutoInputs();
-            scheduleSidePanelCollapseSave();
+            saveCollapsePrefs();
         });
     });
-
-    if (sidePanelAutoWidthInput) {
-        const onWidthChange = () => {
-            const width = __clampNumber(parseInt(sidePanelAutoWidthInput.value, 10), 320, 2000, 600);
-            sidePanelAutoWidthInput.value = String(width);
-            scheduleSidePanelCollapseSave();
-        };
-        sidePanelAutoWidthInput.addEventListener('input', onWidthChange);
-        sidePanelAutoWidthInput.addEventListener('change', onWidthChange);
-    }
+    // Wait for the entire number before clamping, so typing "600" starts with "6".
+    sidePanelAutoWidthInput.addEventListener('change', saveCollapsePrefs);
 
     const onCanvasOtherSettingsUpdated = (event) => {
         const detail = event && event.detail;
@@ -52636,10 +52736,7 @@ function createCanvasSidePanelSettingsModal() {
         if (previousCleanup) {
             try { previousCleanup(); } catch (_) { }
         }
-        if (sidePanelCollapseSaveTimer) {
-            clearTimeout(sidePanelCollapseSaveTimer);
-            sidePanelCollapseSaveTimer = null;
-        }
+        window.removeEventListener('storage', onDockStorage);
         window.removeEventListener('canvas-other-settings-updated', onCanvasOtherSettingsUpdated);
     };
 
@@ -52651,8 +52748,10 @@ function createCanvasSidePanelSettingsModal() {
         if (!btn || !popover) return;
         modal.querySelectorAll('.perf-help-popover.show').forEach(p => p.classList.remove('show'));
         const rect = btn.getBoundingClientRect();
-        popover.style.top = (rect.bottom + 8) + 'px';
-        popover.style.left = rect.left + 'px';
+        const top = rect.bottom + 8 + popover.offsetHeight <= window.innerHeight - 8
+            ? rect.bottom + 8 : rect.top - popover.offsetHeight - 8;
+        popover.style.top = Math.max(8, top) + 'px';
+        popover.style.left = Math.max(8, Math.min(rect.left, window.innerWidth - popover.offsetWidth - 8)) + 'px';
         popover.classList.add('show');
     };
     const hidePopovers = () => {
@@ -52667,6 +52766,8 @@ function createCanvasSidePanelSettingsModal() {
         });
     };
     bindSidePanelHelpPopover(helpBtn, helpPopover);
+    bindSidePanelHelpPopover(modal.querySelector('#sidePanelLayoutHelpBtn'), modal.querySelector('#sidePanelLayoutHelpPopover'));
+    modal.querySelector('.modal-body').addEventListener('scroll', hidePopovers);
     bindSidePanelHelpPopover(sidePanelSidebarCollapseHelpBtn, sidePanelSidebarCollapseHelpPopover);
     modal.addEventListener('click', (e) => {
         if (!e || !e.target || typeof e.target.closest !== 'function') return;
