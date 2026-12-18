@@ -6492,7 +6492,7 @@ function getActiveTableExportDataColumns() {
             const title = def.title || field;
             return { field, title };
         })
-        .filter((c) => c.field && c.field !== 'index' && c.field !== 'actions');
+        .filter((c) => c.field && c.field !== 'index' && c.field !== 'actions' && c.field !== 'usageTrend');
     if (!rawCols.length) return [];
     return [{ field: 'itemType', title: isZh ? '类型' : 'Type' }, ...rawCols];
 }
@@ -9281,6 +9281,26 @@ function toggleGridGroupPopover(targetBtn, groupId) {
     }
 }
 
+function openSearchUsageTrend(item, trigger) {
+    const folder = item.nodeType === 'folder';
+    const domain = item.type === 'domain-group';
+    const lang = getCurrentLangSafe();
+    window.CanvasInfoMetrics.openTrends({
+        title: item.title || item.domain || (folder ? (lang === 'zh_CN' ? '未命名文件夹' : 'Unnamed folder') : item.url),
+        url: folder || domain ? '' : item.url,
+        lang,
+        getReturnTarget: () => trigger.closest('.search-result-item, .tabulator-row'),
+        // Domain rows retain nonmatches for expansion, but only matching URLs contribute to filtered totals.
+        loadDomain: domain ? () => item.targetItems.filter(child => item.statsMode !== 'matched' || child.matched) : null,
+        // Use the same scoped folder members as buildCanvasBookmarkGroupModel.
+        // The shared trend reader walks descendants and deduplicates URLs.
+        loadFolder: folder ? () => {
+            if (item.type !== 'bookmark-group' || !item.children?.length) return item.rawItem || item;
+            return { children: item.children.map(({ item: member }) => member.rawItem || member) };
+        } : null
+    }, trigger);
+}
+
 function getOrCreateGridDetailsBubble() {
     if (!gridDetailsBubbleEl || !document.body.contains(gridDetailsBubbleEl)) {
         let el = document.getElementById('searchGridDetailsBubble');
@@ -9340,6 +9360,15 @@ function getOrCreateGridDetailsBubble() {
 
             el.addEventListener('click', (e) => {
                 e.stopPropagation();
+
+                if (e.target.closest('.canvas-search-trend')) {
+                    const item = currentGridDetailsItem;
+                    const trigger = currentGridDetailsBtnTarget;
+                    hideGridDetailsBubble();
+                    trigger.focus({ preventScroll: true });
+                    openSearchUsageTrend(item, trigger);
+                    return;
+                }
 
                 const tagChip = e.target.closest('.search-result-tag-chip[data-tag-name]');
                 if (tagChip) {
@@ -9814,7 +9843,7 @@ function orderCanvasGridInfoFields(body, item) {
     const mode = domain ? `domain-${item.groupLevel === 'host' || (!item.groupLevel && searchUiState?.domainGrouping === 'host') ? 'host' : 'root'}` : 'bookmark';
     const defaults = domain
         ? ['index', 'domain', 'actions', 'count', mode === 'domain-host' ? 'rootDomain' : 'subdomainCount', 'dateAdded', 'lastVisitTime', 'visitCount', 'wakeCount', 'activeTime', 'path']
-        : ['index', 'title', 'locations', 'path', 'tags', 'note', 'url', 'visitCount', 'wakeCount', 'activeTime', 'lastVisitTime', 'dateAdded'];
+        : ['index', 'title', 'locations', 'path', 'tags', 'note', 'url', 'dateAdded', 'lastVisitTime', 'visitCount', 'wakeCount', 'activeTime'];
     const ordered = applyTabulatorColumnOrder(defaults.map(field => ({ field })), mode).map(column => column.field);
     const nodes = Array.from(body.querySelectorAll('[data-grid-info-field]'));
     nodes.sort((a, b) => {
@@ -10538,6 +10567,14 @@ function showGridItemDetailsBubble(targetBtn, itemId, itemIndex = -1) {
                 bodyEl.appendChild(section);
             }
             bodyEl.appendChild(metrics);
+            const trend = document.createElement('button');
+            trend.type = 'button';
+            trend.className = 'info-trend-btn canvas-search-trend';
+            trend.setAttribute('aria-haspopup', 'dialog');
+            trend.textContent = isZh ? '使用趋势' : 'Usage trends';
+            // The grid action stays above the fields regardless of the table layout.
+            bodyEl.prepend(trend);
+
             if (metricItem.type !== 'domain-group') {
                 const bookmarkUrl = String(metricItem.url || metricItem.header?.url || metricItem.rawItem?.url || rowData?.url || metricItem.targetItems?.find(child => child?.url)?.url || '').trim();
                 let urlRow = bodyEl.querySelector('.search-result-link-row');
@@ -10720,11 +10757,16 @@ function showGridItemDetailsBubble(targetBtn, itemId, itemIndex = -1) {
     bubble.classList.remove('visible', 'arrow-top', 'arrow-bottom');
     bubble.style.left = '-9999px';
     bubble.style.top = '-9999px';
+    if (bodyEl) bodyEl.scrollTop = 0;
 
     bubble._reposition = () => {
         if (!targetBtn.isConnected) return;
         bubble.classList.remove('arrow-top', 'arrow-bottom');
         const btnRect = targetBtn.getBoundingClientRect();
+        const spaceAbove = btnRect.top;
+        const spaceBelow = window.innerHeight - btnRect.bottom;
+        // Reserve the anchor gap (8px) and viewport margin (10px) on the roomier side.
+        bubble.style.maxHeight = `${Math.max(0, Math.max(spaceAbove, spaceBelow) - 18)}px`;
         const bubbleWidth = bubble.offsetWidth || 350;
         const bubbleHeight = bubble.offsetHeight || 180;
 
@@ -10736,11 +10778,9 @@ function showGridItemDetailsBubble(targetBtn, itemId, itemIndex = -1) {
             left = 12;
         }
 
-        const spaceAbove = btnRect.top;
-        const spaceBelow = window.innerHeight - btnRect.bottom;
         let top = 0;
 
-        if (spaceAbove >= bubbleHeight + 10 || spaceAbove > spaceBelow) {
+        if (spaceAbove >= bubbleHeight + 18 || spaceAbove > spaceBelow) {
             top = Math.max(10, Math.round(btnRect.top - bubbleHeight - 8));
             bubble.classList.add('arrow-bottom');
         } else {
@@ -11424,6 +11464,7 @@ function handleSearchResultsPanelMouseOut(e) {
  * 搜索面板外部点击处理
  */
 function handleSearchOutsideClick(e) {
+    if (e.target.closest?.('dialog.usage-trends')) return;
     let wasBubbleVisible = false;
     if (tempSectionBubbleEl && tempSectionBubbleEl.classList.contains('visible')) {
         const inBubbleOrBtn = e.target && e.target.closest && e.target.closest(
@@ -24322,6 +24363,7 @@ function applyTabulatorColumnOrder(cols, mode) {
         col.titleFormatter = () => {
             const heading = document.createElement('span');
             heading.className = 'canvas-search-period-heading';
+            if (col.headerHozAlign === 'center') heading.classList.add('is-centered');
             heading.title = col.title;
             const label = document.createElement('span');
             label.textContent = name;
@@ -24357,6 +24399,14 @@ function applyTabulatorColumnOrder(cols, mode) {
             }
         });
 
+        // Older saved layouts have no trend column. Keep all existing fields in place.
+        const beforeTrend = mode === 'domain-root' || mode === 'domain-host' ? 'actions' : 'path';
+        const anchorIndex = ordered.findIndex(col => col.field === beforeTrend);
+        if (anchorIndex >= 0 && colMap.has('usageTrend')) {
+            ordered.splice(anchorIndex + 1, 0, colMap.get('usageTrend'));
+            colMap.delete('usageTrend');
+        }
+
         // 将未在已保存顺序中的新字段或动态列，按原相对次序追加在末尾
         colMap.forEach(c => {
             ordered.push(c);
@@ -24372,10 +24422,12 @@ function applyTabulatorColumnOrder(cols, mode) {
     if (targetField) {
         const targetCol = orderedCols.find(c => c && c.field === targetField);
         if (targetCol) {
-            const colsWithoutTarget = orderedCols.filter(c => c !== targetCol);
+            const metricQuery = ['dateAdded', 'lastVisitTime', 'visitCount', 'wakeCount', 'activeTime'].includes(targetField);
+            const trend = metricQuery && orderedCols.find(c => c.field === 'usageTrend');
+            const colsWithoutTarget = orderedCols.filter(c => c !== targetCol && c !== trend);
             const titleIdx = colsWithoutTarget.findIndex(c => c && (c.field === 'title' || c.field === 'domain'));
             if (titleIdx >= 0) {
-                colsWithoutTarget.splice(titleIdx + 1, 0, targetCol);
+                colsWithoutTarget.splice(titleIdx + 1, 0, targetCol, ...(trend ? [trend] : []));
                 orderedCols = colsWithoutTarget;
             }
         }
@@ -26218,6 +26270,32 @@ function compareCanvasSearchFieldValues(itemA, itemB, field, dir = 'asc', rowA =
  * 获取 Tabulator 列配置
  */
 function getCanvasTabulatorColumns(isZh, mode = 'bookmark', tableData = []) {
+    const trendColumn = savedWidths => ({
+        title: isZh ? '趋势' : 'Trends',
+        field: 'usageTrend',
+        width: savedWidths.usageTrend || (isZh ? 56 : 72),
+        minWidth: 48,
+        hozAlign: 'center',
+        headerHozAlign: 'center',
+        headerSort: false,
+        formatter(cell) {
+            const row = cell.getData();
+            const item = row.rawItem || row;
+            if (!['bookmark-item', 'bookmark-group', 'domain-group'].includes(item.type)) return '';
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.className = 'canvas-search-trend';
+            button.title = isZh ? '使用趋势' : 'Usage trends';
+            button.setAttribute('aria-label', button.title + ' · ' + (item.title || item.url || ''));
+            button.addEventListener('click', event => {
+                if (isCanvasSearchSelectionModeActive()) return;
+                event.stopPropagation();
+                openSearchUsageTrend(item, button);
+            });
+            return button;
+        }
+    });
+
     const isDomainMode = mode === 'domain-root' || mode === 'domain-host' || (
         (searchUiState && searchUiState.activeMode === 'bookmark' && searchUiState.bookmarkTypeFilter === 'domain') ||
         (Array.isArray(tableData) && tableData.length > 0 && tableData[0] && (tableData[0].type === 'domain-group' || (tableData[0].rawItem && tableData[0].rawItem.type === 'domain-group')))
@@ -26468,6 +26546,7 @@ function getCanvasTabulatorColumns(isZh, mode = 'bookmark', tableData = []) {
                         }
                     }
                 },
+                trendColumn(savedWidths),
                 {
                     title: isZh ? "书签总数" : "Bookmarks",
                     field: "count",
@@ -26604,7 +26683,7 @@ function getCanvasTabulatorColumns(isZh, mode = 'bookmark', tableData = []) {
                     width: savedWidths['visitCount'] || 95,
                     minWidth: 80,
                     hozAlign: "center",
-                    headerHozAlign: "left",
+                    headerHozAlign: "center",
                     resizable: true,
                     headerSort: true,
                     headerSortTristate: true,
@@ -26700,6 +26779,7 @@ function getCanvasTabulatorColumns(isZh, mode = 'bookmark', tableData = []) {
                         }
                     }
                 },
+                trendColumn(savedWidths),
                 {
                     title: isZh ? "书签数量" : "Bookmarks",
                     field: "count",
@@ -26804,7 +26884,7 @@ function getCanvasTabulatorColumns(isZh, mode = 'bookmark', tableData = []) {
                     width: savedWidths['visitCount'] || 95,
                     minWidth: 80,
                     hozAlign: "center",
-                    headerHozAlign: "left",
+                    headerHozAlign: "center",
                     resizable: true,
                     headerSort: true,
                     headerSortTristate: true,
@@ -27388,6 +27468,7 @@ function getCanvasTabulatorColumns(isZh, mode = 'bookmark', tableData = []) {
                 }
             }
         },
+        trendColumn(savedWidths),
         {
             title: isZh ? "标签" : "Tags",
             field: "tags",
@@ -27661,56 +27742,6 @@ function getCanvasTabulatorColumns(isZh, mode = 'bookmark', tableData = []) {
             }
         },
         {
-            title: window.CanvasSearchFilters?.countLabel?.() || (isZh ? "访问次数" : "Visits"),
-            headerWordWrap: true,
-            field: "visitCount",
-            minWidth: 80,
-            width: savedWidths['visitCount'] || 95,
-            hozAlign: "center",
-            headerHozAlign: "left",
-            resizable: true,
-            headerSort: true,
-            headerSortTristate: true,
-            headerSortStartingDir: "desc",
-            sorter: "number",
-            formatter: (cell) => {
-                const val = formatCanvasSearchVisitCount(cell.getValue(), cell.getData().lastVisitTime);
-                if (val === '-') return '<span class="text-muted" style="opacity:0.4;">-</span>';
-                return `<div style="display:inline-flex; align-items:center; justify-content:center; width:100%; text-align:center;"><span class="canvas-table-date-text" style="font-size:11px; color:var(--text-secondary); font-family:var(--font-mono, monospace);">${val}</span></div>`;
-            }
-        },
-        {
-            title: window.CanvasSearchFilters?.dateLabel?.('visited', isZh ? "最近访问" : "Last Visited") || (isZh ? "最近访问" : "Last Visited"),
-            headerWordWrap: true,
-            field: "lastVisitTime",
-            minWidth: 165,
-            width: savedWidths['lastVisitTime'] || 185,
-            hozAlign: "left",
-            headerHozAlign: "left",
-            resizable: true,
-            headerSort: true,
-            headerSortTristate: true,
-            headerSortStartingDir: "desc",
-            sorter: (a, b, aRow, bRow, column, dir) => {
-                const numA = Number(a) || 0;
-                const numB = Number(b) || 0;
-                if (numA === numB) return 0;
-                if (!numA) return dir === "desc" ? -1 : 1;
-                if (!numB) return dir === "desc" ? 1 : -1;
-                return numA - numB;
-            },
-            formatter: (cell) => {
-                const d = cell.getData();
-                const timeText = d.lastVisitTimeText || '';
-                if (!timeText) return '<span class="text-muted" style="opacity:0.4;">-</span>';
-                const query = (typeof searchUiState !== 'undefined' && searchUiState && searchUiState.query) || '';
-                const highlightedTime = (typeof highlightSearchKeywords === 'function' && query)
-                    ? highlightSearchKeywords(timeText, query)
-                    : escapeHtml(timeText);
-                return `<div class="canvas-table-date-cell" style="display:inline-flex; align-items:center; justify-content:flex-start; width:100%; text-align:left;"><span class="canvas-table-date-text" title="${escapeHtml(timeText)}">${highlightedTime}</span></div>`;
-            }
-        },
-        {
             title: window.CanvasSearchFilters?.dateLabel?.('created', isZh ? "创建时间" : "Created At") || (isZh ? "创建时间" : "Created At"),
             headerWordWrap: true,
             field: "dateAdded",
@@ -27766,6 +27797,56 @@ function getCanvasTabulatorColumns(isZh, mode = 'bookmark', tableData = []) {
                     toggleGridItemDetailsBubble(dateMoreBtn, itemId, itemIndex);
                     return;
                 }
+            }
+        },
+        {
+            title: window.CanvasSearchFilters?.dateLabel?.('visited', isZh ? "最近访问" : "Last Visited") || (isZh ? "最近访问" : "Last Visited"),
+            headerWordWrap: true,
+            field: "lastVisitTime",
+            minWidth: 165,
+            width: savedWidths['lastVisitTime'] || 185,
+            hozAlign: "left",
+            headerHozAlign: "left",
+            resizable: true,
+            headerSort: true,
+            headerSortTristate: true,
+            headerSortStartingDir: "desc",
+            sorter: (a, b, aRow, bRow, column, dir) => {
+                const numA = Number(a) || 0;
+                const numB = Number(b) || 0;
+                if (numA === numB) return 0;
+                if (!numA) return dir === "desc" ? -1 : 1;
+                if (!numB) return dir === "desc" ? 1 : -1;
+                return numA - numB;
+            },
+            formatter: (cell) => {
+                const d = cell.getData();
+                const timeText = d.lastVisitTimeText || '';
+                if (!timeText) return '<span class="text-muted" style="opacity:0.4;">-</span>';
+                const query = (typeof searchUiState !== 'undefined' && searchUiState && searchUiState.query) || '';
+                const highlightedTime = (typeof highlightSearchKeywords === 'function' && query)
+                    ? highlightSearchKeywords(timeText, query)
+                    : escapeHtml(timeText);
+                return `<div class="canvas-table-date-cell" style="display:inline-flex; align-items:center; justify-content:flex-start; width:100%; text-align:left;"><span class="canvas-table-date-text" title="${escapeHtml(timeText)}">${highlightedTime}</span></div>`;
+            }
+        },
+        {
+            title: window.CanvasSearchFilters?.countLabel?.() || (isZh ? "访问次数" : "Visits"),
+            headerWordWrap: true,
+            field: "visitCount",
+            minWidth: 80,
+            width: savedWidths['visitCount'] || 95,
+            hozAlign: "center",
+            headerHozAlign: "center",
+            resizable: true,
+            headerSort: true,
+            headerSortTristate: true,
+            headerSortStartingDir: "desc",
+            sorter: "number",
+            formatter: (cell) => {
+                const val = formatCanvasSearchVisitCount(cell.getValue(), cell.getData().lastVisitTime);
+                if (val === '-') return '<span class="text-muted" style="opacity:0.4;">-</span>';
+                return `<div style="display:inline-flex; align-items:center; justify-content:center; width:100%; text-align:center;"><span class="canvas-table-date-text" style="font-size:11px; color:var(--text-secondary); font-family:var(--font-mono, monospace);">${val}</span></div>`;
             }
         }
     ], mode);

@@ -7827,7 +7827,12 @@ html:lang(en) .sidebar:not(.mini) .sidebar-tab-btn .sidebar-tab-icon,
     font: inherit;
     color: inherit;
 }
-.usage-trends .usage-trends-close { flex: none; width: 30px; height: 30px; }
+.usage-trends .usage-trends-close {
+    flex: none;
+    align-self: flex-start;
+    width: 30px;
+    height: 30px;
+}
 .usage-trends button:focus-visible, .usage-trends-plot:focus-visible {
     outline: 2px solid var(--accent-primary, #2563eb);
 }
@@ -8502,6 +8507,45 @@ body.dark-mode .canvas-info-manage .info-manage-chip-btn.is-danger:hover:not(:di
     font-variant-numeric: tabular-nums;
 }
 .info-manage-live-table .info-manage-empty-row td { white-space: normal; }
+.info-manage-live-row .col-ratio,
+.info-ranking-item {
+    position: relative;
+}
+.canvas-info-manage button.info-manage-trend {
+    --trend-surface: rgb(255 255 255 / 54%);
+    --trend-hover: rgb(216 235 255 / 64%);
+    position: absolute;
+    inset-inline-end: 4px;
+    top: 50%;
+    transform: translateY(-50%);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 26px;
+    height: 26px;
+    box-sizing: border-box;
+    border: 1px solid color-mix(in srgb, currentColor 15%, transparent);
+    border-radius: 6px;
+    padding: 0;
+    color: var(--accent-text);
+    background: var(--trend-surface);
+    backdrop-filter: blur(4px);
+    cursor: pointer;
+    opacity: 0;
+    pointer-events: none;
+}
+:is([data-theme="dark"], body.dark-mode) .canvas-info-manage button.info-manage-trend {
+    --trend-surface: rgb(141 190 255 / 16%);
+    --trend-hover: rgb(141 190 255 / 26%);
+    color: #c4e0ff;
+}
+:is(.info-manage-live-row, .info-ranking-item):is(:hover, :focus-visible, :has(:focus-visible)) .info-manage-trend {
+    opacity: 1;
+    pointer-events: auto;
+}
+.canvas-info-manage button.info-manage-trend:is(:hover, :focus-visible, :active) {
+    background: var(--trend-hover);
+}
 @container (inline-size < 540px) {
     .info-manage-session-prefix { display: block; }
 }
@@ -8510,6 +8554,9 @@ body.dark-mode .canvas-info-manage .info-manage-chip-btn.is-danger:hover:not(:di
 }
 .info-manage-live-row:hover {
     background: color-mix(in srgb, var(--accent-primary, #2563eb) 8%, transparent);
+}
+.info-manage-live-row.is-trend-return {
+    background: var(--trend-return-bg);
 }
 .info-manage-empty-row td,
 .info-manage-empty {
@@ -8724,12 +8771,16 @@ body.dark-mode .canvas-info-manage .info-manage-chip-btn.is-danger:hover:not(:di
     border: 1px solid var(--border-color, rgba(136, 136, 136, 0.22));
     background: var(--bg-primary, rgba(255, 255, 255, 0.6));
 }
-.info-ranking-item[role="button"] {
+.info-ranking-item.is-bookmark {
     cursor: pointer;
 }
-.info-ranking-item[role="button"]:hover {
+.info-ranking-item.is-bookmark:hover {
     border-color: color-mix(in srgb, var(--accent-primary, #2563eb) 50%, transparent);
     background: color-mix(in srgb, var(--accent-primary, #2563eb) 6%, transparent);
+}
+.canvas-info-manage .info-ranking-item.is-trend-return {
+    border-color: var(--trend-return-accent);
+    background: var(--trend-return-bg);
 }
 .info-ranking-num {
     width: 22px;
@@ -8762,6 +8813,14 @@ body.dark-mode .canvas-info-manage .info-manage-chip-btn.is-danger:hover:not(:di
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+}
+button.info-ranking-title {
+    background: transparent;
+    padding: 0;
+    border: 0;
+    color: inherit;
+    font-family: inherit;
+    cursor: pointer;
 }
 .info-ranking-sub {
     font-size: 11px;

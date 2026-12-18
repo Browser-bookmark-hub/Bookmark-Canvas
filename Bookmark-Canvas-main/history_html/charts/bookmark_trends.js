@@ -1,4 +1,5 @@
 import { readBookmarkDays } from './bookmark_days.js';
+import { DAY_MS, localDay } from '../tracking/time_tracking_core.js';
 
 function element(parent, tag, className, text) {
     const el = document.createElement(tag);
@@ -94,6 +95,11 @@ function localDateValue(date) {
     return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, '0')}-${String(date.getUTCDate()).padStart(2, '0')}`;
 }
 
+function todayDateValue() {
+    // Match the chart's UTC-midnight encoding of local calendar dates.
+    return localDateValue(new Date(localDay(Date.now()) * DAY_MS));
+}
+
 function parseDateValue(value) {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(value || '')) return null;
     const [year, month, day] = value.split('-').map(Number);
@@ -109,9 +115,10 @@ function csvCell(value) {
     return `"${String(value ?? '').replace(/"/g, '""')}"`;
 }
 
-export function trendExportName(rows, name, folder, zh) {
+export function trendExportName(rows, name, kind, zh) {
     const prefix = zh ? '书签画布' : 'Bookmark-Canvas';
-    const type = folder ? (zh ? '文件夹' : 'Folder') : (zh ? '书签' : 'Bookmark');
+    const type = kind === 'domain' ? (zh ? '域名' : 'Domain')
+        : kind === 'folder' ? (zh ? '文件夹' : 'Folder') : (zh ? '书签' : 'Bookmark');
     // Leave space for both dates, the extension and the browser's duplicate suffix.
     const clean = name.trim().replace(/[\\/:*?"<>|\u0000-\u001f]+/g, '_').replace(/\s+/g, '-');
     const part = Array.from(clean).slice(0, 48).join('') || type;
@@ -149,12 +156,12 @@ async function exportFavicon(icon) {
 
 // Build one self-contained SVG for both the PNG and the vector fallback.
 // A separate, static chart keeps narrow panels, hover markers and animations out of the file.
-function trendImage(charts, plot, options, { heading, name, folder, icon, period, detail, warning }) {
+function trendImage(charts, plot, options, { heading, name, kind, icon, period, detail, warning }) {
     const width = 900, height = 612;
     const style = getComputedStyle(plot);
     const ink = style.getPropertyValue('--text-primary').trim();
     const secondary = style.getPropertyValue('--text-secondary').trim();
-    const color = folder ? '#d89727' : style.getPropertyValue('--accent-primary').trim();
+    const color = kind === 'folder' ? '#d89727' : style.getPropertyValue('--accent-primary').trim();
     const host = element(plot.parentNode, 'div');
     host.style.cssText = `position:fixed;left:-10000px;top:0;visibility:hidden;width:${width}px;height:${height}px`;
     let copy;
@@ -222,9 +229,12 @@ function trendImage(charts, plot, options, { heading, name, folder, icon, period
         const badge = add('rect', { x: badgeX, y: 17, height: 34, rx: 10, fill: color, 'fill-opacity': 0.14 });
         if (icon) {
             add('image', { href: icon, x: badgeX + 12, y: 24, width: 20, height: 20 });
+        } else if (kind === 'domain') {
+            add('path', { transform: `translate(${badgeX + 12} 24)`, stroke: color, 'stroke-width': 1.5, fill: 'none',
+                d: 'M1 10a9 9 0 1 0 18 0a9 9 0 1 0-18 0M6 10a4 9 0 1 0 8 0a4 9 0 1 0-8 0M1 10h18' });
         } else {
             add('path', { transform: `translate(${badgeX + 12} 25)`, fill: color,
-                d: folder ? 'M0 3Q0 1 2 1H7L10 4H18Q20 4 20 6V15Q20 17 18 17H2Q0 17 0 15Z'
+                d: kind === 'folder' ? 'M0 3Q0 1 2 1H7L10 4H18Q20 4 20 6V15Q20 17 18 17H2Q0 17 0 15Z'
                     : 'M3 2Q3 0 5 0H15Q17 0 17 2V18L10 14L3 18Z' });
         }
         const title = label(name, badgeX + 40, 40, 16, 600, true);
@@ -236,7 +246,7 @@ function trendImage(charts, plot, options, { heading, name, folder, icon, period
         svg.setAttribute('viewBox', `0 0 ${width} ${total}`);
         background.setAttribute('height', total);
         chartSvg.setAttribute('y', top);
-        if (folder) {
+        if (kind !== 'bookmark') {
             label(period, 28, 76 + title.extra, 15);
             label(detail, 28, 100 + title.extra, 14);
         } else {
@@ -323,10 +333,12 @@ export function selectTrendRows(snapshot, selectedRange) {
     return Number.isInteger(days) && days > 0 ? rows.slice(-days) : rows.slice();
 }
 
-export async function openBookmarkTrends({ url, title, favicon, loadFolder, lang, initialDays, initialRange }, signal) {
+export async function openBookmarkTrends({ url, title, favicon, loadFolder, loadDomain, lang, initialDays, initialRange, onClose }, signal) {
+    const kind = loadDomain ? 'domain' : loadFolder ? 'folder' : 'bookmark';
+    const loadGroup = loadDomain ? async () => ({ children: await loadDomain() }) : loadFolder;
     // Open at the final size, after both the renderer and the snapshot are ready.
     const [charts, data] = await Promise.all([
-        import('../vendor/echarts.min.js'), readBookmarkDays(url, loadFolder, signal)
+        import('../vendor/echarts.min.js'), readBookmarkDays(url, loadGroup, signal)
     ]);
     if (signal?.aborted) return;
     const zh = lang === 'zh_CN';
@@ -339,9 +351,9 @@ export async function openBookmarkTrends({ url, title, favicon, loadFolder, lang
     element(heading, 'h2', '', t('使用趋势', 'Usage trends')).id = 'usage-trends-title';
     const objectName = String(title || '').trim() || url || t('书签根目录', 'Bookmark root');
     const object = element(heading, 'div', 'usage-trends-object');
-    object.dataset.objectType = loadFolder ? 'folder' : 'bookmark';
+    object.dataset.objectType = kind;
     object.title = url || objectName;
-    const iconUrl = !loadFolder && (favicon || window.getFaviconUrl?.(url));
+    const iconUrl = !loadGroup && (favicon || window.getFaviconUrl?.(url));
     if (iconUrl) {
         const icon = element(object, 'img');
         icon.alt = '';
@@ -355,11 +367,11 @@ export async function openBookmarkTrends({ url, title, favicon, loadFolder, lang
         }, { once: true });
         icon.src = iconUrl;
     } else {
-        element(object, 'i', loadFolder ? 'fas fa-folder' : 'fas fa-bookmark').setAttribute('aria-hidden', 'true');
+        element(object, 'i', loadDomain ? 'fas fa-globe' : loadFolder ? 'fas fa-folder' : 'fas fa-bookmark').setAttribute('aria-hidden', 'true');
     }
     const objectNameLabel = element(object, 'span', 'usage-trends-object-name', objectName);
     objectNameLabel.title = url || objectName;
-    const scope = loadFolder ? element(heading, 'small', 'usage-trends-scope') : null;
+    const scope = loadGroup ? element(heading, 'small', 'usage-trends-scope') : null;
     const close = element(header, 'button', 'usage-trends-close');
     close.title = t('关闭', 'Close');
     close.setAttribute('aria-label', close.title);
@@ -400,7 +412,7 @@ export async function openBookmarkTrends({ url, title, favicon, loadFolder, lang
     plot.setAttribute('aria-label', t('按左右方向键查看每日数据', 'Use the arrow keys to inspect daily values'));
     const live = element(dialog, 'span', 'usage-trends-live');
     live.setAttribute('aria-live', 'polite');
-    const periods = [7, 30, 90];
+    const periods = initialRange?.preset === '1' ? [1, 7, 30, 90] : [7, 30, 90];
     const initialPreset = initialRange?.preset === 'custom' && parseDateValue(initialRange.start) && parseDateValue(initialRange.end)
         ? { preset: 'custom', start: initialRange.start, end: initialRange.end }
         : initialRange?.preset === 'all'
@@ -426,7 +438,7 @@ export async function openBookmarkTrends({ url, title, favicon, loadFolder, lang
         }
     };
     const showCustomForm = () => {
-        const fallbackEnd = snapshot?.at(-1)?.date ? localDateValue(snapshot.at(-1).date) : localDateValue(new Date());
+        const fallbackEnd = snapshot?.at(-1)?.date ? localDateValue(snapshot.at(-1).date) : todayDateValue();
         const fallbackStart = snapshot?.[Math.max(0, (snapshot?.length || 1) - 30)]?.date
             ? localDateValue(snapshot[Math.max(0, snapshot.length - 30)].date)
             : fallbackEnd;
@@ -456,7 +468,8 @@ export async function openBookmarkTrends({ url, title, favicon, loadFolder, lang
     };
     addRangeButton('all', t('全部', 'All'), t('全部可用日明细', 'All available daily details'));
     for (const n of periods) {
-        addRangeButton(String(n), t(`近 ${n} 天`, `${n} days`), t(`近 ${n} 天`, `Last ${n} days`));
+        if (n === 1) addRangeButton('1', t('今天', 'Today'), t('今天', 'Today'));
+        else addRangeButton(String(n), t(`近 ${n} 天`, `${n} days`), t(`近 ${n} 天`, `Last ${n} days`));
     }
     addRangeButton('custom', t('自定义', 'Custom'), t('选择自定义日期范围', 'Choose a custom date range'));
     customCancel.onclick = () => { customForm.hidden = true; };
@@ -466,7 +479,7 @@ export async function openBookmarkTrends({ url, title, favicon, loadFolder, lang
         const end = parseDateValue(customEnd.getValue());
         const first = snapshot?.[0] ? localDateValue(snapshot[0].date) : '';
         const last = snapshot?.at(-1) ? localDateValue(snapshot.at(-1).date) : '';
-        const today = localDateValue(new Date());
+        const today = todayDateValue();
         let error = '';
         if (!start || !end || compareDateValues(start, end) > 0) error = t('请填写有效的起止日期。', 'Enter a valid start and end date.');
         else if (compareDateValues(end, today) > 0) error = t('结束日期不能晚于今天。', 'The end date cannot be later than today.');
@@ -486,7 +499,7 @@ export async function openBookmarkTrends({ url, title, favicon, loadFolder, lang
     setRangeButtonState();
 
     const partialVisitsMessage = t('部分访问记录读取失败，仅显示已读取的次数。', 'Some visits could not be read. Only available visits are shown.');
-    const exportName = () => trendExportName(rows, objectName, !!loadFolder, zh);
+    const exportName = () => trendExportName(rows, objectName, kind, zh);
     async function exportCurrent() {
         if (!rows?.length) return;
         const date = row => localDateValue(row.date);
@@ -510,8 +523,9 @@ export async function openBookmarkTrends({ url, title, favicon, loadFolder, lang
         const icon = await exportFavicon(object.querySelector('img'));
         if (!dialog.open) return;
         const svg = trendImage(charts, plot, host => chartOptions(host, imageRows, metrics, zh, format, false), {
-            heading: loadFolder ? t('文件夹使用趋势', 'Folder trends') : t('书签使用趋势', 'Bookmark trends'),
-            name: objectName, folder: !!loadFolder, icon, period: trendPeriod(imageRows, zh),
+            heading: loadDomain ? t('域名使用趋势', 'Domain trends')
+                : loadFolder ? t('文件夹使用趋势', 'Folder trends') : t('书签使用趋势', 'Bookmark trends'),
+            name: objectName, kind, icon, period: trendPeriod(imageRows, zh),
             detail: scope ? scope.textContent : url,
             warning: data.partialVisits ? partialVisitsMessage : ''
         });
@@ -581,16 +595,19 @@ export async function openBookmarkTrends({ url, title, favicon, loadFolder, lang
         themeObserver?.disconnect();
         chart?.dispose();
         dialog.remove();
+        onClose?.();
     }, { once: true });
     // Native light dismiss distinguishes ::backdrop from empty space inside the dialog.
     if (!('closedBy' in dialog)) window.bindCanvasBackdropDismiss?.(dialog, () => dialog.close());
     if (scope) {
-        scope.textContent = t(`含子文件夹 · 去重后共 ${data.count} 个网址`, `Including subfolders · ${data.count} unique URL${data.count === 1 ? '' : 's'}`);
+        const prefix = loadDomain ? t('当前域名分组', 'Current domain group') : t('含子文件夹', 'Including subfolders');
+        scope.textContent = prefix + t(` · 去重后共 ${data.count} 个网址`, ` · ${data.count} unique URL${data.count === 1 ? '' : 's'}`);
     }
     if (!data.count) {
         toolbar.hidden = true;
         scroll.hidden = true;
-        status.textContent = t('此文件夹及其子文件夹中没有可统计的书签', 'No eligible bookmarks in this folder or its subfolders.');
+        status.textContent = loadDomain ? t('此域名分组中没有可统计的网址', 'No eligible URLs in this domain group.')
+            : t('此文件夹及其子文件夹中没有可统计的书签', 'No eligible bookmarks in this folder or its subfolders.');
         dialog.showModal();
         return;
     }

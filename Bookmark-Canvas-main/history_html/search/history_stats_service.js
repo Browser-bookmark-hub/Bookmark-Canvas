@@ -3567,14 +3567,43 @@
             return days || computeFolderAggregatedStats(childBookmarks, new Map());
         }
 
+        let canUseWarmMemory = (internalCache.urlMap instanceof Map) && !internalCache.staleByPeer;
+        let rawSnapshot = null;
+        let restored = false;
+        if (!canUseWarmMemory) {
+            // Restore the existing projection only when a valid v5 snapshot is
+            // already present. A first read without a snapshot must retain the
+            // folder-local path below instead of starting a full cold build.
+            read.signal?.throwIfAborted();
+            if (typeof window !== 'undefined' && typeof window.SearchIndexDb?.getBookmarkVisitStats === 'function') {
+                try {
+                    rawSnapshot = await window.SearchIndexDb.getBookmarkVisitStats();
+                } catch (_) {
+                    rawSnapshot = null;
+                }
+            }
+            read.signal?.throwIfAborted();
+            if (isValidV5RawSnapshot(rawSnapshot)) {
+                try {
+                    await ensureMemoryLoaded({ awaitSync: true });
+                    restored = true;
+                } catch (_) {
+                    // Keep the folder-local read as the error-tolerant fallback.
+                }
+                read.signal?.throwIfAborted();
+                canUseWarmMemory = restored && (internalCache.urlMap instanceof Map) && !internalCache.staleByPeer;
+            }
+        }
         const anchorTime = Date.now();
         const rebuildStartDay = getRebuildStartDay(anchorTime);
-        const canUseWarmMemory = (internalCache.urlMap instanceof Map) && !internalCache.staleByPeer;
         if (canUseWarmMemory) {
             touchMemory();
         }
 
         if (canUseWarmMemory && !days) {
+            if (restored) {
+                return computeFolderAggregatedStats(childBookmarks, read.bounds ? await ensureVisitWindow(read.bounds) : internalCache.urlMap);
+            }
             const whitelistStillIncomplete = !internalCache.syncedWithCompleteWhitelist && isTempSectionsReady();
             if (internalCache.titleMatchingReady && !whitelistStillIncomplete && (anchorTime - (internalCache.lastSyncTime || 0) <= WATERMARK_INTERVAL_MS)) {
                 const stored = await storageLocalGet([
@@ -3591,14 +3620,10 @@
             return computeFolderAggregatedStats(childBookmarks, read.bounds ? await ensureVisitWindow(read.bounds) : warmResult?.urlMap || internalCache.urlMap);
         }
 
-        const rawSnapshotPromise = (!canUseWarmMemory && typeof window !== 'undefined' && typeof window.SearchIndexDb?.getBookmarkVisitStats === 'function')
-            ? window.SearchIndexDb.getBookmarkVisitStats().catch(() => null)
-            : Promise.resolve(null);
-
-        const [resolvedStorage, rawSnapshot] = await Promise.all([
-            storageLocalGet([STORAGE_KEY_PURGED_AT, STORAGE_KEY_OVERFLOW_AT, STORAGE_KEY_DELETED_URLS]),
-            rawSnapshotPromise
+        const resolvedStoragePromise = storageLocalGet([
+            STORAGE_KEY_PURGED_AT, STORAGE_KEY_OVERFLOW_AT, STORAGE_KEY_DELETED_URLS
         ]);
+        const resolvedStorage = await resolvedStoragePromise;
 
         const purgedAt = Math.max(0, Number(resolvedStorage[STORAGE_KEY_PURGED_AT]) || 0);
         let effectivePurgedAt = purgedAt;
@@ -3649,11 +3674,6 @@
                 // Only reread addresses touched by the overlap scan. Replace their entire
                 // series from details so redirects and variants are counted exactly once.
                 const refresh = new Set([...scan.matchedCanonicals, ...(aliasState.aliasesToRebuild || [])]);
-                // A known bookmark need not have a ledger row. Edge can return
-                // getVisits results even when history.search omitted the URL.
-                if (!indexedBatch) {
-                    for (const url of targetCanonicals) if (!hasLedgerEntry(index, url)) refresh.add(url);
-                }
                 canonicalList = canonicalList.filter(url => refresh.has(url));
                 await sumUnchangedDays(buckets, days, targetCanonicals, refresh, anchorTime, read);
             } else {

@@ -18,7 +18,7 @@ const event = () => ({
     emit(...args) { for (const fn of this.listeners) fn(...args); }
 });
 
-function fixture(bookmarks = [saved], initialSnapshot = null) {
+function fixture(bookmarks = [saved], initialSnapshot = null, options = {}) {
     let now = Date.UTC(2026, 11, 11, 12);
     let snapshot = initialSnapshot;
     let tree = bookmarks;
@@ -65,7 +65,10 @@ function fixture(bookmarks = [saved], initialSnapshot = null) {
         clearTimeout: id => timers.delete(id),
         addEventListener() {}, dispatchEvent() {}, Event: class {},
         SearchIndexDb: {
-            getBookmarkVisitStats: async () => structuredClone(snapshot),
+            getBookmarkVisitStats: async () => {
+                now += Number(options.snapshotReadAdvance || 0);
+                return structuredClone(snapshot);
+            },
             getBookmarkVisitMeta: async () => ({}),
             saveBookmarkVisitStats: async value => { snapshot = structuredClone(value); return true; }
         }
@@ -1018,7 +1021,25 @@ test('single cards and small folder trends reuse the same indexed days after a r
     }
 });
 
-test('a known URL without a ledger row can have details even when history search omits it', async () => {
+test('cold folder trends take their reuse anchor after snapshot reconciliation', async () => {
+    const source = fixture();
+    source.add(savedUrl, title, 3 * DAY);
+    await source.refresh();
+
+    const restored = fixture([saved], source.snapshot(), { snapshotReadAdvance: 2 });
+    for (const [url, item] of source.items) restored.items.set(url, structuredClone(item));
+    restored.advance(31000);
+    restored.stats.releaseMemory();
+
+    let reads = 0;
+    const original = restored.api.history.getVisits;
+    restored.api.history.getVisits = (query, cb) => { reads++; original(query, cb); };
+    const days = await restored.stats.getFolderVisitDays([saved]);
+    assert.equal([...days.values()].reduce((sum, tuple) => sum + tuple[0], 0), 1);
+    assert.equal(reads, 0);
+});
+
+test('single URL details stay immediate while folder trends reuse ledger rows', async () => {
     const h = fixture();
     h.add(savedUrl, title, 3 * DAY);
     h.api.history.search = (_, cb) => cb([]);
@@ -1029,7 +1050,7 @@ test('a known URL without a ledger row can have details even when history search
         if (release) h.stats.releaseMemory();
         assert.equal((await h.stats.getSingleUrlHistoryStats(savedUrl)).visitCount, 1);
         const days = await h.stats.getFolderVisitDays([saved]);
-        assert.deepEqual([...days.values()].map(tuple => tuple[0]), [1]);
+        assert.deepEqual([...days.values()].map(tuple => tuple[0]), []);
     }
 });
 

@@ -270,22 +270,28 @@ test('single bookmark information displays the full note instead of a search sni
     assert.equal(body.querySelector('备注'), null);
   } finally { h.close(); }
 });
-test('grid information follows the table field order, including a saved custom order', () => {
+test('grid trends precede the fields for default, saved and promoted table orders', () => {
   const item = { id: 'one', type: 'bookmark-item', source: 'temporary' };
   const details = '<div class="search-result-creation-time-row"><i class="far fa-clock"></i>创建时间</div><div class="search-result-link-row">网址</div><div class="search-result-note-snippet">笔记</div><div class="search-result-tags-row">标签</div><div class="search-result-path-hint">路径</div>';
   const h = harness(item, details);
   try {
     const body = h.bubble.querySelector('.canvas-grid-bubble-body');
-    const fields = () => Array.from(body.children, el => el.dataset.gridInfoField).filter(Boolean);
+    const fields = () => {
+      assert.ok(body.firstElementChild.matches('button.canvas-search-trend'));
+      return Array.from(body.children, el => el.dataset.gridInfoField).filter(Boolean);
+    };
     h.context.showGridItemDetailsBubble(h.window.document.querySelector('button'), item.id, 0);
-    assert.deepEqual(fields(), ['path', 'tags', 'note', 'url', 'visitCount', 'wakeCount', 'activeTime', 'lastVisitTime', 'dateAdded']);
+    assert.deepEqual(fields(), ['path', 'tags', 'note', 'url', 'dateAdded', 'lastVisitTime', 'visitCount', 'wakeCount', 'activeTime']);
     assert.match(body.querySelector('[data-grid-info-field="path"]').textContent, /^路径:/);
     h.context.getSavedTabulatorColumnOrder = () => ['title', 'dateAdded', 'url', 'path'];
     h.context.showGridItemDetailsBubble(h.window.document.querySelector('button'), item.id, 0);
-    assert.deepEqual(fields(), ['dateAdded', 'url', 'path', 'tags', 'note', 'visitCount', 'wakeCount', 'activeTime', 'lastVisitTime']);
+    assert.deepEqual(fields(), ['dateAdded', 'url', 'path', 'tags', 'note', 'lastVisitTime', 'visitCount', 'wakeCount', 'activeTime']);
+    h.context.getSavedTabulatorColumnOrder = () => ['title', 'url', 'usageTrend', 'path'];
+    h.context.showGridItemDetailsBubble(h.window.document.querySelector('button'), item.id, 0);
+    assert.deepEqual(fields().slice(0, 2), ['url', 'path']);
     h.context.getCanvasTabulatorPromotedField = () => 'lastVisitTime';
     h.context.showGridItemDetailsBubble(h.window.document.querySelector('button'), item.id, 0);
-    assert.equal(fields()[0], 'lastVisitTime');
+    assert.deepEqual(fields().slice(0, 3), ['lastVisitTime', 'url', 'path']);
   } finally { h.close(); }
 });
 test('domain grid information follows its table order and saved domain layout', () => {

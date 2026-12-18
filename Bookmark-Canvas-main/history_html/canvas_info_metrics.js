@@ -145,8 +145,24 @@
         schedule();
     }
 
-    async function openTrends(options, trigger, ownerSignal) {
+    let returnTarget, returnTimer;
+    function clearTrendReturn() {
+        clearTimeout(returnTimer);
+        returnTarget?.classList.remove('is-trend-return');
+        returnTarget = null;
+    }
+
+    function markTrendReturn(target) {
+        clearTrendReturn();
+        if (!target?.isConnected) return;
+        returnTarget = target;
+        target.classList.add('is-trend-return');
+        returnTimer = setTimeout(clearTrendReturn, 1000);
+    }
+
+    async function openTrends({ getReturnTarget, ...options }, trigger, ownerSignal) {
         if (document.querySelector('dialog.usage-trends[open]')) return;
+        clearTrendReturn();
         pendingTrends?.abort();
         const request = new AbortController();
         pendingTrends = request;
@@ -166,7 +182,13 @@
         try {
             const { openBookmarkTrends } = await import('./charts/bookmark_trends.js');
             if (request.signal.aborted || (trigger && !trigger.isConnected)) return;
-            await openBookmarkTrends(options, request.signal);
+            await openBookmarkTrends({
+                ...options,
+                onClose() {
+                    if (!ownerSignal?.aborted) markTrendReturn(getReturnTarget ? getReturnTarget() : trigger);
+                    options.onClose?.();
+                }
+            }, request.signal);
         } catch (error) {
             if (request.signal.aborted) return;
             console.error('[Bookmark trends]', error);
@@ -1362,21 +1384,12 @@
             const folder = nodeType === 'folder';
             const url = folder ? '' : nodeUrl || raw?.url;
             if (!url && !folder) return;
-            const trendSettings = [timeSettings.counted, timeSettings.wakes, timeSettings.activeTime];
-            const sameTrendRange = trendSettings.every(setting => JSON.stringify(setting) === JSON.stringify(trendSettings[0]));
-            const customTrendSetting = trendSettings.find(setting => setting.preset === 'custom');
-            const customIsOnlyNonLifetime = customTrendSetting && trendSettings.every(setting => setting.preset === 'all' || setting === customTrendSetting);
-            const commonTrendRange = (sameTrendRange || customIsOnlyNonLifetime) && customTrendSetting
-                ? { preset: 'custom', start: customTrendSetting.start, end: customTrendSetting.end }
-                : null;
-            const ranges = new Set(trendSettings.map(setting => Number(setting.preset)).filter(Boolean));
             openTrends({
                 url, title: nodeTitle || raw?.title || url || labels.tree,
                 favicon: row.querySelector('img.tree-icon')?.src,
+                getReturnTarget: () => row,
                 loadFolder: folder ? () => temporary ? raw : readPermanentNodeForPayload(nodeId) : null,
-                lang: isEn ? 'en' : 'zh_CN',
-                initialDays: ranges.size === 1 ? [...ranges][0] : 30,
-                initialRange: commonTrendRange
+                lang: isEn ? 'en' : 'zh_CN'
             }, button, lifetime.signal);
         }
 

@@ -994,6 +994,7 @@
                                 path: '',
                                 bookmarkCount: 0,
                                 sampleBookmarks: [],
+                                otherUrls: [],
                                 compositeMs: 0,
                                 pureActiveMs: 0,
                                 wakeCount: 0,
@@ -1006,6 +1007,7 @@
                         const tm = savedSummaries.get(url);
                         grp.bookmarkCount += 1;
                         if (meta) grp.sampleBookmarks.push(meta);
+                        else grp.otherUrls.push(url);
                         grp.compositeMs += tm?.compositeMs || 0;
                         grp.pureActiveMs += tm?.pureActiveMs || 0;
                         grp.wakeCount += tm?.wakeCount || 0;
@@ -1026,7 +1028,7 @@
                     const alreadyInBase = savedSummaries.has(url) || (visitMap instanceof Map && visitMap.has(url));
                     let entry = domainDeltas.get(domain);
                     if (!entry) {
-                        entry = { dComp: 0, dPure: 0, dWake: 0, lastActiveTime: 0, extraCount: 0, extraSamples: [] };
+                        entry = { dComp: 0, dPure: 0, dWake: 0, lastActiveTime: 0, extraCount: 0, extraSamples: [], otherUrls: [] };
                         domainDeltas.set(domain, entry);
                     }
                     entry.dComp += (pm.compositeMs || 0) - (prev?.compositeMs || 0);
@@ -1036,6 +1038,7 @@
                     if (!alreadyInBase) {
                         entry.extraCount += 1;
                         if (meta) entry.extraSamples.push(meta);
+                        else entry.otherUrls.push(url);
                     }
                 }
                 for (const [domain, baseGrp] of baseDomains) {
@@ -1044,6 +1047,7 @@
                         ...baseGrp,
                         bookmarkCount: baseGrp.bookmarkCount + delta.extraCount,
                         sampleBookmarks: delta.extraSamples.length ? [...baseGrp.sampleBookmarks, ...delta.extraSamples] : baseGrp.sampleBookmarks,
+                        otherUrls: delta.otherUrls.length ? [...baseGrp.otherUrls, ...delta.otherUrls] : baseGrp.otherUrls,
                         compositeMs: baseGrp.compositeMs + delta.dComp,
                         pureActiveMs: baseGrp.pureActiveMs + delta.dPure,
                         wakeCount: baseGrp.wakeCount + delta.dWake,
@@ -1061,6 +1065,7 @@
                         path: '',
                         bookmarkCount: delta.extraCount,
                         sampleBookmarks: delta.extraSamples,
+                        otherUrls: delta.otherUrls,
                         compositeMs: delta.dComp,
                         pureActiveMs: delta.dPure,
                         wakeCount: delta.dWake,
@@ -1766,6 +1771,40 @@
         }
     }
 
+    function addUsageTrendButton(parent, getRow, live = false) {
+        const trigger = button('', parent, event => {
+            event.stopPropagation();
+            const row = getRow();
+            if (!row) return;
+            const range = live ? '30' : rankingState.range;
+            const item = live ? parent.closest('.info-manage-live-row') : parent;
+            const list = item.parentElement;
+            root.CanvasInfoMetrics.openTrends({
+                title: row.title,
+                getReturnTarget() {
+                    // Rankings can refresh while the dialog is open. Follow the item, not its rank.
+                    if (item.isConnected || live) return item;
+                    return Array.from(list.children).find(entry => entry._rankingItemKey === item._rankingItemKey);
+                },
+                lang: isZh() ? 'zh_CN' : 'en',
+                url: row.url,
+                initialDays: Number(range) || 30,
+                initialRange: { preset: range },
+                loadFolder: row.kind === 'folder' ? () => ({ children: row.leaves }) : null,
+                // Ranking totals can include URLs that are no longer bookmarked. Keep those out of bookmark exports.
+                loadDomain: row.kind === 'domain' ? () => row.sampleBookmarks.concat(
+                    row.otherUrls.map(url => ({ url: url.includes('://') ? url : `https://${url}` }))
+                ) : null
+            }, trigger);
+        }, 'info-manage-trend');
+        trigger.setAttribute('aria-haspopup', 'dialog');
+        trigger.title = live ? t('历史使用趋势', 'Usage history')
+            : rankingState.range === 'all' ? t('使用趋势（最近 90 天的每日明细）', 'Usage trends (last 90 days of daily data)')
+            : t('使用趋势', 'Usage trends');
+        trigger.setAttribute('aria-label', trigger.title + ' · ' + getRow().title);
+        return trigger;
+    }
+
     function populateLiveTableBody(tbody, liveRows) {
         if (!liveRows.length) {
             const emptyText = overview?.legacyLiveUnavailable
@@ -1812,11 +1851,12 @@
                 const tr = node('tr', '', null, 'info-manage-live-row');
                 tr.tabIndex = 0;
                 tr.dataset.canonicalUrl = key;
-                tr.addEventListener('click', () => focusTrackedTab(tr._primaryTab));
+                tr.addEventListener('click', () => focusTrackedTab(tr._liveRow.primaryTab));
                 tr.addEventListener('keydown', (e) => {
+                    if (e.target !== tr) return;
                     if (e.key === 'Enter' || e.key === ' ') {
                         e.preventDefault();
-                        focusTrackedTab(tr._primaryTab);
+                        focusTrackedTab(tr._liveRow.primaryTab);
                     }
                 });
                 const tdState = node('td', '', tr, 'col-state');
@@ -1834,18 +1874,23 @@
 
                 const tdTime = node('td', timeText, tr, 'col-time');
                 const tdWakes = node('td', wakeText, tr, 'col-wakes');
-                const tdRatio = node('td', ratioText, tr, 'col-ratio');
+                const tdRatio = node('td', '', tr, 'col-ratio');
+                const ratioValue = node('span', ratioText, tdRatio);
+                tr._liveRow = row;
+                const trend = addUsageTrendButton(tdRatio, () => tr._liveRow, true);
                 tr.title = rowTitle;
-                tr._primaryTab = row.primaryTab;
-                entry = { tr, dot, stateTextEl, titleTextEl, badgeEl, tdTime, tdWakes, tdRatio };
+                entry = { tr, dot, stateTextEl, titleTextEl, badgeEl, tdTime, tdWakes, ratioValue, trend };
                 existingMap.set(key, entry);
             } else {
-                entry.tr._primaryTab = row.primaryTab;
+                entry.tr._liveRow = row;
                 if (entry.tr.title !== rowTitle) entry.tr.title = rowTitle;
                 const pillClass = `info-manage-state-pill ${badgeCls}`;
                 if (entry.dot.className !== pillClass) entry.dot.className = pillClass;
                 if (entry.stateTextEl.textContent !== badgeText) entry.stateTextEl.textContent = badgeText;
-                if (entry.titleTextEl.textContent !== row.title) entry.titleTextEl.textContent = row.title;
+                if (entry.titleTextEl.textContent !== row.title) {
+                    entry.titleTextEl.textContent = row.title;
+                    entry.trend.setAttribute('aria-label', entry.trend.title + ' · ' + row.title);
+                }
                 const showBadge = row.tabCount > 1;
                 if (entry.badgeEl.hidden === showBadge) entry.badgeEl.hidden = !showBadge;
                 if (showBadge) {
@@ -1854,7 +1899,7 @@
                 }
                 if (entry.tdTime.textContent !== timeText) entry.tdTime.textContent = timeText;
                 if (entry.tdWakes.textContent !== wakeText) entry.tdWakes.textContent = wakeText;
-                if (entry.tdRatio.textContent !== ratioText) entry.tdRatio.textContent = ratioText;
+                if (entry.ratioValue.textContent !== ratioText) entry.ratioValue.textContent = ratioText;
             }
             orderedRows.push(entry.tr);
         }
@@ -1912,10 +1957,13 @@
             row.kind, row.canonicalUrl || '', row.id || '', row.title || '', row.url || '', row.path || '',
             !!row.unbookmarked, row.bookmarkCount || 0, visuals[idx].primaryText, visuals[idx].subText, visuals[idx].barPct
         ])]);
+        // Membership may change without changing a rendered count or title.
+        container._rankingRows = visible;
         if (container._rankingKey === renderKey) return;
         container._rankingKey = renderKey;
         const previousScroll = viewport?.scrollTop || 0;
-        const focusedItemKey = container.contains(document.activeElement) ? document.activeElement._rankingItemKey : null;
+        const focused = container.contains(document.activeElement) ? document.activeElement : null;
+        const focusedItemKey = focused?.closest('.info-ranking-item')?._rankingItemKey;
         container.replaceChildren();
         const renderActions = (remaining, canCollapse) => {
             if (!actions) return;
@@ -1981,17 +2029,6 @@
             const visual = visuals[index];
             const item = node('div', '', container, 'info-ranking-item');
             item._rankingItemKey = JSON.stringify([row.kind, row.canonicalUrl, row.url, row.path, row.title]);
-            if (row.url && row.kind === 'bookmark') {
-                item.tabIndex = 0;
-                item.setAttribute('role', 'button');
-                item.addEventListener('click', () => openBookmarkTarget(row.url));
-                item.addEventListener('keydown', (e) => {
-                    if (e.key === 'Enter' || e.key === ' ') {
-                        e.preventDefault();
-                        openBookmarkTarget(row.url);
-                    }
-                });
-            }
             const rankBadge = node('span', String(index + 1), item, `info-ranking-num${index < 3 ? ` is-top-${index + 1}` : ''}`);
             rankBadge.setAttribute('aria-hidden', 'true');
 
@@ -1999,7 +2036,14 @@
 
             const body = node('div', '', item, 'info-ranking-body');
             const titleLine = node('div', '', body, 'info-ranking-title-line');
-            node('span', row.title, titleLine, 'info-ranking-title');
+            if (row.url && row.kind === 'bookmark') {
+                item.tabIndex = -1;
+                item.classList.add('is-bookmark');
+                item.addEventListener('click', () => openBookmarkTarget(row.url));
+                node('button', row.title, titleLine, 'info-ranking-title').type = 'button';
+            } else {
+                node('span', row.title, titleLine, 'info-ranking-title');
+            }
             if (row.unbookmarked) node('span', t('废弃记录', 'Orphaned record'), titleLine, 'info-manage-badge is-muted');
             if (row.kind === 'folder' || row.kind === 'domain') {
                 node('span', `${row.bookmarkCount || 0}`, titleLine, 'info-manage-badge');
@@ -2015,6 +2059,7 @@
             const metricsBox = node('div', '', item, 'info-ranking-metrics');
             node('span', visual.primaryText, metricsBox, 'info-ranking-primary');
             if (visual.subText) node('span', visual.subText, metricsBox, 'info-ranking-secondary');
+            addUsageTrendButton(item, () => container._rankingRows[index]);
 
             item.title = `${row.title}${subText ? `\n${subText}` : ''}\n${buildRowMetricSummary(row, index + 1)}`;
         });
@@ -2022,7 +2067,9 @@
         renderActions(total - visible.length, visible.length > RANKING_BATCH_SIZE);
         if (focusedItemKey) {
             const next = Array.from(container.children).find(item => item._rankingItemKey === focusedItemKey);
-            (next || viewport)?.focus({ preventScroll: true });
+            const action = focused.matches('button') && next?.querySelector(focused.matches('.info-manage-trend')
+                ? '.info-manage-trend' : 'button.info-ranking-title');
+            (action || next || viewport)?.focus({ preventScroll: true });
         }
         if (viewport && !changedView) viewport.scrollTop = previousScroll;
     }

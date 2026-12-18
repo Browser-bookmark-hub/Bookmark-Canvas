@@ -5740,6 +5740,10 @@ html.side-panel-mode .perf-tri-state button {
     white-space: normal;
     overflow-wrap: anywhere;
 }
+.canvas-info-metric-created .canvas-info-range,
+.canvas-info-metric-visited .canvas-info-range {
+    text-spacing-trim: trim-start;
+}
 .canvas-info-metrics-header .canvas-info-metrics-columns > span:active { cursor: grabbing; }
 .canvas-info-metrics-header .canvas-info-metrics-columns > .is-dragging {
     z-index: 12;
@@ -5830,12 +5834,20 @@ html.side-panel-mode .perf-tri-state button {
     opacity: 0;
     transition: opacity .12s, color .12s;
 }
-.tree-item:hover > .canvas-info-metrics > .canvas-info-trend:not([hidden]),
+.canvas-info-lightbox-card .tree-item.is-trend-return > .canvas-info-metrics {
+    background: var(--trend-return-bg);
+    border-radius: 4px;
+}
+.tree-item:is(:hover, .is-trend-return) > .canvas-info-metrics > .canvas-info-trend:not([hidden]),
 .canvas-info-metrics > .canvas-info-trend:focus-visible:not([hidden]) { opacity: 1; }
 .canvas-info-metrics > .canvas-info-trend:not([hidden]):is(:hover, :focus-visible) {
     color: var(--text-primary);
     background: color-mix(in srgb, currentColor 7%, transparent);
     outline-offset: -2px;
+}
+.tree-item.is-trend-return > .canvas-info-metrics > .canvas-info-trend:not([hidden]) {
+    color: var(--trend-return-accent);
+    background: var(--trend-return-bg);
 }
 @media (hover: none) {
     .canvas-info-metrics > .canvas-info-trend:not([hidden]) { opacity: 1; }

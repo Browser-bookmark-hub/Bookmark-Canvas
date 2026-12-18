@@ -875,12 +875,14 @@ body.header-dock-bottom .search-results-panel.view-table .search-panel-resize-ha
 .canvas-search-period-heading {
     display: flex;
     flex-wrap: wrap;
-    align-items: baseline;
+    align-items: center;
+    justify-content: flex-start;
     column-gap: 2px;
     container-type: inline-size;
     font-size: 11px;
     line-height: 1.25;
     white-space: normal;
+    text-align: left;
 }
 .canvas-search-period-heading small {
     font-size: 10px;
@@ -888,8 +890,16 @@ body.header-dock-bottom .search-results-panel.view-table .search-panel-resize-ha
     white-space: nowrap;
     color: var(--text-secondary);
 }
-.tabulator-col:is([tabulator-field="wakeCount"], [tabulator-field="activeTime"]) .canvas-search-period-heading {
+.canvas-search-period-heading:not(.is-centered) small {
+    text-spacing-trim: trim-start;
+}
+.canvas-search-period-heading.is-centered {
     justify-content: center;
+    text-align: center;
+}
+/* Leave space for the sort arrow without splitting a short title on narrow columns. */
+.tabulator.canvas-search-tabulator .tabulator-header .tabulator-col.tabulator-sortable .tabulator-col-title:has(> .canvas-search-period-heading) {
+    padding-right: 15px;
 }
 .canvas-search-compact-period { display: none; }
 @container (width < 15em) {
@@ -898,6 +908,13 @@ body.header-dock-bottom .search-results-panel.view-table .search-panel-resize-ha
 }
 .tabulator.canvas-search-tabulator .tabulator-header .tabulator-col:has(.canvas-search-period-heading) .tabulator-col-content {
     padding: 4px 6px !important;
+}
+/* Balance the sort arrow's space so the text stays centered over the values. */
+.tabulator.canvas-search-tabulator .tabulator-header .tabulator-col:has(.canvas-search-period-heading.is-centered) .tabulator-col-content {
+    padding-inline: 0 !important;
+}
+.tabulator.canvas-search-tabulator .tabulator-header .tabulator-col.tabulator-sortable .tabulator-col-title:has(> .canvas-search-period-heading.is-centered) {
+    padding-inline: 14px;
 }
 
 /* 序号「#」表头专用精准居中与紧凑内边距 */
@@ -1028,6 +1045,7 @@ body.header-dock-bottom .search-results-panel.view-table .search-panel-resize-ha
     border-right: none !important;
 }
 
+.tabulator.canvas-search-tabulator .tabulator-cell[tabulator-field="usageTrend"],
 .tabulator.canvas-search-tabulator .tabulator-cell[tabulator-field="pinned"] {
     justify-content: center !important;
     padding: 0 !important;
@@ -1656,9 +1674,15 @@ body.header-dock-bottom .search-results-panel.view-table .search-panel-resize-ha
 }
 
 /* 方向键选中时，静止的鼠标不再点亮第二行。批量勾选沿用橙色。 */
-.search-results-panel:not(.selection-mode-active) .canvas-search-tabulator:not(:has(.tabulator-selected)) .tabulator-row:is(:hover, :has(:focus-visible)) {
+.search-results-panel:not(.selection-mode-active) .canvas-search-tabulator:not(:has(.tabulator-selected)) .tabulator-row:is(:hover, :has(:focus-visible)),
+.search-results-panel:not(.selection-mode-active) .canvas-search-tabulator .tabulator-row.is-trend-return {
     background-color: var(--search-candidate-hover) !important;
     --search-row-outline: 1px;
+}
+
+.canvas-search-tabulator .tabulator-row.is-trend-return {
+    --search-candidate-hover: color-mix(in srgb, var(--trend-return-accent) 24%, var(--search-candidate-surface));
+    --search-candidate-selected: color-mix(in srgb, var(--trend-return-accent) 36%, var(--search-candidate-surface));
 }
 
 .search-results-panel:not(.selection-mode-active) .canvas-search-tabulator .tabulator-row.tabulator-selected {
@@ -1667,13 +1691,13 @@ body.header-dock-bottom .search-results-panel.view-table .search-panel-resize-ha
 }
 
 /* Tabulator 冻结列的层级为 11，描边覆盖整行并让鼠标事件穿透。 */
-.search-results-panel:not(.selection-mode-active) .canvas-search-tabulator .tabulator-row:is(:hover, :has(:focus-visible), .tabulator-selected)::after {
+.search-results-panel:not(.selection-mode-active) .canvas-search-tabulator .tabulator-row:is(:hover, :has(:focus-visible), .tabulator-selected, .is-trend-return)::after {
     content: "";
     position: absolute;
     inset: 0;
     z-index: 12;
     pointer-events: none;
-    border: var(--search-row-outline, 0) solid var(--accent-text);
+    border: var(--search-row-outline, 0) solid var(--trend-return-accent, var(--accent-text));
     border-left-width: calc(var(--search-row-outline, 0px) * 3);
 }
 
@@ -2547,6 +2571,7 @@ html.side-panel-mode .canvas-bookmark-type-toggle.is-domain-active .canvas-bookm
 
 /* 网格卡片：书签模式默认三行结构 (一行图标+标题，两行信息) */
 .search-results-panel.view-grid .search-result-item {
+    --grid-card-accent: var(--accent-text);
     background: var(--search-candidate-surface) !important;
     border: 1px solid var(--grid-card-border, var(--border-color)) !important;
     box-shadow: var(--grid-card-shadow, none);
@@ -2592,19 +2617,31 @@ html.side-panel-mode .canvas-bookmark-type-toggle.is-domain-active .canvas-bookm
     contain-intrinsic-size: 260px 64px !important;
 }
 
-.search-results-panel.view-grid .search-result-item:is(:hover, :has(:focus-visible)) {
-    border-color: var(--accent-text) !important;
+.search-results-panel.view-grid .search-result-item.is-trend-return {
+    --grid-card-accent: var(--trend-return-accent);
+    --search-candidate-hover: color-mix(in srgb, var(--grid-card-accent) 6%, var(--search-candidate-surface));
+    --search-candidate-selected: color-mix(in srgb, var(--grid-card-accent) 14%, var(--search-candidate-surface));
+}
+
+.search-results-panel.view-grid .search-result-item:is(:hover, .is-trend-return, :has(:focus-visible)) {
+    border-color: var(--grid-card-accent) !important;
     box-shadow: var(--shadow-md) !important;
     background: var(--search-candidate-hover) !important;
 }
 
-.search-results-panel.view-grid .search-result-item:hover {
+.search-results-panel.view-grid .search-result-item:is(:hover, .is-trend-return) {
     transform: translateY(-1px);
 }
 
+@media (prefers-reduced-motion: reduce) {
+    .search-results-panel.view-grid .search-result-item.is-trend-return:not(:hover) {
+        transform: none;
+    }
+}
+
 .search-results-panel.view-grid .search-result-item.selected {
-    border-color: var(--accent-text) !important;
-    box-shadow: 0 0 0 1px var(--accent-text), var(--shadow-sm) !important;
+    border-color: var(--grid-card-accent) !important;
+    box-shadow: 0 0 0 1px var(--grid-card-accent), var(--shadow-sm) !important;
     background: var(--search-candidate-selected) !important;
 }
 
@@ -3911,6 +3948,25 @@ html.side-panel-mode .canvas-bookmark-type-toggle.is-domain-active .canvas-bookm
     color: #fff4c2;
 }
 
+.tabulator-cell .canvas-search-trend {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+    height: 100%;
+    padding: 0;
+    border: 0;
+    border-radius: 5px;
+    color: var(--text-secondary);
+    background: transparent;
+    cursor: pointer;
+}
+
+.tabulator-cell .canvas-search-trend:is(:hover, :focus-visible) {
+    color: var(--accent-primary);
+    background: color-mix(in srgb, currentColor 10%, transparent);
+}
+
 .canvas-grid-bubble-close-btn {
     display: inline-flex;
     align-items: center;
@@ -3942,6 +3998,9 @@ html.side-panel-mode .canvas-bookmark-type-toggle.is-domain-active .canvas-bookm
     overflow-x: hidden;
     padding-top: 2px;
     padding-right: 2px;
+}
+.canvas-grid-bubble-body:has(> .canvas-search-trend) {
+    max-height: 300px;
 }
 .canvas-grid-bubble-body .search-result-note-text {
     display: block;

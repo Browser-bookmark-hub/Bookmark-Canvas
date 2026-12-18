@@ -136,6 +136,31 @@ test('Mermaid loads on demand and hovering the table toggle warms assets without
     assert.deepEqual(errors, []);
 });
 
+test('custom trends accept local today before UTC midnight and still reject tomorrow', async t => {
+    const page = await openExtension(t);
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('Emulation.setTimezoneOverride', { timezoneId: 'Asia/Shanghai' });
+    await page.waitForFunction(() => window.CanvasInfoMetrics && window.TimeTrackingClient);
+    await page.clock.setFixedTime(new Date('2026-12-18T01:00:00+08:00'));
+    await page.evaluate(async () => {
+        // The tracking worker has a separate clock from the page.
+        TimeTrackingClient.readDays = async () => ({ now: Date.now(), records: [], pending: {} });
+        await CanvasInfoMetrics.openTrends({ lang: 'zh_CN', url: 'https://charts.test/local-day' });
+    });
+    const dialog = page.locator('dialog.usage-trends');
+    const custom = dialog.locator('[data-preset="custom"]');
+    const form = dialog.locator('.usage-trends-custom');
+    await custom.click();
+    const day = form.locator('[data-date-name="end"][data-date-part="day"]');
+    assert.equal(await day.inputValue(), '18');
+    await form.locator('[type="submit"]').click();
+    assert.equal(await custom.getAttribute('aria-pressed'), 'true');
+    await custom.click();
+    await day.fill('19');
+    await form.locator('[type="submit"]').click();
+    assert.match(await dialog.locator('.usage-trends-status').innerText(), /结束日期不能晚于今天/);
+});
+
 test('bookmark info opens linked daily trends from local history and tracking', async t => {
     const { page, count } = await trackVendorRequests(t);
     const errors = [];
@@ -176,22 +201,21 @@ test('bookmark info opens linked daily trends from local history and tracking', 
         const trend = page.locator('.info-card-container > .info-trend-btn:has(+ .info-card-tags-row)');
         await trend.waitFor();
         await page.waitForSelector('.info-card-stats > .info-stats-tracking-row');
-        const period = page.locator('.info-usage-range');
-        assert.equal(await period.locator('button').count(), 4);
-        assert.equal(await period.locator('[aria-pressed="true"]').getAttribute('data-days'), '30');
+        assert.equal(await page.locator('.info-usage-range').count(), 0);
         const suffix = lang === 'zh_CN' ? '（近30天）' : ' (30 days)';
-        for (const title of await page.locator('.info-card-stats .info-card-label:not(.info-stats-last-time-row *)').allTextContents()) {
-            assert.ok(title.endsWith(suffix), title);
+        const fields = lang === 'zh_CN'
+            ? ['创建时间', '最近访问', '访问次数', '唤醒次数', '综合时长']
+            : ['CREATED AT', 'LAST VISIT', 'VISITS', 'WAKES', 'COMPOSITE TIME'];
+        const labels = await page.locator('.info-card-stats .info-card-label').allTextContents();
+        assert.deepEqual(labels.slice(0, 5), fields.map((label, i) => i < 2 ? label : label + suffix));
+        assert.match(await page.locator('.info-stats-last-time-row .info-card-value').textContent(), /^\d{4}\//);
+        for (const title of labels.slice(5)) {
+            if (title !== '修改时间' && title !== 'MODIFIED AT') assert.ok(title.endsWith(suffix), title);
         }
-        if (subject.url && lang === 'zh_CN') {
-            const wakes = page.locator('.info-stats-tracking-row .info-card-value').first();
-            assert.equal(await wakes.textContent(), '89');
-            await period.locator('[data-days="7"]').click();
-            await wakes.filter({ hasText: /^21$/ }).waitFor();
-            assert.match(await page.locator('.info-stats-visits-row .info-card-label').textContent(), /（近7天）$/);
-            await period.locator('[data-days="30"]').click();
-            await wakes.filter({ hasText: /^89$/ }).waitFor();
-        }
+        // The first 30 days of the 90-day fixture contain 89 wakes and 658 composite minutes.
+        const tracking = page.locator('.info-stats-tracking-row .info-card-value');
+        assert.equal(await tracking.first().textContent(), '89');
+        assert.equal(await tracking.nth(1).textContent(), await page.evaluate(() => HistoryStatsService.formatActiveTime(658 * 60000)));
         for (let i = 0; i < 80 && !count('echarts.min.js'); i++) await page.waitForTimeout(25);
         assert.equal(count('echarts.min.js'), 1, 'information card warms ECharts before clicking');
         if (process.env.BCS_SCREENSHOTS && lang === 'zh_CN') {
@@ -215,6 +239,16 @@ test('bookmark info opens linked daily trends from local history and tracking', 
     await page.evaluate(() => document.documentElement.dataset.theme = 'light');
     await open('zh_CN');
     const dialog = page.locator('.usage-trends');
+    const checkCard = async () => {
+        await dialog.waitFor({ state: 'detached' });
+        assert.ok(await page.locator('#bookmark-context-menu').isVisible());
+        const card = page.locator('#bookmark-context-submenu');
+        assert.ok(await card.locator('.info-trend-btn.is-trend-return').isVisible());
+        assert.equal(await card.locator('.info-trend-btn').evaluate(el => getComputedStyle(el).borderColor), 'rgb(233, 151, 63)');
+        await card.locator('[data-role="close-info-popover"]').click();
+        assert.ok(await card.isHidden());
+        assert.ok(await page.locator('#bookmark-context-menu').isHidden());
+    };
     const checkCustomLayout = async lang => {
         const form = dialog.locator('.usage-trends-custom');
         const month = form.locator('input[data-date-name="start"][data-date-part="month"]');
@@ -266,7 +300,7 @@ test('bookmark info opens linked daily trends from local history and tracking', 
     await plot.press('ArrowLeft');
     assert.match(await dialog.locator('.usage-trends-live').textContent(), /综合时长/);
     await page.keyboard.press('Escape');
-    await dialog.waitFor({ state: 'detached' });
+    await checkCard();
     const folder = (await page.evaluate(id => chrome.bookmarks.get(id), item.parentId))[0];
     await open('zh_CN', folder);
     assert.equal(await dialog.locator('select').count(), 0);
@@ -274,8 +308,8 @@ test('bookmark info opens linked daily trends from local history and tracking', 
         await page.waitForTimeout(550);
         await dialog.screenshot({ path: path.join(process.env.BCS_SCREENSHOTS, 'folder-trend.png') });
     }
-    await page.keyboard.press('Escape');
-    await dialog.waitFor({ state: 'detached' });
+    await page.mouse.click(2, 2);
+    await checkCard();
     await page.setViewportSize({ width: 352, height: 680 });
     // The menu intentionally closes on resize. Let that event run before reopening it.
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => resolve())));
@@ -293,13 +327,13 @@ test('bookmark info opens linked daily trends from local history and tracking', 
         await dialog.screenshot({ path: path.join(process.env.BCS_SCREENSHOTS, 'trend-narrow.png') });
     }
     await dialog.locator('.usage-trends-close').click();
-    await dialog.waitFor({ state: 'detached' });
+    await checkCard();
     await open('en', folder);
     assert.equal(count('echarts.min.js'), 1);
     assert.match(await dialog.locator('.usage-trends-scope').textContent(), /1 unique URL$/);
     assert.equal(await dialog.evaluate(d => d.scrollWidth <= d.clientWidth), true);
     await page.keyboard.press('Escape');
-    await dialog.waitFor({ state: 'detached' });
+    await checkCard();
     assert.deepEqual(errors, []);
 });
 
@@ -318,6 +352,18 @@ test('trend downloads share actual dates, with a self-contained image and a four
     await session.send('Browser.setDownloadBehavior', { behavior: 'default' });
     await page.waitForFunction(() => window.HistoryStatsService && window.TimeTrackingClient && window.downloadSearchExportTextFile);
     const dialog = page.locator('.usage-trends');
+    const checkCloseCorner = async () => {
+        const offsets = await dialog.locator('.usage-trends-head').evaluate(header => {
+            const rect = header.getBoundingClientRect();
+            const style = getComputedStyle(header);
+            const close = header.querySelector('.usage-trends-close').getBoundingClientRect();
+            const title = header.querySelector('.usage-trends-title').getBoundingClientRect();
+            return [close.top - rect.top - parseFloat(style.paddingTop),
+                rect.right - close.right - parseFloat(style.paddingRight), close.left - title.right];
+        });
+        const [top, right, gap] = offsets;
+        assert.ok(Math.abs(top) < 1 && Math.abs(right) < 1 && gap > 0, 'close button offsets ' + offsets);
+    };
     const save = async (format, subject = 'bookmark') => {
         const button = format === 'csv' ? 'csv' : 'png';
         const previous = await page.evaluate(() => chrome.downloads.search({}));
@@ -392,6 +438,7 @@ test('trend downloads share actual dates, with a self-contained image and a four
     }, longName);
     const name = dialog.locator('.usage-trends-object-name');
     assert.ok((await name.boundingBox()).width > 420);
+    await checkCloseCorner();
     if (process.env.BCS_SCREENSHOTS) await dialog.locator('.usage-trends-head').screenshot({ path: path.join(process.env.BCS_SCREENSHOTS, 'long-name.png') });
     const longImage = await save('png', 'long-name');
     assert.equal(longImage.bytes.readUInt32BE(16), image.bytes.readUInt32BE(16));
@@ -430,11 +477,23 @@ test('trend downloads share actual dates, with a self-contained image and a four
     assert.equal(await dialog.locator('.usage-trends-stage svg').count(), 1);
     await dialog.locator('.usage-trends-close').click();
     await dialog.waitFor({ state: 'detached' });
+    await page.evaluate(async () => {
+        const { openBookmarkTrends } = await import('./charts/bookmark_trends.js');
+        const item = { url: 'https://charts.test/guide?a=1&b=2' };
+        await openBookmarkTrends({ title: 'charts.test', lang: 'en', loadDomain: () => [item, item] });
+    });
+    const domain = await save('svg', 'domain');
+    assert.match(domain.filename, /^Bookmark-Canvas-Domain-charts\.test-/);
+    assert.match(domain.bytes.toString(), /Domain trends.*charts\.test.*Current domain group · 1 unique URL</s);
+    assert.doesNotMatch(domain.bytes.toString(), /subfolders|Folder trends/);
+    await dialog.locator('.usage-trends-close').click();
+    await dialog.waitFor({ state: 'detached' });
     await page.evaluate(async title => {
         const { openBookmarkTrends } = await import('./charts/bookmark_trends.js');
         await openBookmarkTrends({ title, lang: 'en', loadFolder: () => ({ title, children: [] }) });
     }, 'LongFolderName'.repeat(14));
     assert.ok(await name.evaluate(el => el.scrollWidth <= el.clientWidth && el.clientHeight > parseFloat(getComputedStyle(el).lineHeight)));
+    await checkCloseCorner();
     assert.ok(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth));
     assert.ok(await dialog.locator('.usage-trends-close').isVisible());
     if (process.env.BCS_SCREENSHOTS) await dialog.locator('.usage-trends-head').screenshot({ path: path.join(process.env.BCS_SCREENSHOTS, 'long-folder.png') });
@@ -547,6 +606,35 @@ test('left hover action opens nested folder and bookmark trends without leaving 
                 - range.getBoundingClientRect().left;
         });
         assert.ok(Math.abs(offset) < 0.5, `Settings triangle and first heading differ by ${offset}px`);
+        const headings = await overview.locator('.canvas-info-metrics-header .canvas-info-range').evaluateAll(badges =>
+            badges.map(badge => {
+                const column = badge.parentElement;
+                const range = document.createRange();
+                range.selectNodeContents(column.firstChild);
+                const title = range.getBoundingClientRect();
+                range.selectNodeContents(badge);
+                const period = range.getBoundingClientRect();
+                const field = column.dataset.column;
+                if (['visits', 'wakes', 'activeTime'].includes(field)) {
+                    const center = rect => rect.left + rect.width / 2;
+                    const target = center(column.getBoundingClientRect());
+                    return { field, offset: center(title) - target, periodOffset: center(period) - target };
+                }
+                // Compare with the next Chinese character so lightbox zoom cancels out.
+                range.setStart(badge.firstChild, 0);
+                range.setEnd(badge.firstChild, 1);
+                const bracket = range.getBoundingClientRect();
+                range.setStart(badge.firstChild, 1);
+                range.setEnd(badge.firstChild, 2);
+                return { field, periodOffset: bracket.left - title.left,
+                    bracketEm: bracket.width / range.getBoundingClientRect().width };
+            }));
+        assert.equal(headings.length, 5);
+        for (const { field, offset, periodOffset, bracketEm } of headings) {
+            assert.ok(Math.abs(periodOffset) < 1, `${field} period offset ${periodOffset}px`);
+            if (offset !== undefined) assert.ok(Math.abs(offset) < 1, `${field} title offset ${offset}px`);
+            else assert.ok(bracketEm > 0 && bracketEm < 0.65, `${field} opening bracket width ${bracketEm}em`);
+        }
     };
     await checkHeadingAlignment();
     const treeOffset = await overview.locator('.canvas-info-metrics-header [data-column="tree"]').evaluate(el => {
@@ -592,6 +680,14 @@ test('left hover action opens nested folder and bookmark trends without leaving 
     assert.equal(await page.locator('dialog.usage-trends[open]').count(), 0);
     await page.keyboard.press('Escape');
     await release();
+    assert.ok(await info.isVisible());
+    assert.equal(await info.locator('.is-trend-return').count(), 0);
+    await info.locator('.info-trend-btn').click();
+    await page.locator('dialog.usage-trends[open] .usage-trends-close').click();
+    await page.locator('dialog.usage-trends').waitFor({ state: 'detached' });
+    assert.ok(await info.locator('.info-trend-btn.is-trend-return').isVisible());
+    await page.keyboard.press('Escape');
+    assert.ok(await info.isHidden());
     assert.ok(await overview.isVisible());
     const settings = overview.locator('.canvas-info-settings');
     await settings.locator('summary').click();
@@ -671,14 +767,14 @@ test('left hover action opens nested folder and bookmark trends without leaving 
         assert.deepEqual(await button.boundingBox(), before, 'Pressing the trend button must not shift it');
         await page.mouse.up();
         await dialog.locator('.usage-trends-plot svg').waitFor();
-        assert.equal(await dialog.locator('[aria-pressed="true"]').textContent(), '近 7 天');
+        assert.equal(await dialog.locator('[aria-pressed="true"]').textContent(), '近 30 天');
         if (folder) {
             assert.match(await dialog.locator('.usage-trends-scope').textContent(), /去重后共 2 个网址/);
             if (process.env.BCS_SCREENSHOTS) {
                 await page.waitForTimeout(550);
                 await page.screenshot({ path: path.join(process.env.BCS_SCREENSHOTS, 'overview-trend.png') });
             }
-            await dialog.getByText('近 30 天').click();
+            await dialog.getByText('近 90 天').click();
             assert.equal(await dialog.locator('select').count(), 0);
             assert.match(await dialog.locator('.usage-trends-plot').textContent(), /综合时长/);
         } else {
@@ -692,8 +788,22 @@ test('left hover action opens nested folder and bookmark trends without leaving 
         else await page.keyboard.press('Escape');
         await dialog.waitFor({ state: 'detached' });
         assert.equal(await overview.isVisible(), true);
+        assert.ok(await target.evaluate(el => el.classList.contains('is-trend-return')));
+        assert.notEqual(await target.locator('.canvas-info-metrics').evaluate(el => getComputedStyle(el).backgroundColor), 'rgba(0, 0, 0, 0)');
         assert.deepEqual(await button.boundingBox(), before);
         assert.ok(await button.evaluate(b => b === document.activeElement));
+    }
+    assert.deepEqual(await overview.locator('.canvas-info-range').allTextContents(), Array(5).fill('（近7天）'));
+    // Opening the chart ignores both the previous chart selection and the overview filters.
+    for (const [key, preset] of [['unified', 'all'], ['counted', '7']]) {
+        await settings.locator('summary').click();
+        await settings.locator(`[data-range-control="${key}"] [data-preset="${preset}"]`).click();
+        await settings.locator('.canvas-info-settings-dismiss').click();
+        await row.locator('.canvas-info-trend').press('Enter');
+        await dialog.locator('.usage-trends-plot svg').waitFor();
+        assert.equal(await dialog.locator('[aria-pressed="true"]').getAttribute('data-preset'), '30');
+        await dialog.locator('.usage-trends-close').click();
+        await dialog.waitFor({ state: 'detached' });
     }
     await page.keyboard.press('Escape');
     await overview.waitFor({ state: 'detached' });
@@ -1117,10 +1227,396 @@ test('a trend can use the card read once, but a new visit or removal invalidates
     assert.deepEqual(samples, [[1, false], [1, true], [2, true], [0, true]]);
 });
 
+test('search opens existing trends on demand for grid bookmarks and merged table folders without exporting the action', async t => {
+    const { page, count } = await trackVendorRequests(t);
+    const errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+    await page.waitForFunction(() => window.CanvasSearchFilters && isCanvasSearchStateReady());
+    await page.evaluate(async () => {
+        currentLang = window.currentLang = 'zh_CN';
+        setSearchPanelViewMode('grid');
+        const url = 'https://search.test/one';
+        const folder = await chrome.bookmarks.create({ title: 'SearchFixture folder' });
+        const other = await chrome.bookmarks.create({ title: 'SearchFixture folder' });
+        await chrome.bookmarks.create({ title: 'SearchFixture page', url, parentId: folder.id });
+        await chrome.bookmarks.create({ title: 'Duplicate', url, parentId: other.id });
+        await chrome.bookmarks.create({ title: 'Second', url: 'https://search.test/two', parentId: other.id });
+        await chrome.history.addUrl({ url });
+        await CanvasProtocolBridge.syncPermanentMainTreeFromChromeBookmarks({ reason: 'test-fixture', assumeClean: false });
+        await HistoryStatsService.ensureMemoryLoaded({ force: true, awaitSync: true });
+        const filters = CanvasSearchFilters.state('bookmark');
+        for (const key of ['counted', 'wakes', 'activeTime']) filters[key].preset = '7';
+    });
+    const input = page.locator('#searchInput');
+    await input.fill('SearchFixture');
+    await input.press('Enter');
+    const panel = page.locator('#searchResultsPanel');
+    const info = panel.locator('.search-result-item').filter({ hasText: 'SearchFixture page' }).locator('.canvas-bookmark-details-toggle').first();
+    const cardStyle = trigger => trigger.evaluate(async el => {
+        const card = el.closest('.search-result-item');
+        await Promise.all(card.getAnimations().map(animation => animation.finished));
+        const style = getComputedStyle(card);
+        return {
+            background: style.backgroundColor, border: style.borderColor,
+            shape: [style.borderWidth, style.borderStyle, style.borderRadius,
+                style.boxShadow.replace(style.borderColor, 'accent'), style.transform, style.outline]
+        };
+    });
+    await info.hover();
+    const hovered = await cardStyle(info);
+    await info.click();
+    const button = page.locator('#searchGridDetailsBubble .canvas-search-trend');
+    await button.waitFor();
+    assert.equal(await button.textContent(), '使用趋势');
+    assert.ok(await button.evaluate(el => el.parentElement.classList.contains('canvas-grid-bubble-body')
+        && el === el.parentElement.firstElementChild
+        && getComputedStyle(el.parentElement).maxHeight === '300px'
+        && el.offsetWidth >= el.parentElement.clientWidth - 4));
+    const gridExport = await page.evaluate(async () => {
+        const context = await collectBookmarkExportTargetContext();
+        return [buildSearchGridMarkdownList(context.visualRows, true), await buildSearchExportJsonProtocol(context)];
+    });
+    assert.match(gridExport[0], /SearchFixture/);
+    assert.doesNotMatch(JSON.stringify(gridExport), /usageTrend|趋势/);
+    assert.equal(count('echarts.min.js'), 0);
+    await button.click();
+    const dialog = page.locator('dialog.usage-trends');
+    await dialog.locator('.usage-trends-plot svg').waitFor();
+    assert.equal(await dialog.locator('.usage-trends-object').textContent(), 'SearchFixture page');
+    assert.equal(await dialog.locator('[aria-pressed="true"]').getAttribute('data-preset'), '30');
+    const returning = panel.locator('.search-result-item.is-trend-return');
+    assert.equal(await returning.count(), 0);
+    await dialog.locator('[data-preset="90"]').click();
+    await dialog.locator('.usage-trends-close').click();
+    await dialog.waitFor({ state: 'detached' });
+    assert.deepEqual(await page.evaluate(() => {
+        const filters = CanvasSearchFilters.state('bookmark');
+        return [filters.counted.preset, filters.wakes.preset, filters.activeTime.preset];
+    }), ['7', '7', '7']);
+    assert.ok(await panel.isVisible());
+    await page.mouse.move(1, 1);
+    assert.equal(await returning.count(), 1);
+    const returned = await cardStyle(info);
+    assert.deepEqual(returned.shape, hovered.shape, 'closing trends preserves the hover border, shadow and lift');
+    assert.equal(returned.border, 'rgb(233, 151, 63)');
+    assert.notEqual(returned.background, hovered.background);
+    await returning.waitFor({ state: 'detached' });
+    assert.notEqual((await cardStyle(info)).border, returned.border, 'the orange border clears without further input');
+    await panel.locator('.canvas-bookmark-type-btn[data-type="folder"]').click();
+    await page.evaluate(() => setSearchPanelViewMode('table', { rerender: true }));
+    const trend = panel.locator('.tabulator-cell[tabulator-field="usageTrend"] button');
+    await trend.waitFor();
+    const order = await page.evaluate(() => canvasSearchTabulatorInstance.getColumns().map(col => col.getField()));
+    assert.deepEqual(order, ['index', 'title', 'locations', 'path', 'usageTrend', 'tags', 'note', 'url',
+        'dateAdded', 'lastVisitTime', 'visitCount', 'wakeCount', 'activeTime']);
+    const exported = await page.evaluate(() => {
+        const rows = canvasSearchTabulatorInstance.getData();
+        return [getActiveTableExportDataColumns().map(col => col.field), buildSearchTableCsv(rows, true), buildSearchTableMarkdown(rows, true)];
+    });
+    assert.ok(exported[0].includes('visitCount'));
+    assert.doesNotMatch(JSON.stringify(exported), /usageTrend|趋势/);
+    await trend.click();
+    await dialog.locator('.usage-trends-plot svg').waitFor();
+    assert.equal(await dialog.locator('.usage-trends-object').textContent(), 'SearchFixture folder');
+    assert.equal(await dialog.locator('[aria-pressed="true"]').getAttribute('data-preset'), '30');
+    assert.match(await dialog.locator('.usage-trends-scope').textContent(), /2 个网址/);
+    await page.keyboard.press('Escape');
+    await dialog.waitFor({ state: 'detached' });
+    assert.ok(await trend.isVisible());
+    assert.equal(await trend.evaluate(el => {
+        const row = el.closest('.tabulator-row.is-trend-return');
+        return row && getComputedStyle(row, '::after').borderLeftColor;
+    }), 'rgb(233, 151, 63)');
+    await panel.locator('.canvas-bookmark-type-btn[data-type="bookmark"]').click();
+    await panel.getByRole('button', { name: '使用趋势 · SearchFixture page' }).press('Enter');
+    await dialog.locator('.usage-trends-plot svg').waitFor();
+    assert.equal(await dialog.locator('.usage-trends-object').textContent(), 'SearchFixture page');
+    await page.keyboard.press('Escape');
+    await dialog.waitFor({ state: 'detached' });
+
+    assert.equal(count('echarts.min.js'), 1);
+    const shell = await page.context().newPage();
+    shell.on('pageerror', error => errors.push(error.message));
+    shell.setDefaultTimeout(6000);
+    await shell.emulateMedia({ reducedMotion: 'reduce' });
+    await shell.setViewportSize({ width: 360, height: 680 });
+    await shell.goto(new URL('/panel-shell.html', page.url()).href);
+    const side = await (await shell.locator('#canvasSidePanelFrame').elementHandle()).contentFrame();
+    await side.waitForFunction(() => window.CanvasSearchFilters && isCanvasSearchStateReady());
+    await side.evaluate(() => {
+        currentLang = window.currentLang = 'en';
+        CanvasSearchFilters.state('bookmark').wakes.preset = '90';
+        setSidePanelSearchExpanded(true);
+        setSearchPanelViewMode('grid');
+    });
+    await side.locator('#searchInput').fill('SearchFixture');
+    await side.locator('#searchInput').press('Enter');
+    const sidePanel = side.locator('#searchResultsPanel');
+    await sidePanel.locator('.canvas-bookmark-type-btn[data-type="folder"]').click();
+    const folderInfo = sidePanel.locator('.search-result-item .canvas-bookmark-details-toggle').first();
+    await folderInfo.click();
+    const sideButton = side.locator('#searchGridDetailsBubble .canvas-search-trend');
+    assert.equal(await sideButton.textContent(), 'Usage trends');
+    assert.ok(await sideButton.evaluate(el => {
+        const rect = el.closest('#searchGridDetailsBubble').getBoundingClientRect();
+        return el === el.parentElement.firstElementChild && rect.right <= innerWidth && rect.top >= 0 && rect.bottom <= innerHeight;
+    }));
+    await sideButton.press('Enter');
+    const sideDialog = side.locator('dialog.usage-trends');
+    await sideDialog.locator('.usage-trends-plot svg').waitFor();
+    assert.match(await sideDialog.locator('.usage-trends-scope').textContent(), /2 unique URLs/);
+    assert.equal(await sideDialog.locator('[aria-pressed="true"]').getAttribute('data-preset'), '30');
+    await sideDialog.locator('.usage-trends-plot').press('Escape');
+    await sideDialog.waitFor({ state: 'detached' });
+    assert.ok(await sidePanel.isVisible());
+    assert.ok(await folderInfo.evaluate(el => el.closest('.search-result-item').classList.contains('is-trend-return')),
+        'Escape also marks the folder in reduced motion mode');
+    assert.equal((await cardStyle(folderInfo)).border, returned.border);
+    await side.evaluate(() => setSearchPanelViewMode('table', { rerender: true }));
+    await sidePanel.getByRole('button', { name: 'Usage trends · SearchFixture folder' }).click();
+    await sideDialog.locator('.usage-trends-plot svg').waitFor();
+    assert.ok(await sideDialog.evaluate(el => el.scrollWidth <= el.clientWidth));
+    await sideDialog.locator('.usage-trends-close').click();
+    await sideDialog.waitFor({ state: 'detached' });
+    assert.ok(await sidePanel.isVisible());
+    assert.deepEqual(errors, []);
+});
+
+test('domain trends use matching unique URLs in root grids and host tables', async t => {
+    const { page, count } = await trackVendorRequests(t);
+    await page.waitForFunction(() => window.CanvasSearchFilters && isCanvasSearchStateReady());
+    const parent = await page.evaluate(async () => {
+        const folder = await chrome.bookmarks.create({ title: 'Domain fixture' });
+        for (const [title, path] of [['MatchProbe A', 'a.example.test/one'], ['MatchProbe copy', 'a.example.test/one'],
+            ['MatchProbe B', 'b.example.test/two'], ['unrelated', 'a.example.test/three']]) {
+            const url = 'https://' + path;
+            await chrome.bookmarks.create({ title, url, parentId: folder.id });
+            await chrome.history.addUrl({ url });
+        }
+        await HistoryStatsService.ensureMemoryLoaded({ force: true, awaitSync: true });
+        return folder.id;
+    });
+    await page.waitForFunction(async id => {
+        const result = await CanvasProtocolBridge.syncPermanentMainTreeFromChromeBookmarks({ reason: 'test-fixture', assumeClean: false });
+        return !result?.skipped && HistoryStatsService.extractLeafBookmarks(await readPermanentNodeForPayload(id)).length === 4;
+    }, parent, { polling: 150 });
+    await page.reload();
+    await page.waitForFunction(() => window.CanvasSearchFilters && isCanvasSearchStateReady());
+    await page.evaluate(() => {
+        currentLang = window.currentLang = 'zh_CN';
+        setSearchPanelViewMode('grid');
+    });
+    await page.locator('#searchInput').fill('MatchProbe');
+    const panel = page.locator('#searchResultsPanel');
+    // Focus initially opens the unfiltered domain suggestions. Wait for the typed query.
+    await panel.locator('.search-result-item').filter({ hasText: 'MatchProbe B' }).first().waitFor();
+    await panel.locator('.canvas-bookmark-type-btn[data-type="domain"]').click();
+    await panel.locator('.domain-group .canvas-bookmark-details-toggle').first().click();
+    const trend = page.locator('#searchGridDetailsBubble .canvas-grid-bubble-body > .canvas-search-trend:first-child');
+    await trend.waitFor();
+    assert.equal(count('echarts.min.js'), 0);
+    await trend.click();
+    const chart = page.locator('dialog.usage-trends');
+    await chart.locator('.usage-trends-plot svg').waitFor();
+    assert.equal(await chart.locator('[data-object-type="domain"]').textContent(), 'example.test');
+    assert.match(await chart.locator('.usage-trends-scope').textContent(), /去重后共 2 个网址/);
+    await page.keyboard.press('Escape');
+    await chart.waitFor({ state: 'detached' });
+    assert.ok(await panel.locator('.domain-group.is-trend-return').isVisible());
+    await panel.locator('[data-domain-group="host"]').click();
+    await page.evaluate(() => setSearchPanelViewMode('table', { rerender: true }));
+    await panel.getByRole('button', { name: '使用趋势 · a.example.test' }).click();
+    await chart.locator('.usage-trends-plot svg').waitFor();
+    assert.match(await chart.locator('.usage-trends-scope').textContent(), /去重后共 1 个网址/);
+    assert.ok(await page.evaluate(() => !getActiveTableExportDataColumns().some(c => c.field === 'usageTrend')));
+    await chart.locator('.usage-trends-close').click();
+    await chart.waitFor({ state: 'detached' });
+    assert.ok(await panel.locator('.tabulator-row.is-trend-return').getByRole('button', { name: '使用趋势 · a.example.test' }).isVisible());
+});
+
+test('tracking and all three ranking kinds open the shared chart without navigating', async t => {
+    const { page, count } = await trackVendorRequests(t);
+    await page.waitForFunction(() => window.CanvasInfoManage && isCanvasSearchStateReady());
+    await page.evaluate(async () => {
+        currentLang = window.currentLang = 'zh_CN';
+        const folder = await chrome.bookmarks.create({ title: 'RankFixture' });
+        const url = 'https://ranking.test/one';
+        await chrome.bookmarks.create({ title: 'RankFixture page', url, parentId: folder.id });
+        await chrome.history.addUrl({ url });
+        await HistoryStatsService.ensureMemoryLoaded({ force: true, awaitSync: true });
+        const command = TimeTrackingClient.command;
+        TimeTrackingClient.command = async request => {
+            const result = await command(request);
+            if (request.command !== 'overview') return result;
+            return { ...result, activeSessions: [{ canonicalUrl: HistoryStatsService.normalizeHistoryUrl(url),
+                state: 'ACTIVE', totals: [8000, 7000, 2], tabs: [{ id: 54, active: true }] }] };
+        };
+        window.unexpectedNavigation = 0;
+        window.openBookmark = chrome.tabs.update = () => window.unexpectedNavigation++;
+        localStorage.setItem('bcs_info_manage_section_open_v1', JSON.stringify({ ranking: true }));
+        localStorage.setItem('bcs_info_manage_ranking_preferences_v1', JSON.stringify({ metric: 'visits', range: '7' }));
+        await CanvasInfoManage.open();
+    });
+    const chart = page.locator('dialog.usage-trends');
+    const check = async (kind, days, row) => {
+        await chart.locator('.usage-trends-plot svg').waitFor();
+        assert.equal(await chart.locator('.usage-trends-object').getAttribute('data-object-type'), kind);
+        assert.equal(await chart.locator('[aria-pressed="true"]').getAttribute('data-preset'), days);
+        await page.keyboard.press('Escape');
+        await chart.waitFor({ state: 'detached' });
+        assert.ok(await page.locator('#canvasInfoManageModal').isVisible());
+        assert.ok(await row.evaluate(el => el.classList.contains('is-trend-return')));
+        assert.notEqual(await row.evaluate(el => getComputedStyle(el).backgroundColor), 'rgba(0, 0, 0, 0)');
+        if (days === '7') assert.equal(await row.evaluate(el => getComputedStyle(el).borderColor), 'rgb(233, 151, 63)');
+        assert.equal(await page.locator('#canvasInfoManageModal .is-trend-return').count(), 1);
+    };
+    const checkOverlay = async row => {
+        // Escape can restore keyboard focus to the previous trigger. Test the idle state without it.
+        await row.evaluate(el => el.closest('[role="region"]').focus({ preventScroll: true }));
+        await row.scrollIntoViewIfNeeded();
+        await page.mouse.move(1, 1);
+        const layout = () => row.evaluate(el => {
+            const anchor = el.getBoundingClientRect();
+            const trigger = el.querySelector('.info-manage-trend');
+            const rect = trigger.getBoundingClientRect();
+            const style = getComputedStyle(trigger);
+            return {
+                fields: [...el.children].filter(child => child !== trigger).map(child => {
+                    const box = child.getBoundingClientRect();
+                    return [box.x - anchor.x, box.width, box.height];
+                }),
+                opacity: style.opacity, hit: style.pointerEvents, position: style.position,
+                right: anchor.right - rect.right, width: rect.width
+            };
+        });
+        const before = await layout();
+        assert.equal(before.opacity, '0');
+        assert.equal(before.hit, 'none');
+        await row.hover();
+        const after = await layout();
+        assert.deepEqual(after.fields, before.fields);
+        assert.equal(after.opacity, '1');
+        assert.equal(after.hit, 'auto');
+        assert.equal(after.position, 'absolute');
+        assert.ok(after.width > 0 && after.right >= 0 && after.right <= 6);
+        const button = row.locator('.info-manage-trend');
+        const backgroundAlpha = () => button.evaluate(async el => {
+            await Promise.all(el.getAnimations().map(a => a.finished));
+            const style = getComputedStyle(el);
+            if (style.boxShadow !== 'none') throw new Error('Unexpected overlay shadow: ' + style.boxShadow);
+            const ctx = document.createElement('canvas').getContext('2d');
+            ctx.fillStyle = style.backgroundColor;
+            ctx.fillRect(0, 0, 1, 1);
+            return ctx.getImageData(0, 0, 1, 1).data[3] / 255;
+        });
+        const idle = await backgroundAlpha();
+        await button.hover();
+        const hover = await backgroundAlpha();
+        assert.ok(idle > 0 && idle < hover && hover < 0.7, 'overlay background opacity: ' + [idle, hover]);
+        return hover;
+    };
+    const liveRow = page.locator('.info-manage-live-row');
+    const live = liveRow.locator('.info-manage-trend');
+    assert.equal(await page.locator('.info-manage-live-table th').count(), 5);
+    await checkOverlay(liveRow);
+    assert.equal(count('echarts.min.js'), 0);
+    await live.click();
+    await check('bookmark', '30', liveRow);
+    for (const kind of ['bookmark', 'folder', 'domain']) {
+        await page.locator(`[data-entity="${kind}"]`).click();
+        const name = { bookmark: 'RankFixture page', folder: 'RankFixture', domain: 'ranking.test' }[kind];
+        const row = page.locator('.info-ranking-item').filter({ has: page.getByText(name, { exact: true }) }).first();
+        const button = row.locator('.info-manage-trend');
+        await checkOverlay(row);
+        if (kind === 'bookmark') {
+            await page.mouse.move(1, 1);
+            assert.equal(await button.evaluate(el => getComputedStyle(el).opacity), '0');
+            await row.locator('button.info-ranking-title').focus();
+            await page.keyboard.press('Tab');
+            assert.ok(await button.evaluate(el => document.activeElement === el));
+        }
+        assert.equal(await button.evaluate(el => getComputedStyle(el).opacity), '1');
+        if (kind === 'bookmark') await button.press('Enter');
+        else await button.click();
+        await check(kind, '7', row);
+    }
+    await page.setViewportSize({ width: 360, height: 680 });
+    for (const theme of ['light', 'dark']) {
+        await page.evaluate(theme => {
+            document.documentElement.dataset.theme = theme;
+            document.body.classList.toggle('dark-mode', theme === 'dark');
+        }, theme);
+        for (const row of [liveRow, page.locator('.info-ranking-item').first()]) {
+            const hover = await checkOverlay(row);
+            if (theme === 'dark') assert.ok(hover < 0.3, 'dark overlay opacity: ' + hover);
+        }
+    }
+    assert.equal(await page.evaluate(() => window.unexpectedNavigation), 0);
+    assert.equal(count('echarts.min.js'), 1);
+});
+
+test('each ranking metric, period and entity opens the matching daily series', async t => {
+    const page = await openExtension(t);
+    await page.waitForFunction(() => window.CanvasInfoManage && isCanvasSearchStateReady());
+    await page.evaluate(async () => {
+        currentLang = window.currentLang = 'zh_CN';
+        const folder = await chrome.bookmarks.create({ title: 'Daily group' });
+        const url = 'https://daily.test/doc';
+        await chrome.bookmarks.create({ title: 'Daily page', url, parentId: folder.id });
+        await chrome.history.addUrl({ url });
+        const { openSearchDb } = await import('./search/open_search_db.js');
+        const { localDay } = await import('./tracking/time_tracking_core.js');
+        const db = await openSearchDb(), now = Date.now();
+        await db.put('time_tracking', { canonicalUrl: 'daily.test/doc', archive: [120000, 0, 5, 0],
+            recentDays: { [localDay(now)]: [60000, 20000, 2, now],
+                [localDay(now) - 7]: [30000, 10000, 3, now - 7 * 86400000] }, updatedAt: now });
+        TimeTrackingClient.release();
+        await HistoryStatsService.ensureMemoryLoaded({ force: true, awaitSync: true });
+        localStorage.setItem('bcs_info_manage_section_open_v1', JSON.stringify({ ranking: true }));
+        await CanvasInfoManage.open();
+        // Read the displayed series via its existing CSV action without writing files.
+        window.downloadSearchExportTextFile = content => { window.dailyCsv = content; return true; };
+        window.showCanvasToastSafe = () => {};
+    });
+    const chart = page.locator('dialog.usage-trends');
+    const list = page.locator('[data-role="ranking-list"]');
+    for (const [entity, name] of [['bookmark', 'Daily page'], ['folder', 'Daily group'], ['domain', 'daily.test']]) {
+        await page.locator(`[data-entity="${entity}"]`).click();
+        for (const metric of ['composite', 'wakes', 'visits']) {
+            await page.locator('select[aria-label="排行指标"]').selectOption(metric);
+            for (const range of ['1', '7', '30', '90', 'all']) {
+                const label = [entity, metric, range].join('/');
+                await page.locator(`[data-range="${range}"]`).click();
+                await page.waitForFunction(expected => {
+                    const key = document.querySelector('[data-role="ranking-list"]')._rankingViewKey;
+                    const state = key && JSON.parse(key);
+                    return state && [state.entity, state.metric, state.range].join('/') === expected;
+                }, label);
+                const row = list.locator('.info-ranking-item').filter({ has: page.getByText(name, { exact: true }) }).first();
+                await row.evaluate(el => el.querySelector('.info-manage-trend').click());
+                await chart.locator('.usage-trends-plot svg').waitFor();
+                assert.equal(await chart.locator('.usage-trends-object').getAttribute('data-object-type'), entity, label);
+                assert.equal(await chart.locator('[aria-pressed="true"]').getAttribute('data-preset'), range, label);
+                const data = await chart.evaluate(el => {
+                    window.dailyCsv = null;
+                    el.querySelector('[data-export-format="csv"]').click();
+                    return window.dailyCsv.split('\r\n').slice(1);
+                });
+                assert.equal(data.length, range === 'all' ? 90 : Number(range), label);
+                assert.match(data.at(-1), /,"1","2","60000"$/, label);
+                if (data.length > 7) assert.match(data.at(-8), /,"0","3","30000"$/, label);
+                await chart.evaluate(el => el.close());
+                await chart.waitFor({ state: 'detached' });
+            }
+        }
+    }
+});
+
 test('bookmark search keeps unused bookmarks while switching usage periods', async t => {
     const page = await openExtension(t);
     await page.waitForFunction(() => window.CanvasSearchFilters && isCanvasSearchStateReady());
     await page.evaluate(async () => {
+        currentLang = window.currentLang = 'zh_CN';
         await chrome.bookmarks.create({ title: 'RangeFixture unused', url: 'https://unused.test/doc' });
         await chrome.bookmarks.create({ title: 'RangeFixture used', url: 'https://used.test/doc' });
         await chrome.history.addUrl({ url: 'https://used.test/doc' });
@@ -1150,6 +1646,34 @@ test('bookmark search keeps unused bookmarks while switching usage periods', asy
     for (const [key, days] of [['visitCount', 7], ['wakeCount', 90], ['activeTime', 30]]) {
         assert.match(await heading(key).textContent(), new RegExp('（近' + days + '天）'), key);
     }
+    // Measure the text against the entire column, including the sort arrow's space.
+    const checkPeriodAlignment = async field => {
+        const offsets = await heading(field).evaluate(el => {
+            const column = el.closest('.tabulator-col');
+            const center = rect => rect.left + rect.width / 2;
+            const target = center(column.getBoundingClientRect());
+            const textRect = node => {
+                const range = document.createRange();
+                range.selectNodeContents(node);
+                return range.getBoundingClientRect();
+            };
+            const label = textRect(el.querySelector('.canvas-search-period-heading > span'));
+            const period = textRect(el.querySelector('small'));
+            const wrapped = period.top >= label.bottom;
+            const arrow = column.querySelector('.tabulator-arrow').getBoundingClientRect();
+            return {
+                wrapped,
+                centers: wrapped ? [center(label) - target, center(period) - target] : [(label.left + period.right) / 2 - target],
+                gap: arrow.left - Math.max(label.right, period.right)
+            };
+        });
+        assert.ok(offsets.centers.every(delta => Math.abs(delta) < 1), field + ' center ' + JSON.stringify(offsets));
+        assert.ok(offsets.gap >= 0, field + ' sort arrow overlap ' + JSON.stringify(offsets));
+        return offsets.wrapped;
+    };
+    for (const field of ['visitCount', 'wakeCount', 'activeTime']) {
+        assert.equal(await checkPeriodAlignment(field), true, field + ' should have two lines');
+    }
     for (const field of ['title', 'visitCount', 'wakeCount']) {
         const offset = await heading(field).evaluate(el => {
             const parent = el.closest('.tabulator-col').getBoundingClientRect();
@@ -1160,14 +1684,10 @@ test('bookmark search keeps unused bookmarks while switching usage periods', asy
     }
     const resizeVisits = async width => {
         await page.evaluate(width => canvasSearchTabulatorInstance.getColumn('visitCount').setWidth(width), width);
-        return heading('visitCount').evaluate(el => {
-            const label = el.querySelector('.canvas-search-period-heading > span').getBoundingClientRect();
-            const period = el.querySelector('small').getBoundingClientRect();
-            return period.top < label.bottom;
-        });
+        return checkPeriodAlignment('visitCount');
     };
-    assert.equal(await resizeVisits(200), true, 'a wide visit column fits its range on the same line');
-    assert.equal(await resizeVisits(90), false, 'the range moves below the title in a narrow column');
+    assert.equal(await resizeVisits(200), false, 'a wide visit column fits its range on the same line');
+    assert.equal(await resizeVisits(90), true, 'the range moves below the title in a narrow column');
     await heading('activeTime').scrollIntoViewIfNeeded();
     if (process.env.BCS_SCREENSHOTS) await panel.screenshot({ path: path.join(process.env.BCS_SCREENSHOTS, 'search-table-periods.png') });
     await page.evaluate(() => {

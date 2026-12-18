@@ -351,6 +351,14 @@ test('Info & Tracking modal renders origin banner, live sessions, multi-mode ran
     const resolvedIcon = 'data:image/png;base64,dGVzdA==';
     vm.runInContext('FaviconCache.memoryCache.set("github.com", "data:image/png;base64,dGVzdA=="); updateFaviconImages("https://github.com/a", "data:image/png;base64,dGVzdA==")', ctx);
     assert.equal(liveIcon.getAttribute('src'), resolvedIcon, 'asynchronously resolved icon reaches tracking UI');
+    const trends = [];
+    window.CanvasInfoMetrics = { openTrends: options => trends.push(options) };
+    const liveTrend = liveRow.querySelector('.info-manage-trend');
+    liveTrend.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    liveTrend.click();
+    assert.equal(activatedTabs.length, 0);
+    assert.equal(trends[0].initialDays, 30);
+    assert.match(trends[0].url, /github.com/);
     liveRow.click();
     assert.equal(activatedTabs[0].id, 77);
     assert.equal(sessionReads, 0, 'modern background does not read the compatibility journal');
@@ -387,9 +395,14 @@ test('Info & Tracking modal renders origin banner, live sessions, multi-mode ran
     modal.querySelector('[data-entity="folder"]').click();
     await new Promise(r => setTimeout(r, 20));
     assert.deepEqual(rankItems(), ['研发目录']);
+    modal.querySelector('.info-ranking-item .info-manage-trend').click();
+    assert.ok(trends.at(-1).loadFolder().children.length > 0);
     modal.querySelector('[data-entity="domain"]').click();
     await new Promise(r => setTimeout(r, 20));
     assert.deepEqual(rankItems(), ['github.com', 'docs.example']);
+    modal.querySelector('.info-ranking-item .info-manage-trend').click();
+    assert.equal(trends.at(-1).title, 'github.com');
+    assert.ok(trends.at(-1).loadDomain().some(bm => bm.url.includes('github.com')));
     modal.querySelector('[data-entity="bookmark"]').click();
     await new Promise(r => setTimeout(r, 20));
 
@@ -781,6 +794,7 @@ test('leaderboard loads batches within the selected top limit and preserves scro
       function openBookmarkTarget() {}
       function formatDuration(ms) { return String(ms); }
       function buildRowMetricSummary(row) { return row.title; }
+      ${manageSrc.slice(manageSrc.indexOf('    function addUsageTrendButton('), manageSrc.indexOf('    function populateLiveTableBody('))}
       ${manageSrc.slice(start, end)}
       window.rankingTest = { state: rankingState, setRows(rows) { cachedRankingRows = rows; }, render: populateRankingList };
     `;

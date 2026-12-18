@@ -69,9 +69,10 @@ test('trend range presets and custom dates select the same local-day rows', asyn
 test('trend filenames use the selected calendar days across years and keep the date suffix for long titles', async () => {
     const { trendExportName } = await trendView;
     const rows = ['2025-12-31', '2026-01-01'].map(day => ({ date: new Date(day + 'T00:00Z') }));
-    assert.equal(trendExportName(rows, '学习/资料', true, true), '书签画布-文件夹-学习_资料-20251231-20260101');
-    assert.equal(trendExportName(rows, 'Web Docs', false, false), 'Bookmark-Canvas-Bookmark-Web-Docs-20251231-20260101');
-    const name = trendExportName(rows, '📚'.repeat(100), false, true);
+    assert.equal(trendExportName(rows, '学习/资料', 'folder', true), '书签画布-文件夹-学习_资料-20251231-20260101');
+    assert.equal(trendExportName(rows, 'Web Docs', 'bookmark', false), 'Bookmark-Canvas-Bookmark-Web-Docs-20251231-20260101');
+    assert.equal(trendExportName(rows, 'example.com', 'domain', true), '书签画布-域名-example.com-20251231-20260101');
+    const name = trendExportName(rows, '📚'.repeat(100), 'bookmark', true);
     assert.ok(Buffer.byteLength(name + '.png') < 255);
     assert.ok(name.endsWith('-20251231-20260101'));
 });
