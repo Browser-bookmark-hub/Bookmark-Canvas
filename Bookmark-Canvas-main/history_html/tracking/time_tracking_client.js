@@ -21,12 +21,32 @@
         }
         loadedAt = 0;
     }
-    async function load(urls) {
+    async function readDays(urls, signal) {
+        // Capture the immutable, committed rows, never the pending-inclusive view.
+        // A cold read requests only the selected URLs, even after a version change.
+        for (;;) {
+            signal?.throwIfAborted();
+            const epoch = releaseGeneration;
+            const saved = records;
+            const payload = { command: 'read', urls };
+            if (saved && ledgerGeneration >= 0 && loadedAt) {
+                payload.ifGeneration = ledgerGeneration;
+                payload.ifRevision = revision;
+            }
+            const result = await command(payload);
+            signal?.throwIfAborted();
+            if (epoch !== releaseGeneration) continue;
+            if (result.mode !== 'unchanged') return result;
+            if (saved !== records || !loadedAt) continue;
+            return { ...result, records: urls.map(url => saved.get(url)).filter(Boolean) };
+        }
+    }
+    async function load(urls, options = {}) {
         const requestGeneration = releaseGeneration;
         const payload = { command: 'read', revision, urls };
         if (ledgerGeneration >= 0) payload.generation = ledgerGeneration;
         const [result, accounting] = await Promise.all([command(payload), core()]);
-        if (requestGeneration !== releaseGeneration) return load(urls);
+        if (requestGeneration !== releaseGeneration) return load(urls, options);
         const dateChanged = now && accounting.localDay(now) !== accounting.localDay(result.now);
         const modeChanged = settings.metricMode !== result.settings.metricMode;
         if (dateChanged || modeChanged) cache.clear();
@@ -35,7 +55,7 @@
         if (urls) {
             const map = new Map(result.records.map(row => [row.canonicalUrl, row]));
             for (const url of urls) if (result.pending[url]) map.set(url, accounting.mergeRecord(map.get(url), url, result.pending[url], now));
-            return project(map, {}, accounting);
+            return project(map, options, accounting);
         }
         const resGen = Number.isInteger(result.generation) ? result.generation : ledgerGeneration;
         const resRev = Number.isFinite(result.revision) ? result.revision : revision;
@@ -45,7 +65,7 @@
         const isDelta = result.mode === 'delta' && Array.isArray(result.deltaRecords) && Array.isArray(result.deltaUrls);
         if (isDelta && records === null) {
             revision = -1; ledgerGeneration = -1;
-            return load(urls);
+            return load(urls, options);
         }
         const signature = JSON.stringify(result.pending);
         const changed = !!result.records || isDelta || signature !== pendingSignature || dateChanged || modeChanged;
@@ -111,7 +131,7 @@
         return `${h ? `${h}h ` : ''}${m ? `${m}m ` : ''}${s}s`;
     }
     root.TimeTrackingClient = {
-        ensure, get, loadSingle: url => load([url]), command, release, markStale, format,
+        ensure, get, loadSingle: (url, options) => load([url], options), readDays, command, release, markStale, format,
         isFresh: (ttlMs = 5000) => records !== null && Date.now() - loadedAt < ttlMs,
         get revision() { return revision; },
         get generation() { return ledgerGeneration; },

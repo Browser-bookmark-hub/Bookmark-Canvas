@@ -1,6 +1,6 @@
 # Chrome Web Store Listing — Bookmark Canvas
 
-> 更新：2026-12-14。源码对应 manifest 1.5.0；文件已纳入 Git，以下内容为尚未提交到 Chrome Web Store 的草稿，不代表已发布。发布版本号、商店后台配置和截图另行确认。
+> 更新于 2026-12-18。源码对应 manifest 1.5.0。以下内容为尚未提交到 Chrome Web Store 的草稿。发布版本号、商店后台配置和截图另行确认。
 
 ## Store Listing
 
@@ -16,7 +16,9 @@ Import snapshots and shared bookmark files as new local copies. Repeated imports
 
 See local bookmark visit counts, wakes and active time in the information view, bookmark or folder details, and search results. Filter each metric by its own date range. Export an information-view tree as a JSON snapshot or CSV table. Open Settings → Records & Tracking to view live tracked tabs and rankings, export snapshots or create temporary cards, and clear visit or time records independently.
 
-Activity estimates are stored on this device. They are excluded from canvas backups and GitHub sync; selected statistics may be included in information-view, search and ranking exports. You can stop tracking at any time. Removing browser history or bookmarks does not automatically erase activity totals.
+Choose a preset or enter a custom date range in Usage trends. Save daily trends as a chart image or a four-column CSV. Both filenames include the bookmark or folder name and dates. Long names wrap in the trends view and saved images. Bookmark charts show the URL and site icon when available. Folder charts show the number of unique URLs in the folder and its subfolders.
+
+Activity estimates are stored on this device. They are excluded from canvas backups and GitHub sync. Selected statistics may be included in information-view, trend, search and ranking exports. You can stop tracking at any time. Removing browser history or bookmarks does not automatically erase activity totals.
 
 Support: https://github.com/Browser-bookmark-hub/Bookmark-Canvas/issues
 
@@ -29,7 +31,7 @@ Support: https://github.com/Browser-bookmark-hub/Bookmark-Canvas/issues
 | Asset | Status | File |
 | --- | --- | --- |
 | 128×128 store icon | Existing asset; verify with release package | `Bookmark-Canvas-main/icons/icon128.png` |
-| Store screenshots | Need updated screenshots for this feature | Browser QA screenshots are verification artifacts, not store artwork |
+| Store screenshots | Refresh the information view, custom date controls and bookmark trend export | Show a long name with a sample URL and site icon |
 | Promotional tiles | Not prepared in this implementation | — |
 
 ## Permissions Justification
@@ -82,6 +84,8 @@ Homepage: https://github.com/Browser-bookmark-hub/Bookmark-Canvas
 
 | Source version | Date | Change | Status |
 | --- | --- | --- | --- |
+| 1.5.0 working tree | 2026-12-18 | Make custom dates in Usage trends more compact and place Apply and Cancel below the dates on the right. | Draft |
+| 1.5.0 working tree | 2026-12-18 | Show site icons and wrap long names in Usage trends and saved charts. Reduce the left margin in the information view and keep rows still when opening charts. Add names, dates and scope to trend images and use matching filenames for daily CSV exports. | Draft |
 | 1.5.0 working tree | 2026-12-14 | Simplify partial exports, use short local IDs for new imports and report whether the pre-import backup was saved. | Draft, browser QA pending |
 | 1.5.0 working tree | 2026-12-11 | Preserve complete-package restore compatibility and describe overwrite effects without misidentifying newly exported packages as old. Keep protection for partial packages exported by this version. | Draft; 678 automated tests passed, browser QA pending |
 | 1.5.0 working tree | 2026-12-10 | Show the specific import error when a single dropped copy file is missing its primary bookmark file | Draft; no store submission |

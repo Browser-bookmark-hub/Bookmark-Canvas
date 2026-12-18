@@ -95,3 +95,27 @@ test('backup backdrop closes and settles the existing dialog promise', async () 
     assert.equal(window.document.getElementById('canvasBackupDialog'), null);
   } finally { dom.window.close(); }
 });
+
+test('dialog fallback checks both pointer positions against the card bounds', () => {
+  const dom = fixture();
+  try {
+    const { window } = dom;
+    const dialog = window.document.createElement('dialog');
+    dialog.getBoundingClientRect = () => ({ left: 10, top: 10, right: 100, bottom: 100 });
+    let closes = 0;
+    window.bindCanvasBackdropDismiss(dialog, () => closes++);
+    function gesture(start, end) {
+      for (const [type, x] of [['pointerdown', start], ['pointerup', end], ['click', end]]) {
+        const event = new window.MouseEvent(type, { button: 0, clientX: x, clientY: 20 });
+        Object.defineProperty(event, 'pointerId', { value: 1 });
+        dialog.dispatchEvent(event);
+      }
+    }
+    gesture(11, 11);
+    gesture(11, 1);
+    gesture(1, 11);
+    assert.equal(closes, 0);
+    gesture(1, 1);
+    assert.equal(closes, 1);
+  } finally { dom.window.close(); }
+});

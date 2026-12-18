@@ -772,7 +772,7 @@
         const previous = await readVisitMeta(tx.store);
         const at = Math.max(Date.now(), (previous.manualResetAt || 0) + 1);
         await tx.store.put({ archiveItems: [], dayBuckets: [], variants: [], missingTargets: [], knownTargets: [],
-            meta: { schemaVersion: 4, manualResetAt: at, lastPurgedAt: at, lastSyncTime: at,
+            meta: { schemaVersion: 5, manualResetAt: at, lastPurgedAt: at, lastSyncTime: at,
                 savedAt: Math.max(at, (previous.savedAt || 0) + 1), syncedWithCompleteWhitelist: false } }, BOOKMARK_STATS_KEY);
         await tx.store.put({ manualResetAt: at, savedAt: Math.max(at, (previous.savedAt || 0) + 1) }, BOOKMARK_STATS_META_KEY);
         await tx.done;

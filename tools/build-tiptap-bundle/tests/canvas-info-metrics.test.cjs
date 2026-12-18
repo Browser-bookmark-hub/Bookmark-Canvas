@@ -28,7 +28,7 @@ function fixture() {
   const requested = [];
   window.HistoryStatsService = {
     isCacheReady: () => ready,
-    ensureHistoryStatsIndex: () => new Promise(resolve => { resolveStats = () => { ready = true; resolve({ urlMap }); }; }),
+    ensureMetrics: () => new Promise(resolve => { resolveStats = () => { ready = true; resolve({ urlMap }); }; }),
     getBookmarkStatsFromIndex: (node, index) => {
       requested.push({ node, index });
       return { visitCount: node.id === 'folder' ? 9 : 4, lastVisitTime: 1735862400000 };
@@ -134,7 +134,9 @@ test('information exports include collapsed descendants, hierarchy and statistic
     assert.match(json.exportInfo, /来源：Bookmark Canvas/);
     assert.match(json.exportInfo, /首次活跃不算唤醒/);
     assert.match(json.exportInfo, /并非纯阅读时长/);
-    assert.deepEqual(json.ranges, { visitCountRange: null, wakeCountRange: null, activeTimeRange: null });
+    const visits = json.ranges.visitCountRange;
+    assert.equal(visits.end - visits.start, 30 * 86400000);
+    assert.deepEqual(json.ranges, { visitCountRange: visits, wakeCountRange: visits, activeTimeRange: visits });
     for (const item of [json.items[0], ...json.items[0].children]) {
       for (const key of ['ranges', 'capturedAt', 'visitCountRange', 'wakeCountRange', 'activeTimeRange']) assert.equal(item.searchMeta[key], undefined);
     }
@@ -222,7 +224,7 @@ test('five metric columns show creation, loading, and visit data for bookmarks a
     assert.deepEqual(headers, ['创建时间', '最近访问', '访问次数', '唤醒次数', '综合时长', '书签树']);
     const row = f.card.querySelector('[data-node-id="one"]');
     assert.equal(row.querySelectorAll('.canvas-info-trend[aria-haspopup="dialog"]').length, 1);
-    assert.equal(f.card.querySelector('[data-node-id="folder"] .canvas-info-trend').title, '文件夹使用趋势');
+    assert.equal(f.card.querySelector('[data-node-id="folder"] .canvas-info-trend').title, '使用趋势');
     assert.equal(row.querySelector('.canvas-info-trend').title, '使用趋势');
     assert.equal(row.querySelector('.canvas-info-metric-created .canvas-info-metric-value').textContent, '2025-01-02');
     assert.equal(row.querySelector('.canvas-info-metric-visits .canvas-info-metric-value').textContent, '…');
@@ -264,7 +266,7 @@ test('field visibility and lazy-added rows update only inside the information vi
     assert.equal(added.querySelectorAll('.canvas-info-trend').length, 1);
     added.querySelector('.tree-item').dataset.nodeType = 'folder';
     await waitFrame();
-    assert.equal(added.querySelector('.canvas-info-trend').title, '文件夹使用趋势');
+    assert.equal(added.querySelector('.canvas-info-trend').title, '使用趋势');
     cleanup();
     assert.ok(!f.card.classList.contains('canvas-info-hide-created'));
     assert.equal(added.querySelector('.canvas-info-metrics'), null);
@@ -388,16 +390,24 @@ test('time settings highlight dates without filtering the tree and use windowed 
     f.window.HistoryStatsService.ensureMetrics = async options => { windowBounds = options.counted; return periodIndex; };
     f.window.HistoryStatsService.getBookmarkStatsFromIndex = (node, index) => ({ visitCount: index === periodIndex ? 7 : 30, lastVisitTime: now });
     const cleanup = f.window.CanvasInfoMetrics.attach(f.card);
-    f.resolve();
     await waitFrame();
-    const settings = f.card.querySelectorAll('.canvas-info-settings-panel > fieldset');
-    const visitedSevenDays = settings[1].querySelector('[data-preset="7"]');
-    assert.equal(visitedSevenDays.getAttribute('aria-pressed'), 'true');
-    assert.equal(settings[1].querySelector('[data-preset="all"]').getAttribute('aria-pressed'), 'false');
+    const range = key => f.card.querySelector(`[data-range-control="${key}"]`);
+    const unified = f.card.querySelector('[data-range-control="unified"]');
+    const badges = () => [...f.card.querySelectorAll('.canvas-info-range')].map(el => el.textContent);
+    assert.deepEqual(badges(), Array(5).fill('（近30天）'));
+    assert.equal(windowBounds.end - windowBounds.start, 30 * 86400000);
+    assert.equal(unified.querySelector('[aria-pressed="true"]').dataset.preset, '30');
+    unified.querySelector('[data-preset="90"]').click();
+    assert.deepEqual(badges(), Array(5).fill('（近90天）'));
+    range('visited').querySelector('[data-preset="7"]').click();
+    assert.match(unified.querySelector('legend').textContent, /各列不同/);
+    assert.equal(unified.querySelector('[aria-pressed="true"]'), null);
+    assert.deepEqual(badges(), ['（近90天）', '（近7天）', '（近90天）', '（近90天）', '（近90天）']);
+    assert.equal(range('visited').querySelector('[data-preset="all"]').getAttribute('aria-pressed'), 'false');
     assert.ok(f.card.querySelector('[data-node-id="one"] .canvas-info-metric-visited').classList.contains('is-match'));
-    assert.equal(settings[0].querySelector('[data-preset="all"]').getAttribute('aria-pressed'), 'true');
-    settings[0].querySelector('[data-preset="7"]').click();
-    settings[2].querySelector('[data-preset="7"]').click();
+    assert.equal(range('created').querySelector('[data-preset="90"]').getAttribute('aria-pressed'), 'true');
+    range('created').querySelector('[data-preset="7"]').click();
+    range('counted').querySelector('[data-preset="7"]').click();
     await waitFrame();
     const row = f.card.querySelector('[data-node-id="one"]');
     assert.ok(row.querySelector('.canvas-info-metric-created').classList.contains('is-match'));
@@ -419,11 +429,12 @@ test('time settings highlight dates without filtering the tree and use windowed 
     await waitFrame();
     assert.equal(exported.ranges.visitCountRange.start, windowBounds.start);
     assert.equal(exported.ranges.visitCountRange.end, windowBounds.end);
-    assert.equal(exported.ranges.wakeCountRange, null);
-    assert.equal(exported.ranges.activeTimeRange, null);
+    const wakes = exported.ranges.wakeCountRange;
+    assert.equal(wakes.end - wakes.start, 90 * 86400000);
+    assert.deepEqual(exported.ranges.activeTimeRange, wakes);
     assert.ok(f.card.querySelector('[data-node-id="folder"]'));
     f.window.HistoryStatsService.ensureMetrics = async () => { throw new Error('visit-window-out-of-range'); };
-    settings[2].querySelector('[data-preset="90"]').click();
+    range('counted').querySelector('[data-preset="90"]').click();
     await waitFrame();
     assert.equal(row.querySelector('.canvas-info-metric-visits .canvas-info-metric-value').textContent, '—');
     assert.match(f.card.querySelector('.canvas-info-settings-status').textContent, /不可用/);
@@ -439,7 +450,14 @@ for (const [lang, order] of [['zh_CN', ['year', 'month', 'day']], ['en', ['month
       const cleanup = f.window.CanvasInfoMetrics.attach(f.card);
       const settings = f.card.querySelectorAll('.canvas-info-settings-panel > fieldset');
       const today = new Date();
+      const anyTime = lang === 'en' ? 'Any' : '不限';
+      const lifetime = lang === 'en' ? 'Lifetime' : '累计';
+      const labels = [anyTime, lifetime, lifetime, lifetime, anyTime, anyTime];
+      assert.deepEqual([...settings].map(field => field.querySelector('[data-preset="all"]').textContent), labels);
+      settings[0].querySelector('[data-preset="all"]').click();
+      assert.deepEqual([...f.card.querySelectorAll('.canvas-info-range')].map(el => el.title), [anyTime, anyTime, lifetime, lifetime, lifetime]);
       for (const field of settings) {
+        settings[0].querySelector('[data-preset="30"]').click();
         field.querySelector('[data-preset="custom"]').click();
         const editors = field.querySelectorAll('.canvas-info-date-editor');
         assert.deepEqual([...editors[0].querySelectorAll('[data-date-part]')].map(input => input.dataset.datePart), order);
@@ -463,6 +481,10 @@ for (const [lang, order] of [['zh_CN', ['year', 'month', 'day']], ['en', ['month
         apply.click();
         assert.equal(field.querySelector('[data-preset="custom"]').getAttribute('aria-pressed'), 'true');
         assert.equal(field.querySelector('.canvas-info-settings-error').textContent, '');
+        if (field === settings[0]) {
+          const label = lang === 'en' ? '(02/29/2024 – 03/01/2024)' : '（2024-02-29 – 2024-03-01）';
+          assert.deepEqual([...f.card.querySelectorAll('.canvas-info-range')].map(el => el.textContent), Array(5).fill(label));
+        }
       }
       cleanup();
     } finally { f.dom.window.close(); }
@@ -472,7 +494,7 @@ for (const [lang, order] of [['zh_CN', ['year', 'month', 'day']], ['en', ['month
 test('settings explain column editing and emphasize visit counts at a chosen threshold', async () => {
   const f = fixture();
   try {
-    const counts = { folder: 999, one: 10, two: 50, three: 8, four: 7, five: 6, six: 6, seven: 1, zero: 0 };
+    const counts = { folder: 7000, one: 10, two: 50, three: 8, four: 7, five: 6, six: 6, seven: 1, zero: 0 };
     for (const id of ['two', 'three', 'four', 'five', 'six', 'seven', 'zero']) {
       f.folder.children.push({ id, type: 'bookmark', url: `https://${id}.example/` });
       const item = f.window.document.createElement('div');
@@ -500,21 +522,21 @@ test('settings explain column editing and emphasize visit counts at a chosen thr
     assert.equal(enabled.checked, true);
     assert.equal(f.card.querySelector('.canvas-info-settings-section-title').textContent, '时间范围');
     assert.equal(f.card.querySelector('.canvas-info-settings-status').textContent, '');
-    const numbers = f.card.querySelectorAll('.canvas-info-visit-tier input[type="number"]');
-    assert.deepEqual([...numbers].map(input => input.value), ['10', '50', '100', '150', '200', '300']);
+    const numbers = f.card.querySelectorAll('[data-highlight-metric="visits"] .canvas-info-visit-tier input[type="number"]');
+    assert.deepEqual([...numbers].map(input => input.value), ['10', '30', '100', '300', '600', '1200', '3000', '6000']);
     const visitCell = id => f.card.querySelector(`[data-node-id="${id}"] .canvas-info-metric-visits`);
-    assert.equal(visitCell('one').style.getPropertyValue('--canvas-info-visit-color'), 'var(--canvas-info-visit-warm)');
-    assert.equal(visitCell('folder').style.getPropertyValue('--canvas-info-visit-color'), 'var(--canvas-info-visit-maximum)');
-    const color = f.card.querySelectorAll('.canvas-info-visit-tier input[type="color"]')[1];
+    assert.equal(visitCell('one').style.getPropertyValue('--canvas-info-visit-color'), '#336ca8');
+    assert.equal(visitCell('folder').style.getPropertyValue('--canvas-info-visit-color'), '#0328b6');
+    const color = f.card.querySelectorAll('[data-highlight-metric="visits"] .canvas-info-visit-tier input[type="color"]')[1];
     color.value = '#123456';
     color.dispatchEvent(new f.window.Event('input', { bubbles: true }));
     await waitFrame();
     assert.equal(visitCell('two').style.getPropertyValue('--canvas-info-visit-color'), '#123456');
-    assert.equal(visitCell('folder').style.getPropertyValue('--canvas-info-visit-color'), 'var(--canvas-info-visit-maximum)');
+    assert.equal(visitCell('folder').style.getPropertyValue('--canvas-info-visit-color'), '#0328b6');
     f.card.querySelector('.canvas-info-visit-add').click();
-    assert.equal(f.card.querySelectorAll('.canvas-info-visit-tier').length, 7);
-    f.card.querySelectorAll('.canvas-info-visit-remove')[6].click();
-    assert.equal(f.card.querySelectorAll('.canvas-info-visit-tier').length, 6);
+    assert.equal(f.card.querySelectorAll('[data-highlight-metric="visits"] .canvas-info-visit-tier').length, 9);
+    f.card.querySelectorAll('[data-highlight-metric="visits"] .canvas-info-visit-remove')[8].click();
+    assert.equal(f.card.querySelectorAll('[data-highlight-metric="visits"] .canvas-info-visit-tier').length, 8);
     const currentThreshold = f.card.querySelector('.canvas-info-visit-tier input[type="number"]');
     currentThreshold.value = '6';
     currentThreshold.dispatchEvent(new f.window.Event('change', { bubbles: true }));
@@ -540,7 +562,7 @@ test('settings explain column editing and emphasize visit counts at a chosen thr
     cleanup();
     const restore = f.window.CanvasInfoMetrics.attach(f.card);
     assert.equal(f.card.querySelector('.canvas-info-visit-threshold input[type="checkbox"]').checked, false);
-    assert.equal(f.card.querySelectorAll('.canvas-info-visit-tier input[type="color"]')[1].value, '#123456');
+    assert.equal(f.card.querySelectorAll('[data-highlight-metric="visits"] .canvas-info-visit-tier input[type="color"]')[1].value, '#123456');
     restore();
   } finally { f.dom.window.close(); }
 });
@@ -552,7 +574,7 @@ test('visit color levels use the highest matching threshold and upgrade untouche
       { threshold: 10, color: null, defaultKey: 'warm' },
       { threshold: 50, color: null, defaultKey: 'strong' }
     ] }));
-    const counts = { folder: 300, one: 9, a: 10, b: 49, c: 50, d: 99, e: 100, g: 149, h: 150, i: 199, j: 200, k: 299, l: 300 };
+    const counts = { folder: 6000, one: 9, a: 10, b: 29, c: 30, d: 99, e: 100, g: 299, h: 300, i: 600, j: 1200, k: 3000, l: 5999 };
     for (const id of ['a', 'b', 'c', 'd', 'e', 'g', 'h', 'i', 'j', 'k', 'l']) {
       f.folder.children.push({ id, type: 'bookmark', url: `https://${id}.example/` });
       const item = f.window.document.createElement('div');
@@ -564,14 +586,15 @@ test('visit color levels use the highest matching threshold and upgrade untouche
     const cleanup = f.window.CanvasInfoMetrics.attach(f.card);
     const enabled = f.card.querySelector('.canvas-info-visit-threshold input[type="checkbox"]');
     assert.equal(enabled.checked, false);
-    assert.deepEqual([...f.card.querySelectorAll('.canvas-info-visit-tier input[type="number"]')].map(el => el.value), ['10', '50', '100', '150', '200', '300']);
+    assert.equal(f.card.querySelectorAll('[data-highlight-metric] input:checked').length, 0);
+    assert.deepEqual([...f.card.querySelectorAll('[data-highlight-metric="visits"] .canvas-info-visit-tier input[type="number"]')].map(el => el.value), ['10', '30', '100', '300', '600', '1200', '3000', '6000']);
     enabled.checked = true;
     enabled.dispatchEvent(new f.window.Event('change', { bubbles: true }));
     f.resolve();
     await waitFrame();
-    for (const [id, key] of Object.entries({ one: '', a: 'warm', b: 'warm', c: 'strong', d: 'strong', e: 'deep', g: 'deep', h: 'deepest', i: 'deepest', j: 'extra', k: 'extra', l: 'maximum', folder: 'maximum' })) {
+    for (const [id, threshold] of Object.entries({ one: 0, a: 10, b: 10, c: 30, d: 30, e: 100, g: 100, h: 300, i: 600, j: 1200, k: 3000, l: 3000, folder: 6000 })) {
       const cell = f.card.querySelector(`[data-node-id="${id}"] .canvas-info-metric-visits`);
-      assert.equal(cell.style.getPropertyValue('--canvas-info-visit-color'), key ? `var(--canvas-info-visit-${key})` : '', id);
+      assert.equal(cell.style.getPropertyValue('--canvas-info-visit-color'), threshold ? f.card.querySelector(`[data-highlight-metric="visits"] [data-shade="${threshold}"]`).value : '', id);
     }
     cleanup();
   } finally { f.dom.window.close(); }
@@ -583,7 +606,7 @@ test('customized saved visit color levels remain unchanged', () => {
     const custom = [{ threshold: 20, color: '#123456', defaultKey: 'warm' }];
     f.window.localStorage.setItem('canvasInfoOverviewVisitColors', JSON.stringify({ enabled: true, tiers: custom }));
     const cleanup = f.window.CanvasInfoMetrics.attach(f.card);
-    assert.deepEqual([...f.card.querySelectorAll('.canvas-info-visit-tier input[type="number"]')].map(el => el.value), ['20', '150', '200', '300']);
+    assert.deepEqual([...f.card.querySelectorAll('[data-highlight-metric="visits"] .canvas-info-visit-tier input[type="number"]')].map(el => el.value), ['20', '150', '200', '300']);
     assert.equal(f.card.querySelector('.canvas-info-visit-tier input[type="color"]').value, '#123456');
     cleanup();
   } finally { f.dom.window.close(); }
@@ -600,8 +623,10 @@ test('older added levels gain a color scale without changing thresholds or custo
     ];
     f.window.localStorage.setItem('canvasInfoOverviewVisitColors', JSON.stringify({ enabled: true, tiers: old }));
     const cleanup = f.window.CanvasInfoMetrics.attach(f.card);
-    assert.deepEqual([...f.card.querySelectorAll('.canvas-info-visit-tier input[type="number"]')].map(el => el.value), ['10', '60', '110', '150', '160', '200', '300']);
-    assert.deepEqual([...f.card.querySelectorAll('.canvas-info-visit-tier input[type="color"]')].map(el => el.value), ['#a85b14', '#123456', '#923b14', '#842e13', '#842e13', '#752110', '#68150d']);
+    assert.deepEqual([...f.card.querySelectorAll('[data-highlight-metric="visits"] .canvas-info-visit-tier input[type="number"]')].map(el => el.value), ['10', '60', '110', '150', '160', '200', '300']);
+    const colors = [...f.card.querySelectorAll('[data-highlight-metric="visits"] .canvas-info-visit-tier input[type="color"]')].map(el => el.value);
+    assert.equal(colors[1], '#123456');
+    assertDarkerLevels(colors.filter((_, i) => i !== 1));
     cleanup();
   } finally { f.dom.window.close(); }
 });
@@ -684,22 +709,19 @@ test('out-of-range visit window isolates visits while preserving wakes/time, tar
       activeTimeMs: 1500000
     });
     const cleanup = f.window.CanvasInfoMetrics.attach(f.card);
-    f.resolve();
     await waitFrame();
-    const settings = f.card.querySelectorAll('.canvas-info-settings-panel > fieldset');
-    const highlightSelect = f.card.querySelector('.canvas-info-settings select[aria-label="高亮指标"]');
-    highlightSelect.value = 'wakes';
-    highlightSelect.dispatchEvent(new f.window.Event('change', { bubbles: true }));
-    settings[2].querySelector('[data-preset="90"]').click(); // counted -> throws out-of-range
-    settings[3].querySelector('[data-preset="7"]').click();  // wakes -> valid!
+    const range = key => f.card.querySelector(`[data-range-control="${key}"]`);
+    assert.ok(f.card.querySelector('[data-highlight="wakes"]').checked);
+    range('counted').querySelector('[data-preset="90"]').click(); // counted -> throws out-of-range
+    range('wakes').querySelector('[data-preset="7"]').click();  // wakes -> valid!
     await waitFrame();
     const row = f.card.querySelector('[data-node-id="one"]');
     assert.equal(row.querySelector('.canvas-info-metric-visits .canvas-info-metric-value').textContent, '—', 'out-of-range visits shows unavailable');
     assert.equal(row.querySelector('.canvas-info-metric-wakes .canvas-info-metric-value').textContent, '15', 'valid wakes window remains visible');
-    assert.match(row.querySelector('.canvas-info-metric-wakes .canvas-info-metric-label').textContent, /^唤醒次数（唤醒次数 ≥ 10）：$/, 'highlight label uses selected target');
+    assert.match(row.querySelector('.canvas-info-metric-wakes .canvas-info-metric-label').textContent, /^唤醒次数（唤醒次数 ≥ 5）：$/, 'highlight label uses selected target');
 
     // Simulate resetVisitStats setting isCacheReady() -> false and dispatching update event
-    settings[2].querySelector('[data-preset="all"]').click();
+    range('counted').querySelector('[data-preset="all"]').click();
     await waitFrame();
     assert.equal(row.querySelector('.canvas-info-metric-visits .canvas-info-metric-value').textContent, '12');
     resetDone = true;
@@ -708,5 +730,191 @@ test('out-of-range visit window isolates visits while preserving wakes/time, tar
     await waitFrame();
     assert.equal(row.querySelector('.canvas-info-metric-visits .canvas-info-metric-value').textContent, '—', 'reset refreshes open overview even when isCacheReady is false');
     cleanup();
+  } finally { f.dom.window.close(); }
+});
+
+test('five highlights operate independently across unified ranges, themes and reopening', async () => {
+  const f = fixture();
+  try {
+    const now = Date.now();
+    f.folder.children[0].dateAdded = now;
+    f.window.HistoryStatsService.ensureMetrics = async () => ({});
+    f.window.HistoryStatsService.getBookmarkStatsFromIndex = () => ({
+      lastVisitTime: now, visitCount: 12, wakeCount: 6, activeTimeMs: 60 * 60000 - 1
+    });
+    const cleanup = f.window.CanvasInfoMetrics.attach(f.card);
+    const toggle = key => f.card.querySelector(`[data-highlight="${key}"]`);
+    const level = (key, type) => f.card.querySelector(`[data-highlight-metric="${key}"] input[type="${type}"]`);
+    const cell = key => f.card.querySelector(`[data-node-id="one"] .canvas-info-metric-${key}`);
+    const color = key => cell(key).style.getPropertyValue('--canvas-info-visit-color');
+    const metrics = ['visits', 'wakes', 'activeTime'];
+    await waitFrame();
+    assert.deepEqual([...f.card.querySelectorAll('[data-highlight]:checked')].map(el => el.dataset.highlight), ['created', 'visited', ...metrics]);
+    assert.ok(cell('created').classList.contains('is-match'));
+    assert.ok(cell('visited').classList.contains('is-match'));
+    for (const key of metrics) assert.ok(color(key));
+    toggle('created').click();
+    f.card.querySelector('[data-range-control="unified"] [data-preset="7"]').click();
+    await waitFrame();
+    assert.equal(toggle('created').checked, false);
+    assert.equal(f.card.querySelector('[data-range-key="created"]').textContent, '');
+    assert.ok(!cell('created').classList.contains('is-match'));
+    assert.ok(cell('visited').classList.contains('is-match'));
+    assert.equal(new Set(metrics.map(color)).size, 3);
+    for (const key of metrics) {
+      assert.ok(cell(key).classList.contains('is-count-match'));
+      assert.equal(color(key), level(key, 'color').value);
+    }
+    assert.match(cell('activeTime').title, /30 分钟/);
+    const blue = color('visits');
+    const custom = level('wakes', 'color');
+    custom.value = '#aa2211';
+    custom.dispatchEvent(new f.window.Event('input'));
+    const threshold = level('activeTime', 'number');
+    threshold.value = '65';
+    threshold.dispatchEvent(new f.window.Event('change'));
+    f.window.document.documentElement.dataset.theme = 'dark';
+    await waitFrame();
+    assert.notEqual(color('visits'), blue);
+    assert.equal(color('visits'), level('visits', 'color').value);
+    assert.equal(color('wakes'), '#aa2211');
+    assert.equal(color('activeTime'), '');
+    toggle('visits').click();
+    await waitFrame();
+    assert.equal(color('visits'), '');
+    assert.equal(color('wakes'), '#aa2211');
+    cleanup();
+    const restore = f.window.CanvasInfoMetrics.attach(f.card);
+    await waitFrame();
+    assert.deepEqual([...f.card.querySelectorAll('[data-highlight]:checked')].map(el => el.dataset.highlight), ['visited', 'wakes', 'activeTime']);
+    assert.equal(color('wakes'), '#aa2211');
+    assert.deepEqual([...f.card.querySelectorAll('[data-highlight-metric="activeTime"] input[type="number"]')].map(el => el.value), ['60', '65', '120', '300', '600', '1800', '6000', '18000']);
+    assert.equal(level('visits', 'number').value, '10');
+    restore();
+  } finally { f.dom.window.close(); }
+});
+
+test('version 3 enables all three highlights and keeps custom levels on the selected metric', () => {
+  const f = fixture();
+  try {
+    f.window.localStorage.setItem('canvasInfoOverviewVisitColors', JSON.stringify({
+      version: 3, target: 'activeTime', enabled: true, tiers: [{ threshold: 47, color: '#765432', defaultKey: 'warm' }]
+    }));
+    const cleanup = f.window.CanvasInfoMetrics.attach(f.card);
+    const section = key => f.card.querySelector(`[data-highlight-metric="${key}"]`);
+    assert.equal(section('visits').querySelector('input[type="checkbox"]').checked, true);
+    assert.equal(section('wakes').querySelector('input[type="checkbox"]').checked, true);
+    assert.equal(section('activeTime').querySelector('input[type="checkbox"]').checked, true);
+    assert.equal(section('activeTime').querySelector('input[type="number"]').value, '47');
+    assert.equal(section('activeTime').querySelector('input[type="color"]').value, '#765432');
+    assert.equal(section('visits').querySelector('input[type="number"]').value, '10');
+    assert.equal(section('wakes').querySelector('input[type="number"]').value, '5');
+    cleanup();
+  } finally { f.dom.window.close(); }
+});
+
+function luminance(hex) {
+  const [r, g, b] = hex.slice(1).match(/../g).map(part => parseInt(part, 16) / 255)
+    .map(v => v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+function contrast(a, b) {
+  const [low, high] = [luminance(a), luminance(b)].sort((x, y) => x - y);
+  return (high + 0.05) / (low + 0.05);
+}
+
+function assertDarkerLevels(colors) {
+  for (let i = 1; i < colors.length; i++) {
+    assert.ok(luminance(colors[i]) < luminance(colors[i - 1]), `${colors[i]} should be deeper than ${colors[i - 1]}`);
+  }
+}
+
+test('all automatic shades deepen with the threshold across themes, edits and added levels', async () => {
+  const f = fixture();
+  try {
+    const cleanup = f.window.CanvasInfoMetrics.attach(f.card);
+    const groups = [...f.card.querySelectorAll('[data-highlight-metric]')];
+    const check = () => {
+      for (const group of groups) {
+        const thresholds = [...group.querySelectorAll('input[type="number"]')].map(input => Number(input.value));
+        const colors = [...group.querySelectorAll('input[type="color"]')];
+        assert.deepEqual(colors.map(input => Number(input.dataset.shade)), thresholds.slice().sort((a, b) => a - b));
+        assertDarkerLevels(colors.map(input => input.value));
+        const dark = f.window.document.documentElement.dataset.theme === 'dark';
+        const background = dark ? '#232426' : '#ebebeb';
+        for (const input of colors) assert.ok(contrast(input.value, background) >= 4.5, input.value);
+        const highest = colors.at(-1).value;
+        assert.ok(contrast(colors[0].value, highest) >= (dark ? 2.6 : 1.5));
+        if (!dark) {
+          const [r, g, b] = highest.slice(1).match(/../g).map(part => parseInt(part, 16));
+          const metric = group.dataset.highlightMetric;
+          assert.ok(luminance(highest) >= 0.045, `${metric} top level should not be near black`);
+          if (metric === 'visits') assert.ok(b > Math.max(r, g) + 100);
+          if (metric === 'wakes') assert.ok(r > g + 80 && g > b + 30);
+          if (metric === 'activeTime') assert.ok(g > b && b > r + 60);
+        }
+      }
+    };
+    check();
+    for (const group of groups) {
+      const enabled = group.querySelector('input[type="checkbox"]');
+      if (!enabled.checked) enabled.click();
+      const add = group.querySelector('.canvas-info-visit-add');
+      for (let i = 0; i < 4; i++) add.click();
+      assert.equal(add.disabled, true);
+      add.click();
+      assert.equal(group.querySelectorAll('input[type="number"]').length, 12);
+      const first = group.querySelector('input[type="number"]');
+      first.value = '301';
+      first.dispatchEvent(new f.window.Event('change'));
+    }
+    check();
+    f.window.document.documentElement.dataset.theme = 'dark';
+    await waitFrame();
+    check();
+    for (const group of groups) group.querySelector('.canvas-info-visit-remove').click();
+    check();
+    cleanup();
+  } finally { f.dom.window.close(); }
+});
+
+test('eight levels cover frequent use, upgrading only untouched settings and restoring previous levels per metric', async () => {
+  const f = fixture();
+  try {
+    const storage = f.window.localStorage;
+    const key = 'canvasInfoOverviewVisitColors';
+    const oldLevels = thresholds => thresholds.map(threshold => ({ threshold, color: null, defaultKey: 'warm' }));
+    const old = { visits: [10, 50, 100, 150, 200, 300], wakes: [5, 20, 50], activeTime: [10, 60, 150, 160, 200, 300] };
+    const highlights = Object.fromEntries(Object.entries(old).map(([metric, levels]) => [metric, { enabled: true, tiers: oldLevels(levels) }]));
+    highlights.activeTime.tiers[2].color = '#123456';
+    storage.setItem(key, JSON.stringify({ version: 4, highlights }));
+    const section = metric => f.card.querySelector(`[data-highlight-metric="${metric}"]`);
+    const levels = metric => [...section(metric).querySelectorAll('input[type="number"]')].map(input => Number(input.value));
+    const change = metric => section(metric).querySelector('.canvas-info-level-defaults').click();
+    const longUse = { visits: [10, 30, 100, 300, 600, 1200, 3000, 6000], wakes: [5, 20, 50, 100, 200, 500, 2000, 8000], activeTime: [30, 60, 120, 300, 600, 1800, 6000, 18000] };
+    f.window.HistoryStatsService.ensureMetrics = async () => ({});
+    f.window.HistoryStatsService.getBookmarkStatsFromIndex = () => ({ visitCount: 7000, wakeCount: 8000, activeTimeMs: 300 * 3600000 });
+    const cleanup = f.window.CanvasInfoMetrics.attach(f.card);
+    assert.deepEqual(levels('activeTime'), old.activeTime);
+    change('activeTime');
+    await waitFrame();
+    for (const [metric, thresholds] of Object.entries(longUse)) {
+      assert.deepEqual(levels(metric), thresholds);
+      assert.match(f.card.querySelector(`[data-node-id="one"] .canvas-info-metric-${metric}`).title, new RegExp('≥ ' + thresholds.at(-1)));
+    }
+    assert.match(section('activeTime').textContent, /300小时/);
+    cleanup();
+    const reopen = f.window.CanvasInfoMetrics.attach(f.card);
+    for (const metric of Object.keys(longUse)) {
+      assert.deepEqual(levels(metric), longUse[metric]);
+      change(metric);
+      assert.deepEqual(levels(metric), old[metric]);
+    }
+    assert.equal(section('activeTime').querySelectorAll('input[type="color"]')[2].value, '#123456');
+    reopen();
+    const restored = f.window.CanvasInfoMetrics.attach(f.card);
+    for (const metric of Object.keys(old)) assert.deepEqual(levels(metric), old[metric]);
+    restored();
   } finally { f.dom.window.close(); }
 });

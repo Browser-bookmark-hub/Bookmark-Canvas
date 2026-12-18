@@ -1961,7 +1961,7 @@ body.header-dock-bottom:not(.header-compact) .search-mode-menu {
 
 /* Single-choice controls share one track. Only the selected item has a surface. */
 :is(.theme-segmented-control, .floating-tools-mode-switch, .appearance-mode-toggle,
-    .sidepanel-collapse-options, .appearance-text-mode, .canvas-export-segmented, .canvas-search-filter-presets) {
+    .sidepanel-collapse-options, .appearance-text-mode, .canvas-export-segmented, :where(.canvas-search-filter-popover:not([data-mode="bookmark"])) .canvas-search-filter-presets) {
     box-sizing: border-box;
     max-width: 100%;
     padding: 3px;
@@ -1979,7 +1979,7 @@ body.header-dock-bottom:not(.header-compact) .search-mode-menu {
 }
 
 :is(.theme-segment-btn, .floating-tools-mode-btn, .appearance-radio > span,
-    .canvas-export-seg-btn, .canvas-search-filter-presets .canvas-temp-bubble-chip) {
+    .canvas-export-seg-btn, :where(.canvas-search-filter-popover:not([data-mode="bookmark"])) .canvas-search-filter-presets .canvas-temp-bubble-chip) {
     display: inline-flex;
     justify-content: center;
     align-items: center;
@@ -5983,8 +5983,8 @@ body.sidebar-resizing * {
     background: var(--canvas-tree-hover, var(--bg-secondary));
 }
 
-/* 文件夹整行可点击视觉反馈 */
-.tree-node:has(.tree-children) .tree-item:active {
+/* 点击独立的趋势按钮时，不触发树行的按压缩放。 */
+.tree-node:has(.tree-children) .tree-item:active:not(:has(.canvas-info-trend:active)) {
     background: var(--canvas-tree-active, var(--bg-tertiary));
     transform: scale(0.99);
 }
@@ -8463,6 +8463,23 @@ html.side-panel-mode .bookmark-add-secondary-actions .modal-btn {
     animation: none;
 }
 
+.info-usage-range {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 4px;
+}
+.info-usage-range .canvas-temp-bubble-chip {
+    height: 24px;
+    padding-inline: 0;
+    font-size: 10.5px;
+    white-space: nowrap;
+}
+.info-usage-range .canvas-temp-bubble-chip[aria-pressed="true"] {
+    background: rgba(233, 151, 63, .14);
+    border-color: rgba(233, 151, 63, .6);
+    color: var(--canvas-dir-color-special-temp, #e9973f);
+    font-weight: 600;
+}
 .info-card-stats { display: contents; }
 
 .bookmark-context-submenu .context-menu-item {

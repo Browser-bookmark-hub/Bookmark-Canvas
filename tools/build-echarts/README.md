@@ -4,7 +4,7 @@
 
 直接压缩 `Bookmark-Canvas-main` 目录内的文件，确保 `manifest.json` 位于 ZIP 根目录。扩展已内置以下两个文件，日常发布无需运行 npm。
 
-- `history_html/vendor/echarts.min.js` 包含柱状图、折线图、直角坐标系、图例、提示卡和 SVG 渲染器。
+- `history_html/vendor/echarts.min.js` 包含柱状图、直角坐标系、提示卡和 SVG 渲染器。
 - `history_html/vendor/echarts.LICENSE` 汇总 ECharts、d3、ZRender 和 tslib 的许可与声明。
 
 ## 更新图表库

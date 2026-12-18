@@ -7160,7 +7160,10 @@ function formatSearchExportTimestampForFilename() {
 }
 
 function downloadSearchExportTextFile(content, filename, mimeType = 'text/plain;charset=utf-8') {
-    const blob = new Blob([String(content || '')], { type: mimeType });
+    return downloadCanvasExportBlob(new Blob([String(content || '')], { type: mimeType }), filename);
+}
+
+function downloadCanvasExportBlob(blob, filename) {
     const url = URL.createObjectURL(blob);
     const triggerAnchor = () => {
         const a = document.createElement('a');
@@ -11289,6 +11292,10 @@ function handleSearchResultsPanelMouseOver(e) {
     // 0. 工具栏快捷提示（data-tooltip 属性，如分类按钮、视图切换、导出与筛选按钮等），鼠标悬浮 150ms 迅速呈现
     const tooltipTarget = e && e.target ? e.target.closest('[data-tooltip]') : null;
     if (tooltipTarget) {
+        if (!tabulatorAssets && tooltipTarget.matches('.canvas-bookmark-view-toggle-btn[data-view-mode="table"]')) {
+            tabulatorAssets = loadTabulatorAssets();
+            tabulatorAssets.catch(() => {}); // Mount reports failures, hover stays silent.
+        }
         const tipText = tooltipTarget.getAttribute('data-tooltip');
         const menuOpen = tooltipTarget.classList.contains('is-menu-open') || tooltipTarget.getAttribute('aria-expanded') === 'true';
         if (tipText && !menuOpen) {
@@ -17720,8 +17727,8 @@ function buildCanvasTrackingDetails(item, isZh, full = false) {
     const available = hasCanvasSearchTrackingData(item, stats);
     const state = window.CanvasSearchFilters?.state?.('bookmark');
     const query = typeof searchUiState !== 'undefined' ? searchUiState.query : '';
-    const wakeMatch = isCanvasWakeSearchQuery(query) || state?.sort === 'wakeCount' || state?.tableSorters?.some(s => s.column === 'wakeCount') || (state?.wakes && state.wakes.preset !== 'all');
-    const timeMatch = isCanvasActiveTimeSearchQuery(query) || state?.sort === 'activeTime' || state?.tableSorters?.some(s => s.column === 'activeTime') || (state?.activeTime && state.activeTime.preset !== 'all');
+    const wakeMatch = isCanvasWakeSearchQuery(query) || state?.sort === 'wakeCount' || state?.tableSorters?.some(s => s.column === 'wakeCount') || (state?.wakes && !state.wakes.statsOnly && state.wakes.preset !== 'all');
+    const timeMatch = isCanvasActiveTimeSearchQuery(query) || state?.sort === 'activeTime' || state?.tableSorters?.some(s => s.column === 'activeTime') || (state?.activeTime && !state.activeTime.statsOnly && state.activeTime.preset !== 'all');
     const line = (key, label, value) => `<div class="search-result-tracking-row" data-metric="${key}">${escapeHtml(label)}: ${escapeHtml(value)}</div>`;
     const wakeHtml = full || available || wakeMatch ? line('wakeCount', window.CanvasSearchFilters?.metricLabel?.('wakes') || (isZh ? '唤醒次数' : 'Wakes'), formatCanvasSearchTrackingMetric('wakeCount', wakes, available)) : '';
     const timeHtml = full || available || timeMatch ? line('activeTime', window.CanvasSearchFilters?.metricLabel?.('activeTime') || (isZh ? '综合时长' : 'Composite time'), formatCanvasSearchTrackingMetric('activeTime', duration, available)) : '';
@@ -17758,7 +17765,9 @@ function getCanvasBookmarkVisitStats(item) {
         return canvasBookmarkVisitStatsCache.get(raw);
     }
     if (window.HistoryStatsService && window.HistoryStatsService.isCacheReady()) {
-        const stats = window.HistoryStatsService.getBookmarkStatsFromIndex(raw, window.CanvasSearchFilters?.countIndex?.() || null);
+        const index = window.CanvasSearchFilters?.countIndex?.();
+        if (!index?.urlMap && window.CanvasSearchFilters?.countBounds?.()) return { visitCount: 0, lastVisitTime: 0 };
+        const stats = window.HistoryStatsService.getBookmarkStatsFromIndex(raw, index || null);
         const result = {
             wakeCount: Number(stats?.wakeCount) || 0, activeTimeMs: Number(stats?.activeTimeMs) || 0, lastActiveTime: Number(stats?.lastActiveTime) || 0,
             hasTrackingData: stats?.hasTrackingData === true,
@@ -23560,7 +23569,10 @@ async function loadTabulatorAssets() {
         css.onload = resolve;
         css.onerror = () => reject(new Error('Tabulator stylesheet unavailable'));
         // Search overrides must stay after the library stylesheet.
-        document.head.insertBefore(css, document.head.querySelector('link[href="search/search.css"]'));
+        const searchPath = new URL('search/search.css', document.baseURI).pathname;
+        const searchStyle = Array.from(document.head.querySelectorAll('link[rel="stylesheet"][href]'))
+            .find(link => new URL(link.href).pathname === searchPath);
+        document.head.insertBefore(css, searchStyle || null);
     });
     try {
         await Promise.all([styles, import('../vendor/tabulator.min.js')]);
@@ -24282,7 +24294,8 @@ function applyTabulatorColumnOrder(cols, mode) {
         const widths = getSavedTabulatorColumnWidths(mode);
         const trackingColumns = ['wakeCount', 'activeTime'].map(field => ({
             title: window.CanvasSearchFilters?.metricLabel?.(field === 'wakeCount' ? 'wakes' : 'activeTime') || (field === 'wakeCount' ? (isZh ? '唤醒次数' : 'Wakes') : (isZh ? '综合时长' : 'Composite time')),
-            field, width: widths[field] || (field === 'wakeCount' ? 90 : 95), minWidth: 75, resizable: true,
+            headerWordWrap: true,
+            field, width: widths[field] || (field === 'wakeCount' ? 90 : isZh ? 95 : 120), minWidth: 75, resizable: true,
             hozAlign: 'center', headerHozAlign: 'center',
             headerSort: true, headerSortTristate: true, headerSortStartingDir: 'desc',
             sorter(a, b, aRow, bRow, column, dir) {
@@ -24298,6 +24311,31 @@ function applyTabulatorColumnOrder(cols, mode) {
             tooltip: cell => formatCanvasSearchTrackingMetric(field, cell.getValue(), hasCanvasSearchTrackingData(cell.getData()))
         }));
         cols = cols.slice(); cols.splice(cols.findIndex(col => col.field === 'visitCount') + 1, 0, ...trackingColumns);
+    }
+    // Keep each period together. Long custom dates remain available on hover.
+    for (const col of cols) {
+        if (!col?.headerWordWrap || !col.title) continue;
+        const split = col.title.search(/[（(]/);
+        if (split < 0) continue;
+        const name = col.title.slice(0, split).trimEnd();
+        const period = col.title.slice(split);
+        col.titleFormatter = () => {
+            const heading = document.createElement('span');
+            heading.className = 'canvas-search-period-heading';
+            heading.title = col.title;
+            const label = document.createElement('span');
+            label.textContent = name;
+            const range = document.createElement('small');
+            range.textContent = period;
+            if (period.includes(' — ')) {
+                range.className = 'canvas-search-custom-period';
+                const compact = document.createElement('small');
+                compact.className = 'canvas-search-compact-period';
+                compact.textContent = period.startsWith('（') ? '（自定义）' : '(Custom)';
+                heading.append(label, range, compact);
+            } else heading.append(label, range);
+            return heading;
+        };
     }
     const saved = getSavedTabulatorColumnOrder(mode);
     let orderedCols = cols;
@@ -24916,7 +24954,10 @@ function getCanvasTabulatorLayoutMode(mode) {
 
 function getCanvasTabulatorColumnSchemaKey(mode, rows, isZh) {
     const hasAnchors = mode === 'structure' && (rows || []).some(row => row && (row.rawItem || row).type === 'anchor');
-    return `${mode}|${isZh ? 'zh' : 'en'}|${hasAnchors ? 'anchors' : ''}|${getCanvasTabulatorPromotedField() || ''}|${window.CanvasSearchFilters?.countLabel?.() || ''}`;
+    const filters = window.CanvasSearchFilters;
+    return [mode, isZh ? 'zh' : 'en', hasAnchors ? 'anchors' : '', getCanvasTabulatorPromotedField(),
+        filters?.countLabel?.(), filters?.metricLabel?.('wakes'), filters?.metricLabel?.('activeTime'),
+        filters?.dateLabel?.('created', ''), filters?.dateLabel?.('visited', '')].join('|');
 }
 
 function scheduleCanvasTabulatorEmptyGrid() {
@@ -26505,7 +26546,8 @@ function getCanvasTabulatorColumns(isZh, mode = 'bookmark', tableData = []) {
                     }
                 },
                 {
-                    title: isZh ? "最近添加" : "Last Added",
+                    title: window.CanvasSearchFilters?.dateLabel?.('created', isZh ? "最近添加" : "Last Added") || (isZh ? "最近添加" : "Last Added"),
+                    headerWordWrap: true,
                     field: "dateAdded",
                     minWidth: 100,
                     width: savedWidths['dateAdded'] || 120,
@@ -26530,7 +26572,8 @@ function getCanvasTabulatorColumns(isZh, mode = 'bookmark', tableData = []) {
                     }
                 },
                 {
-                    title: isZh ? "最近访问" : "Last Visited",
+                    title: window.CanvasSearchFilters?.dateLabel?.('visited', isZh ? "最近访问" : "Last Visited") || (isZh ? "最近访问" : "Last Visited"),
+                    headerWordWrap: true,
                     field: "lastVisitTime",
                     minWidth: 100,
                     width: savedWidths['lastVisitTime'] || 120,
@@ -26556,6 +26599,7 @@ function getCanvasTabulatorColumns(isZh, mode = 'bookmark', tableData = []) {
                 },
                 {
                     title: window.CanvasSearchFilters?.countLabel?.() || (isZh ? "访问次数" : "Visits"),
+                    headerWordWrap: true,
                     field: "visitCount",
                     width: savedWidths['visitCount'] || 95,
                     minWidth: 80,
@@ -26702,7 +26746,8 @@ function getCanvasTabulatorColumns(isZh, mode = 'bookmark', tableData = []) {
                     }
                 },
                 {
-                    title: isZh ? "最近添加" : "Last Added",
+                    title: window.CanvasSearchFilters?.dateLabel?.('created', isZh ? "最近添加" : "Last Added") || (isZh ? "最近添加" : "Last Added"),
+                    headerWordWrap: true,
                     field: "dateAdded",
                     minWidth: 100,
                     width: savedWidths['dateAdded'] || 120,
@@ -26727,7 +26772,8 @@ function getCanvasTabulatorColumns(isZh, mode = 'bookmark', tableData = []) {
                     }
                 },
                 {
-                    title: isZh ? "最近访问" : "Last Visited",
+                    title: window.CanvasSearchFilters?.dateLabel?.('visited', isZh ? "最近访问" : "Last Visited") || (isZh ? "最近访问" : "Last Visited"),
+                    headerWordWrap: true,
                     field: "lastVisitTime",
                     minWidth: 100,
                     width: savedWidths['lastVisitTime'] || 120,
@@ -26753,6 +26799,7 @@ function getCanvasTabulatorColumns(isZh, mode = 'bookmark', tableData = []) {
                 },
                 {
                     title: window.CanvasSearchFilters?.countLabel?.() || (isZh ? "访问次数" : "Visits"),
+                    headerWordWrap: true,
                     field: "visitCount",
                     width: savedWidths['visitCount'] || 95,
                     minWidth: 80,
@@ -27615,6 +27662,7 @@ function getCanvasTabulatorColumns(isZh, mode = 'bookmark', tableData = []) {
         },
         {
             title: window.CanvasSearchFilters?.countLabel?.() || (isZh ? "访问次数" : "Visits"),
+            headerWordWrap: true,
             field: "visitCount",
             minWidth: 80,
             width: savedWidths['visitCount'] || 95,
@@ -27632,7 +27680,8 @@ function getCanvasTabulatorColumns(isZh, mode = 'bookmark', tableData = []) {
             }
         },
         {
-            title: isZh ? "最近访问" : "Last Visited",
+            title: window.CanvasSearchFilters?.dateLabel?.('visited', isZh ? "最近访问" : "Last Visited") || (isZh ? "最近访问" : "Last Visited"),
+            headerWordWrap: true,
             field: "lastVisitTime",
             minWidth: 165,
             width: savedWidths['lastVisitTime'] || 185,
@@ -27662,7 +27711,8 @@ function getCanvasTabulatorColumns(isZh, mode = 'bookmark', tableData = []) {
             }
         },
         {
-            title: isZh ? "创建时间" : "Created At",
+            title: window.CanvasSearchFilters?.dateLabel?.('created', isZh ? "创建时间" : "Created At") || (isZh ? "创建时间" : "Created At"),
+            headerWordWrap: true,
             field: "dateAdded",
             minWidth: 165,
             width: savedWidths['dateAdded'] || 185,
@@ -28009,6 +28059,7 @@ function initCanvasSearchTabulator(containerEl, tableData, isZh, columnData = ta
             rowHeight: 38,
             placeholder: placeholderText,
             columnHeaderSortMulti: true,
+            columnHeaderVertAlign: 'middle',
             movableColumns: true,
             debugInvalidComponentFuncs: false,
             debugInvalidOptions: false,
@@ -30255,7 +30306,7 @@ function renderCanvasSearchResults(results, options = {}) {
                 `);
                 infoRows.push(`
                     <div class="canvas-domain-info-row" data-search-metric="visitCount">
-                        <span class="canvas-domain-info-label"><i class="fas fa-fire-alt"></i>${isZh ? '访问频次' : 'Visits'}</span>
+                        <span class="canvas-domain-info-label"><i class="fas fa-fire-alt"></i>${escapeHtml(window.CanvasSearchFilters?.countLabel?.() || (isZh ? '访问频次' : 'Visits'))}</span>
                         <span class="canvas-domain-info-value canvas-domain-info-mono${domainVisits > 0 ? '' : ' canvas-domain-info-muted'}">${escapeHtml(domainVisits > 0 ? (isZh ? `${domainVisits} 次` : `${domainVisits} visits`) : '-')}</span>
                     </div>
                 `);

@@ -56,8 +56,8 @@ function chartOptions(host, rows, metrics, zh, format, motion) {
         const divisor = !time ? 1 : max >= 3600000 ? 3600000 : max >= 60000 ? 60000 : 1000;
         const unit = !time ? '' : divisor === 3600000 ? 'h' : divisor === 60000 ? 'm' : 's';
         options.grid.push({
-            left: narrow ? 43 : 55, right: narrow ? 20 : 26,
-            top: rowHeight * index + 52, height: rowHeight - 87,
+            left: narrow ? 52 : 66, right: narrow ? 20 : 26,
+            top: rowHeight * index + 12, height: rowHeight - 30,
             outerBoundsMode: 'none'
         });
         options.xAxis.push({
@@ -71,6 +71,8 @@ function chartOptions(host, rows, metrics, zh, format, motion) {
         options.yAxis.push({
             type: 'value', gridIndex: index, min: 0, splitNumber: 3,
             minInterval: time ? 0 : 1, max: max ? null : 1,
+            name: label, nameLocation: 'middle', nameGap: narrow ? 34 : 44,
+            nameTextStyle: { color: ink, fontSize: 11 },
             axisLabel: { color: ink, fontSize: 11, formatter: n => n + unit },
             splitLine: { lineStyle: { color: rule, type: 'dashed' } }
         });
@@ -88,7 +90,240 @@ function chartOptions(host, rows, metrics, zh, format, motion) {
     return options;
 }
 
-export async function openBookmarkTrends({ url, title, loadFolder, lang, initialDays }, signal) {
+function localDateValue(date) {
+    return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, '0')}-${String(date.getUTCDate()).padStart(2, '0')}`;
+}
+
+function parseDateValue(value) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(value || '')) return null;
+    const [year, month, day] = value.split('-').map(Number);
+    const date = new Date(Date.UTC(year, month - 1, day));
+    return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day ? value : null;
+}
+
+function compareDateValues(a, b) {
+    return String(a || '').localeCompare(String(b || ''));
+}
+
+function csvCell(value) {
+    return `"${String(value ?? '').replace(/"/g, '""')}"`;
+}
+
+export function trendExportName(rows, name, folder, zh) {
+    const prefix = zh ? '书签画布' : 'Bookmark-Canvas';
+    const type = folder ? (zh ? '文件夹' : 'Folder') : (zh ? '书签' : 'Bookmark');
+    // Leave space for both dates, the extension and the browser's duplicate suffix.
+    const clean = name.trim().replace(/[\\/:*?"<>|\u0000-\u001f]+/g, '_').replace(/\s+/g, '-');
+    const part = Array.from(clean).slice(0, 48).join('') || type;
+    const stamp = row => localDateValue(row.date).replaceAll('-', '');
+    return [prefix, type, part, stamp(rows[0]), stamp(rows.at(-1))].join('-');
+}
+
+function trendPeriod(rows, zh) {
+    const date = new Intl.DateTimeFormat(zh ? 'zh-CN' : 'en-US', {
+        timeZone: 'UTC', year: 'numeric', month: zh ? 'long' : 'short', day: 'numeric'
+    });
+    const start = date.format(rows[0].date);
+    const end = date.format(rows.at(-1).date);
+    const range = rows.length === 1 ? start : start + (zh ? ' 至 ' : ' – ') + end;
+    return range + (zh ? ` · 共 ${rows.length} 天` : ` · ${rows.length} day${rows.length === 1 ? '' : 's'}`);
+}
+
+// Embed the displayed favicon so the saved SVG needs neither a cache nor extension URLs.
+async function exportFavicon(icon) {
+    if (!icon) return null;
+    try {
+        if (!icon.complete) await icon.decode();
+        if (!icon.naturalWidth || !icon.naturalHeight) return null;
+        const canvas = document.createElement('canvas');
+        canvas.width = canvas.height = 40;
+        const scale = 40 / Math.max(icon.naturalWidth, icon.naturalHeight);
+        const width = icon.naturalWidth * scale, height = icon.naturalHeight * scale;
+        canvas.getContext('2d').drawImage(icon, (40 - width) / 2, (40 - height) / 2, width, height);
+        return canvas.toDataURL('image/png');
+    } catch {
+        // A broken or cross-origin icon must not block the chart download.
+        return null;
+    }
+}
+
+// Build one self-contained SVG for both the PNG and the vector fallback.
+// A separate, static chart keeps narrow panels, hover markers and animations out of the file.
+function trendImage(charts, plot, options, { heading, name, folder, icon, period, detail, warning }) {
+    const width = 900, height = 612;
+    const style = getComputedStyle(plot);
+    const ink = style.getPropertyValue('--text-primary').trim();
+    const secondary = style.getPropertyValue('--text-secondary').trim();
+    const color = folder ? '#d89727' : style.getPropertyValue('--accent-primary').trim();
+    const host = element(plot.parentNode, 'div');
+    host.style.cssText = `position:fixed;left:-10000px;top:0;visibility:hidden;width:${width}px;height:${height}px`;
+    let copy;
+    try {
+        copy = charts.init(host);
+        copy.setOption(options(host));
+        const chartSvg = host.querySelector('svg').cloneNode(true);
+
+        const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+        svg.setAttribute('width', width);
+        svg.setAttribute('font-family', 'system-ui, sans-serif');
+        host.append(svg);
+        function add(tag, attrs) {
+            const node = document.createElementNS(svg.namespaceURI, tag);
+            for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, value);
+            svg.append(node);
+            return node;
+        }
+        function label(text, x, y, size, weight = 400, wrap = false) {
+            const node = add('text', { x, y, fill: weight > 400 ? ink : secondary,
+                'font-size': size, 'font-weight': weight });
+            const limit = width - x - 42;
+            node.textContent = text;
+            const length = node.getComputedTextLength();
+            if (length <= limit) return { width: length, extra: 0 };
+
+            // Measure in the export font. Keep combined characters and emoji intact.
+            const chars = Array.from(new Intl.Segmenter().segment(text), part => part.segment);
+            const suffix = wrap ? '' : '…';
+            let widest = 0, extra = 0;
+            node.textContent = '';
+            for (let start = 0; start < chars.length;) {
+                const line = document.createElementNS(svg.namespaceURI, 'tspan');
+                line.setAttribute('x', x);
+                line.setAttribute('y', y + extra);
+                node.append(line);
+                // Bound each search to the next line even for very large pasted titles.
+                let low = start + 1, high = Math.min(start + 64, chars.length);
+                while (high < chars.length) {
+                    line.textContent = chars.slice(start, high).join('') + suffix;
+                    if (line.getComputedTextLength() > limit) break;
+                    low = high;
+                    high = Math.min(start + 2 * (high - start), chars.length);
+                }
+                while (low < high) {
+                    const mid = Math.ceil((low + high) / 2);
+                    line.textContent = chars.slice(start, mid).join('') + suffix;
+                    if (line.getComputedTextLength() <= limit) low = mid;
+                    else high = mid - 1;
+                }
+                if (wrap && low < chars.length && /[a-z0-9]/i.test(chars[low]) && /[a-z0-9]/i.test(chars[low - 1])) {
+                    const space = chars.slice(start, low).lastIndexOf(' ');
+                    if (space > 0) low = start + space + 1;
+                }
+                line.textContent = chars.slice(start, low).join('') + suffix;
+                widest = Math.max(widest, line.getComputedTextLength());
+                if (!wrap || low === chars.length) break;
+                start = low;
+                extra += 22;
+            }
+            return { width: widest, extra };
+        }
+        const background = add('rect', { width, fill: style.getPropertyValue('--bg-primary').trim() || '#fff' });
+        const badgeX = 44 + Math.ceil(label(heading, 28, 43, 22, 650).width);
+        const badge = add('rect', { x: badgeX, y: 17, height: 34, rx: 10, fill: color, 'fill-opacity': 0.14 });
+        if (icon) {
+            add('image', { href: icon, x: badgeX + 12, y: 24, width: 20, height: 20 });
+        } else {
+            add('path', { transform: `translate(${badgeX + 12} 25)`, fill: color,
+                d: folder ? 'M0 3Q0 1 2 1H7L10 4H18Q20 4 20 6V15Q20 17 18 17H2Q0 17 0 15Z'
+                    : 'M3 2Q3 0 5 0H15Q17 0 17 2V18L10 14L3 18Z' });
+        }
+        const title = label(name, badgeX + 40, 40, 16, 600, true);
+        badge.setAttribute('width', Math.ceil(title.width) + 54);
+        badge.setAttribute('height', 34 + title.extra);
+        const top = (warning ? 154 : 130) + title.extra;
+        const total = top + height + 16;
+        svg.setAttribute('height', total);
+        svg.setAttribute('viewBox', `0 0 ${width} ${total}`);
+        background.setAttribute('height', total);
+        chartSvg.setAttribute('y', top);
+        if (folder) {
+            label(period, 28, 76 + title.extra, 15);
+            label(detail, 28, 100 + title.extra, 14);
+        } else {
+            label(detail, 28, 76 + title.extra, 14);
+            label(period, 28, 100 + title.extra, 15);
+        }
+        if (warning) label(warning, 28, 124 + title.extra, 14);
+        add('rect', { x: 28, y: top - 14, width: width - 56, height: 1, fill: secondary, opacity: 0.2 });
+        svg.append(chartSvg);
+        return new Blob([new XMLSerializer().serializeToString(svg)], { type: 'image/svg+xml' });
+    } finally {
+        copy?.dispose();
+        host.remove();
+    }
+}
+
+async function svgBlobToPngBlob(svgBlob) {
+    const image = new Image();
+    image.src = URL.createObjectURL(svgBlob);
+    try {
+        await image.decode();
+        const canvas = document.createElement('canvas');
+        canvas.width = image.naturalWidth * 2;
+        canvas.height = image.naturalHeight * 2;
+        const context = canvas.getContext('2d');
+        if (!context) return null;
+        context.drawImage(image, 0, 0, canvas.width, canvas.height);
+        return await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
+    } finally {
+        URL.revokeObjectURL(image.src);
+    }
+}
+
+function createDateEditor(parent, name, legendText, initialValue, zh) {
+    const fieldset = element(parent, 'fieldset', 'usage-trends-date-editor');
+    element(fieldset, 'legend', '', legendText);
+    const partsHost = element(fieldset, 'div', 'usage-trends-date-parts');
+    partsHost.lang = zh ? 'zh-CN' : 'en-US';
+    const order = zh ? ['year', 'month', 'day'] : ['month', 'day', 'year'];
+    const labels = zh ? { year: '年', month: '月', day: '日' } : { year: 'Year', month: 'Month', day: 'Day' };
+    const fields = {};
+    for (const part of order) {
+        const partLabel = element(partsHost, 'label', `usage-trends-date-part is-${part}`);
+        const input = document.createElement('input');
+        input.type = 'text';
+        input.inputMode = 'numeric';
+        input.autocomplete = 'off';
+        input.maxLength = part === 'year' ? 4 : 2;
+        input.pattern = part === 'year' ? '[0-9]{4}' : '[0-9]{1,2}';
+        input.required = true;
+        input.placeholder = part === 'year' ? 'YYYY' : part === 'month' ? 'MM' : 'DD';
+        input.dataset.dateName = name;
+        input.dataset.datePart = part;
+        input.title = labels[part];
+        input.setAttribute('aria-label', `${legendText} ${labels[part]}`);
+        partLabel.append(input);
+        if (zh) element(partLabel, 'span', '', labels[part]).setAttribute('aria-hidden', 'true');
+        fields[part] = input;
+    }
+    const setValue = value => {
+        const [year = '', month = '', day = ''] = String(value || '').split('-');
+        fields.year.value = year;
+        fields.month.value = month;
+        fields.day.value = day;
+    };
+    const getValue = () => `${fields.year.value.trim()}-${fields.month.value.trim().padStart(2, '0')}-${fields.day.value.trim().padStart(2, '0')}`;
+    setValue(initialValue);
+    return { fieldset, setValue, getValue, focusMonth() {
+        fields.month.focus();
+        fields.month.select();
+    } };
+}
+
+export function selectTrendRows(snapshot, selectedRange) {
+    const rows = Array.isArray(snapshot) ? snapshot : [];
+    if (!selectedRange || selectedRange.preset === 'all') return rows.slice();
+    if (selectedRange.preset === 'custom') {
+        return rows.filter(row => {
+            const date = localDateValue(row.date);
+            return compareDateValues(date, selectedRange.start) >= 0 && compareDateValues(date, selectedRange.end) <= 0;
+        });
+    }
+    const days = Number(selectedRange.preset);
+    return Number.isInteger(days) && days > 0 ? rows.slice(-days) : rows.slice();
+}
+
+export async function openBookmarkTrends({ url, title, favicon, loadFolder, lang, initialDays, initialRange }, signal) {
     // Open at the final size, after both the renderer and the snapshot are ready.
     const [charts, data] = await Promise.all([
         import('../vendor/echarts.min.js'), readBookmarkDays(url, loadFolder, signal)
@@ -101,9 +336,29 @@ export async function openBookmarkTrends({ url, title, loadFolder, lang, initial
     dialog.setAttribute('closedby', 'any');
     const header = element(dialog, 'header', 'usage-trends-head');
     const heading = element(header, 'div', 'usage-trends-title');
-    element(heading, 'h2', '', loadFolder ? t('文件夹使用趋势', 'Folder trends') : t('使用趋势', 'Usage trends')).id = 'usage-trends-title';
-    const name = element(heading, 'span', '', title || url || t('书签根目录', 'Bookmark root'));
-    name.title = url || name.textContent;
+    element(heading, 'h2', '', t('使用趋势', 'Usage trends')).id = 'usage-trends-title';
+    const objectName = String(title || '').trim() || url || t('书签根目录', 'Bookmark root');
+    const object = element(heading, 'div', 'usage-trends-object');
+    object.dataset.objectType = loadFolder ? 'folder' : 'bookmark';
+    object.title = url || objectName;
+    const iconUrl = !loadFolder && (favicon || window.getFaviconUrl?.(url));
+    if (iconUrl) {
+        const icon = element(object, 'img');
+        icon.alt = '';
+        icon.dataset.bookmarkUrl = url;
+        icon.addEventListener('error', () => {
+            icon.style.display = 'none';
+            const fallback = document.createElement('i');
+            fallback.className = 'fas fa-bookmark';
+            fallback.setAttribute('aria-hidden', 'true');
+            icon.before(fallback);
+        }, { once: true });
+        icon.src = iconUrl;
+    } else {
+        element(object, 'i', loadFolder ? 'fas fa-folder' : 'fas fa-bookmark').setAttribute('aria-hidden', 'true');
+    }
+    const objectNameLabel = element(object, 'span', 'usage-trends-object-name', objectName);
+    objectNameLabel.title = url || objectName;
     const scope = loadFolder ? element(heading, 'small', 'usage-trends-scope') : null;
     const close = element(header, 'button', 'usage-trends-close');
     close.title = t('关闭', 'Close');
@@ -111,10 +366,31 @@ export async function openBookmarkTrends({ url, title, loadFolder, lang, initial
     element(close, 'i', 'fas fa-times').setAttribute('aria-hidden', 'true');
     close.onclick = () => dialog.close();
     const toolbar = element(dialog, 'div', 'usage-trends-tools');
-    const rangeLabel = element(toolbar, 'span');
+    const exportTools = element(toolbar, 'div', 'usage-trends-export');
+    exportTools.setAttribute('aria-label', t('趋势导出', 'Trend exports'));
     const ranges = element(toolbar, 'div', 'usage-trends-ranges');
     ranges.setAttribute('role', 'group');
     ranges.setAttribute('aria-label', t('统计范围', 'Date range'));
+    const customForm = element(toolbar, 'form', 'usage-trends-custom');
+    customForm.hidden = true;
+    customForm.noValidate = true;
+    const customStart = createDateEditor(customForm, 'start', t('开始日期', 'Start date'), '', zh);
+    const customEnd = createDateEditor(customForm, 'end', t('结束日期（含当天）', 'End date (inclusive)'), '', zh);
+    const customActions = element(customForm, 'div', 'usage-trends-custom-actions');
+    const customApply = element(customActions, 'button', '', t('应用', 'Apply'));
+    customApply.type = 'submit';
+    const customCancel = element(customActions, 'button', '', t('取消', 'Cancel'));
+    customCancel.type = 'button';
+    const exportButton = (format, label) => {
+        const button = element(exportTools, 'button', '', label);
+        button.type = 'button';
+        button.dataset.exportFormat = format;
+        return button;
+    };
+    const imageExportLabel = t('保存图片', 'Save image');
+    const imageExport = exportButton('png', imageExportLabel);
+    imageExport.title = t('保存当前趋势图表的 PNG 图片', 'Save the current trend chart as a PNG image');
+    const csvExport = exportButton('csv', t('导出 CSV', 'Export CSV'));
     const status = element(dialog, 'p', 'usage-trends-status');
     status.setAttribute('role', 'status');
     const scroll = element(dialog, 'div', 'usage-trends-scroll');
@@ -125,47 +401,168 @@ export async function openBookmarkTrends({ url, title, loadFolder, lang, initial
     const live = element(dialog, 'span', 'usage-trends-live');
     live.setAttribute('aria-live', 'polite');
     const periods = [7, 30, 90];
-    let days = periods.includes(initialDays) ? initialDays : 30;
+    const initialPreset = initialRange?.preset === 'custom' && parseDateValue(initialRange.start) && parseDateValue(initialRange.end)
+        ? { preset: 'custom', start: initialRange.start, end: initialRange.end }
+        : initialRange?.preset === 'all'
+            ? { preset: 'all' }
+            : periods.includes(initialDays)
+                ? { preset: String(initialDays) }
+                : { preset: '30' };
+    let selectedRange = initialPreset;
     let chart, observer, themeObserver, snapshot, rows, selected = -1;
     const motion = !matchMedia('(prefers-reduced-motion: reduce)').matches;
     const format = (key, n) => n == null ? '—' : key === 'time'
         ? duration(n, zh) : n.toLocaleString(zh ? 'zh-CN' : 'en-US') + t(' 次', '');
+    const { trendColors } = window.CanvasInfoMetrics;
     const metrics = [
-        { key: 'visits', label: t('访问次数', 'Visits'), color: '#5185ec' },
-        { key: 'wakes', label: t('唤醒次数', 'Wakes'), color: '#ee9147' },
-        { key: 'time', label: t('综合时长', 'Composite time'), color: '#19aa91' }
+        { key: 'visits', label: t('访问次数', 'Visits'), color: trendColors.visits },
+        { key: 'wakes', label: t('唤醒次数', 'Wakes'), color: trendColors.wakes },
+        { key: 'time', label: t('综合时长', 'Composite time'), color: trendColors.activeTime }
     ];
-    metrics.forEach((m, i) => {
-        const line = element(stage, 'div', 'usage-trends-summary');
-        line.style.top = (100 * i / metrics.length) + '%';
-        element(line, 'i').style.backgroundColor = m.color;
-        element(line, 'span', '', m.label);
-        m.total = element(line, 'strong');
-    });
-    for (const n of periods) {
-        const button = element(ranges, 'button', '', t(`近 ${n} 天`, `${n} days`));
-        button.setAttribute('aria-pressed', String(n === days));
+    const rangeButtons = new Map();
+    const setRangeButtonState = () => {
+        for (const [preset, button] of rangeButtons) {
+            button.setAttribute('aria-pressed', String(selectedRange.preset === preset));
+        }
+    };
+    const showCustomForm = () => {
+        const fallbackEnd = snapshot?.at(-1)?.date ? localDateValue(snapshot.at(-1).date) : localDateValue(new Date());
+        const fallbackStart = snapshot?.[Math.max(0, (snapshot?.length || 1) - 30)]?.date
+            ? localDateValue(snapshot[Math.max(0, snapshot.length - 30)].date)
+            : fallbackEnd;
+        customStart.setValue(selectedRange.preset === 'custom' ? selectedRange.start : fallbackStart);
+        customEnd.setValue(selectedRange.preset === 'custom' ? selectedRange.end : fallbackEnd);
+        customForm.hidden = false;
+        customStart.focusMonth();
+    };
+    const addRangeButton = (preset, label, title) => {
+        const button = element(ranges, 'button', '', label);
+        button.type = 'button';
+        button.title = title;
+        button.setAttribute('aria-pressed', 'false');
+        button.dataset.preset = preset;
+        rangeButtons.set(preset, button);
         button.onclick = () => {
-            days = n;
-            for (const b of ranges.children) b.setAttribute('aria-pressed', String(b === button));
+            if (preset === 'custom') {
+                showCustomForm();
+                return;
+            }
+            selectedRange = { preset };
+            customForm.hidden = true;
+            setRangeButtonState();
             render();
         };
+        return button;
+    };
+    addRangeButton('all', t('全部', 'All'), t('全部可用日明细', 'All available daily details'));
+    for (const n of periods) {
+        addRangeButton(String(n), t(`近 ${n} 天`, `${n} days`), t(`近 ${n} 天`, `Last ${n} days`));
     }
+    addRangeButton('custom', t('自定义', 'Custom'), t('选择自定义日期范围', 'Choose a custom date range'));
+    customCancel.onclick = () => { customForm.hidden = true; };
+    customForm.addEventListener('submit', event => {
+        event.preventDefault();
+        const start = parseDateValue(customStart.getValue());
+        const end = parseDateValue(customEnd.getValue());
+        const first = snapshot?.[0] ? localDateValue(snapshot[0].date) : '';
+        const last = snapshot?.at(-1) ? localDateValue(snapshot.at(-1).date) : '';
+        const today = localDateValue(new Date());
+        let error = '';
+        if (!start || !end || compareDateValues(start, end) > 0) error = t('请填写有效的起止日期。', 'Enter a valid start and end date.');
+        else if (compareDateValues(end, today) > 0) error = t('结束日期不能晚于今天。', 'The end date cannot be later than today.');
+        else if (first && (compareDateValues(start, first) < 0 || compareDateValues(end, last) > 0)) {
+            error = t(`每日明细仅保留 ${first} 至 ${last}。`, `Daily details are available from ${first} to ${last}.`);
+        }
+        if (error) {
+            status.hidden = false;
+            status.textContent = error;
+            return;
+        }
+        selectedRange = { preset: 'custom', start, end };
+        customForm.hidden = true;
+        setRangeButtonState();
+        render();
+    });
+    setRangeButtonState();
+
+    const partialVisitsMessage = t('部分访问记录读取失败，仅显示已读取的次数。', 'Some visits could not be read. Only available visits are shown.');
+    const exportName = () => trendExportName(rows, objectName, !!loadFolder, zh);
+    async function exportCurrent() {
+        if (!rows?.length) return;
+        const date = row => localDateValue(row.date);
+        const exportRows = rows.map(row => ({ date: date(row), visits: row.visits, wakes: row.wakes, activeTimeMs: row.time }));
+        const content = '\uFEFF' + [
+            ['date', 'visits', 'wakes', 'activeTimeMs'],
+            ...exportRows.map(row => [row.date, row.visits, row.wakes, row.activeTimeMs])
+        ].map(row => row.map(csvCell).join(',')).join('\r\n');
+        const filename = exportName() + '.csv';
+        const downloader = window.downloadSearchExportTextFile;
+        if (typeof downloader !== 'function') throw new Error(t('下载功能不可用。', 'Download unavailable.'));
+        const ok = await downloader(content, filename, 'text/csv;charset=utf-8');
+        if (ok === false) throw new Error(t('导出已取消或失败。', 'Export cancelled or failed.'));
+        window.showCanvasToastSafe?.(t('趋势数据已导出。', 'Trend data exported.'), 'success', 2200);
+    }
+    async function exportImage() {
+        if (!chart || !rows?.length) throw new Error(t('图表尚未准备好，请稍后重试。', 'The chart is not ready yet. Please try again.'));
+        if (typeof window.downloadCanvasExportBlob !== 'function') throw new Error(t('下载功能不可用。', 'Download unavailable.'));
+        const filename = exportName();
+        const imageRows = rows;
+        const icon = await exportFavicon(object.querySelector('img'));
+        if (!dialog.open) return;
+        const svg = trendImage(charts, plot, host => chartOptions(host, imageRows, metrics, zh, format, false), {
+            heading: loadFolder ? t('文件夹使用趋势', 'Folder trends') : t('书签使用趋势', 'Bookmark trends'),
+            name: objectName, folder: !!loadFolder, icon, period: trendPeriod(imageRows, zh),
+            detail: scope ? scope.textContent : url,
+            warning: data.partialVisits ? partialVisitsMessage : ''
+        });
+        const png = await svgBlobToPngBlob(svg).catch(error => {
+            console.warn('[Bookmark trends] PNG conversion failed', error);
+            return null;
+        });
+        const ok = await window.downloadCanvasExportBlob(png || svg, filename + (png ? '.png' : '.svg'));
+        if (!ok) throw new Error(t('图片下载未启动，请重试。', 'The image download could not be started. Please try again.'));
+        window.showCanvasToastSafe?.(png
+            ? t('已开始下载趋势图片。', 'Trend image download started.')
+            : t('无法转换为 PNG，已开始下载 SVG 图表。', 'PNG conversion failed. Downloading the SVG chart.'),
+            'success', 2800);
+    }
+    csvExport.onclick = async () => {
+        csvExport.disabled = true;
+        try { await exportCurrent(); }
+        catch (error) { window.showCanvasToastSafe?.(error?.message || t('导出失败。', 'Export failed.'), 'warning', 2800); }
+        finally { csvExport.disabled = false; }
+    };
+    imageExport.onclick = async () => {
+        imageExport.disabled = true;
+        imageExport.setAttribute('aria-busy', 'true');
+        imageExport.textContent = t('生成中…', 'Preparing…');
+        try { await exportImage(); }
+        catch (error) {
+            console.error('[Bookmark trends image export]', error);
+            const message = error?.message || t('图片导出失败。', 'Image export failed.');
+            window.showCanvasToastSafe?.(message, 'warning', 2800);
+        }
+        finally {
+            imageExport.textContent = imageExportLabel;
+            imageExport.removeAttribute('aria-busy');
+            imageExport.disabled = false;
+        }
+    };
 
     function render() {
         if (!dialog.open || !chart) return;
-        rows = snapshot.slice(-days);
+        rows = selectTrendRows(snapshot, selectedRange);
+        if (!rows.length) {
+            status.hidden = false;
+            status.textContent = t('所选范围没有可用日明细。', 'No daily details are available for this range.');
+            return;
+        }
         selected = -1;
         chart.dispatchAction({ type: 'hideTip' });
-        const date = r => r.date.toISOString().slice(0, 10);
-        rangeLabel.textContent = date(rows[0]) + ' – ' + date(rows.at(-1)) + t(' · 本地日期', ' · Local dates');
-        for (const m of metrics) {
-            m.total.textContent = rows[0][m.key] == null ? t('读取失败', 'Unavailable')
-                : format(m.key, rows.reduce((sum, r) => sum + r[m.key], 0));
-        }
         const empty = rows.every(r => metrics.every(m => r[m.key] === 0));
-        status.hidden = !empty;
-        if (empty) status.textContent = t('这段时间没有使用记录', 'No activity in this period');
+        status.hidden = !empty && !data.partialVisits;
+        if (data.partialVisits) status.textContent = partialVisitsMessage;
+        else if (empty) status.textContent = t('这段时间没有使用记录', 'No activity in this period');
         chart.setOption(chartOptions(plot, rows, metrics, zh, format, motion));
     }
 
@@ -185,7 +582,8 @@ export async function openBookmarkTrends({ url, title, loadFolder, lang, initial
         chart?.dispose();
         dialog.remove();
     }, { once: true });
-    window.bindCanvasBackdropDismiss?.(dialog, () => dialog.close());
+    // Native light dismiss distinguishes ::backdrop from empty space inside the dialog.
+    if (!('closedBy' in dialog)) window.bindCanvasBackdropDismiss?.(dialog, () => dialog.close());
     if (scope) {
         scope.textContent = t(`含子文件夹 · 去重后共 ${data.count} 个网址`, `Including subfolders · ${data.count} unique URL${data.count === 1 ? '' : 's'}`);
     }
@@ -198,6 +596,7 @@ export async function openBookmarkTrends({ url, title, loadFolder, lang, initial
     }
     snapshot = data.rows;
     status.hidden = true;
+    plot.autofocus = true;
     dialog.showModal();
     try {
         chart = charts.init(plot);
@@ -214,6 +613,7 @@ export async function openBookmarkTrends({ url, title, loadFolder, lang, initial
         console.error('[Bookmark trends]', error);
         status.hidden = false;
         scroll.hidden = true;
+        close.focus();
         status.textContent = t('无法读取使用趋势，请重新打开。', 'Could not load trends. Please reopen this view.');
     }
 }

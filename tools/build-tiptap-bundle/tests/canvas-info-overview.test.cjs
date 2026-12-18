@@ -502,6 +502,39 @@ test('pinch and configured zoom keys still zoom while the pointer is over scroll
   } finally { shifted.close(); }
 });
 
+test('settings keep native scroll and pointer gestures at both limits without panning the overview', () => {
+  const r = fixture();
+  try {
+    const card = r.document.getElementById('one');
+    const panel = r.document.createElement('div');
+    panel.className = 'canvas-info-settings-panel';
+    panel.style.overflowY = 'auto';
+    panel.innerHTML = '<span>Settings</span>';
+    card.appendChild(panel);
+    Object.defineProperties(panel, { clientHeight: { value: 100 }, scrollHeight: { value: 300 } });
+    r.run('openCanvasInfoOverview(document.getElementById("one"))');
+    const overlay = r.document.querySelector('.canvas-info-lightbox-overlay.active');
+    const viewport = overlay.querySelector('.canvas-mermaid-lightbox-viewport');
+    const original = overlay.__getTranslate();
+    for (const [top, deltaY] of [[0, -40], [100, 20], [200, 40]]) {
+      panel.scrollTop = top;
+      const wheel = new r.window.WheelEvent('wheel', { bubbles: true, cancelable: true, deltaY, deltaX: 2 });
+      panel.firstElementChild.dispatchEvent(wheel);
+      assert.equal(wheel.defaultPrevented, false);
+      assert.deepEqual(overlay.__getTranslate(), original);
+    }
+    viewport.classList.add('space-pressed');
+    const down = new r.window.MouseEvent('pointerdown', { bubbles: true, cancelable: true, button: 0 });
+    panel.dispatchEvent(down);
+    assert.equal(down.defaultPrevented, false);
+    assert.equal(viewport.classList.contains('is-panning'), false);
+    viewport.classList.remove('space-pressed');
+    viewport.dispatchEvent(new r.window.WheelEvent('wheel', { bubbles: true, cancelable: true, deltaY: 40 }));
+    assert.equal(overlay.__getTranslate().y, original.y - 40);
+    overlay.__closeLightbox();
+  } finally { r.close(); }
+});
+
 test('scrollbar navigation keys reach the focused control inside the lightbox', () => {
   const r = fixture();
   try {

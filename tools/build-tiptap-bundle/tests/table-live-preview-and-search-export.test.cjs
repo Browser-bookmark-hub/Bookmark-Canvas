@@ -690,6 +690,7 @@ test('downloadSearchExportTextFile handles early onChanged completion race witho
       },
     };
     function getCanvasExportDownloadFolder() { return ''; }
+    ${extractTopLevelBlock(searchSource, 'function downloadCanvasExportBlob(')}
     ${extractTopLevelBlock(searchSource, 'function downloadSearchExportTextFile(')}
   `);
   ctx.__listeners = listeners;

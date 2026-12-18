@@ -39,12 +39,15 @@ export async function readBookmarkDays(url, loadFolder, signal) {
         if (folder) return { rows: [], count: 0 };
         throw new Error('Invalid bookmark URL');
     }
+    let partialVisits = false;
+    const onPartial = () => { partialVisits = true; };
     const [visits, tracking] = await Promise.allSettled([
-        folder ? service.getFolderVisitDays(leaves, localDay, signal) : service.getSingleUrlVisitDays(url, localDay),
-        window.TimeTrackingClient.command({ command: 'read', urls: [...urls] })
+        folder ? service.getFolderVisitDays(leaves, undefined, signal, onPartial)
+            : service.getSingleUrlVisitDays(url, undefined, signal, onPartial),
+        window.TimeTrackingClient.readDays([...urls], signal)
     ]);
     signal?.throwIfAborted();
     if (visits.status === 'rejected' && tracking.status === 'rejected') throw visits.reason;
     const rows = bookmarkDays(localDay(tracking.value?.now ?? Date.now()), visits.value, tracking.value, urls);
-    return { rows, count: urls.size };
+    return { rows, count: urls.size, partialVisits };
 }

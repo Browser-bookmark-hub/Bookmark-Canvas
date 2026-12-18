@@ -7,12 +7,20 @@
         if (!overlay || typeof dismiss !== 'function') return;
         let pointerId = null;
         let releasedOnBackdrop = false;
+        function onBackdrop(event) {
+            if (event.target !== overlay) return false;
+            if (overlay.localName !== 'dialog') return true;
+            // Native dialogs receive both backdrop clicks and clicks on their own padding.
+            const rect = overlay.getBoundingClientRect();
+            return event.clientX < rect.left || event.clientX >= rect.right ||
+                event.clientY < rect.top || event.clientY >= rect.bottom;
+        }
         overlay.addEventListener('pointerdown', event => {
-            pointerId = event.target === overlay && event.button === 0 ? event.pointerId : null;
+            pointerId = event.button === 0 && onBackdrop(event) ? event.pointerId : null;
             releasedOnBackdrop = false;
         });
         overlay.addEventListener('pointerup', event => {
-            releasedOnBackdrop = pointerId !== null && event.pointerId === pointerId && event.target === overlay;
+            releasedOnBackdrop = pointerId !== null && event.pointerId === pointerId && onBackdrop(event);
             pointerId = null;
         });
         overlay.addEventListener('pointercancel', () => { pointerId = null; releasedOnBackdrop = false; });

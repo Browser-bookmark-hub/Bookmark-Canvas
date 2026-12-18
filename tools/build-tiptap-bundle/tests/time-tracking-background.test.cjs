@@ -52,9 +52,17 @@ test('worker event accounting, unified bookmark references, cleanup, recovery an
  await f.emit(f.api.tabs.onUpdated,1,{url:'https://bookmarks.test/0'},f.tabs.get(1));
  clock+=5000;
  const first=await f.message('read'); assert.equal(first.pending['bookmarks.test/0'][Object.keys(first.pending['bookmarks.test/0'])[0]][1],5000);
+ const subset = { urls:['bookmarks.test/0'], ifGeneration:first.generation, ifRevision:first.revision };
+ const hit = await f.message('read',subset);
+ assert.equal(hit.mode,'unchanged');
+ assert.equal(hit.records,null);
+ assert.deepEqual(hit.pending,first.pending);
  await f.emit(f.api.windows.onFocusChanged,-1); clock+=10000; await f.emit(f.api.windows.onFocusChanged,1);
  clock+=5000; await f.emit(f.api.alarms.onAlarm,{name:'bcs-time-tracking-flush'});
  let row=(await f.message('read')).records[0];
+ const fresh = await f.message('read',subset);
+ assert.equal(fresh.mode,'subset');
+ assert.deepEqual(fresh.records,[row]);
  let tuple=Object.values(row.recentDays)[0]; assert.equal(tuple[0],15000);assert.equal(tuple[1],10000);assert.equal(tuple[2],1);
  assert.deepEqual((await f.message('overview')).activeSessions[0].totals, tuple, 'session totals survive the checkpoint that empties pending');
  const oldSession=structuredClone(f.session.bcs_active_tracking_sessions);

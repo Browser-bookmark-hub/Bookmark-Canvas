@@ -1,7 +1,12 @@
 /* Search conditions are session-local. This module owns no bookmark/history data. */
 (function (global) {
     'use strict';
-    const defaults = () => ({ onlyPinned: false, created: { preset: 'all' }, visited: { preset: 'all' }, counted: { preset: 'all' }, wakes: { preset: 'all' }, activeTime: { preset: 'all' }, contentOldest: { preset: 'all' }, contentNewest: { preset: 'all' }, sort: 'default', dir: 'desc' });
+    const metricKeys = ['counted', 'wakes', 'activeTime'];
+    // A display period alone must not exclude bookmarks with no activity.
+    const metricDefaults = () => Object.fromEntries(metricKeys.map(key => [key, { preset: '30', statsOnly: true }]));
+    const filtersMetric = value => value.preset !== 'all' && !value.statsOnly;
+    const hasMetricFilter = s => metricKeys.some(key => filtersMetric(s[key]));
+    const defaults = () => ({ onlyPinned: false, created: { preset: 'all' }, visited: { preset: 'all' }, ...metricDefaults(), contentOldest: { preset: 'all' }, contentNewest: { preset: 'all' }, sort: 'default', dir: 'desc' });
     const states = new Map();
     let context = null;
     let popover = null;
@@ -34,7 +39,7 @@
     };
     const active = (key = mode()) => {
         const s = state(key);
-        return s.onlyPinned || (key === 'structure' && (s.contentOldest.preset !== 'all' || s.contentNewest.preset !== 'all')) || (key === 'bookmark' && (s.created.preset !== 'all' || s.visited.preset !== 'all' || s.counted.preset !== 'all' || s.wakes.preset !== 'all' || s.activeTime.preset !== 'all' || s.sort !== 'default'));
+        return s.onlyPinned || (key === 'structure' && (s.contentOldest.preset !== 'all' || s.contentNewest.preset !== 'all')) || (key === 'bookmark' && (s.created.preset !== 'all' || s.visited.preset !== 'all' || hasMetricFilter(s) || s.sort !== 'default'));
     };
     function parseDate(value) {
         if (!/^\d{4}-\d{2}-\d{2}$/.test(value || '')) return null;
@@ -66,11 +71,11 @@
         return { start: +start, end: +end };
     }
     const inRange = (value, bounds) => !bounds || (Number.isFinite(Number(value)) && Number(value) > 0 && Number(value) >= bounds.start && Number(value) < bounds.end);
-    const signature = () => JSON.stringify([mode(), state(), ui().areaSearchScope && [ui().areaSearchScope.kind, ui().areaSearchScope.id, ui().areaSearchScope.copyId, ui().areaSearchScope.memberIds], context?.created, context?.visited, context?.counted, context?.wakes, context?.activeTime, context?.contentOldest, context?.contentNewest, context?.browseRoot, revision]);
+    const signature = () => JSON.stringify([mode(), state(), ui().areaSearchScope && [ui().areaSearchScope.kind, ui().areaSearchScope.id, ui().areaSearchScope.copyId, ui().areaSearchScope.memberIds], context?.created, context?.visited, context?.metrics, context?.contentOldest, context?.contentNewest, context?.browseRoot, revision]);
     function needsStats() {
         if (context?.browseRoot) return false;
         const s = state('bookmark');
-        return mode() === 'bookmark' && (s.visited.preset !== 'all' || s.counted.preset !== 'all' || s.wakes.preset !== 'all' || s.activeTime.preset !== 'all' || s.sort === 'wakeCount' || s.sort === 'activeTime' || s.sort === 'visitCount' || s.sort === 'lastVisitTime' || s.tableSorters?.some(sorter => ['visitCount', 'lastVisitTime', 'wakeCount', 'activeTime'].includes(sorter.column)));
+        return mode() === 'bookmark' && (s.visited.preset !== 'all' || hasMetricFilter(s) || s.sort === 'wakeCount' || s.sort === 'activeTime' || s.sort === 'visitCount' || s.sort === 'lastVisitTime' || s.tableSorters?.some(sorter => ['visitCount', 'lastVisitTime', 'wakeCount', 'activeTime'].includes(sorter.column)));
     }
     function countRange(value, now = new Date()) {
         const dates = range(value, now);
@@ -85,18 +90,18 @@
         return { start: dayLabel(dates.start), end: dayLabel(dates.end) };
     }
     function countBounds() {
-        if (context?.browseRoot) return null;
-        return mode() === 'bookmark' ? (context?.counted || countRange(state('bookmark').counted, context?.now)) : null;
+        return metricOptions().counted || null;
     }
     function metricOptions() {
-        return { counted: countBounds(), wakes: context?.wakes || countRange(state('bookmark').wakes, context?.now), activeTime: context?.activeTime || countRange(state('bookmark').activeTime, context?.now) };
+        if (mode() !== 'bookmark' || context?.browseRoot) return {};
+        return context?.metrics || Object.fromEntries(metricKeys.map(key => [key, countRange(state('bookmark')[key])]));
     }
     function countIndex() {
-        return global.HistoryStatsService?.getCachedMetrics?.(metricOptions()) || (countBounds() ? global.HistoryStatsService?.getCachedVisitWindow(countBounds()) : null);
+        return global.HistoryStatsService?.getCachedMetrics?.(metricOptions()) || (countBounds() ? global.HistoryStatsService?.getCachedVisitWindow?.(countBounds()) : null);
     }
     function statsReady() {
         const index = countIndex();
-        return (!countBounds() || !!index?.urlMap) && ((!global.TimeTrackingClient && !metricOptions().wakes && !metricOptions().activeTime) || !!index?.timeMap);
+        return (!countBounds() || !!index?.urlMap) && (!global.TimeTrackingClient || !!index?.timeMap);
     }
     async function prepareStats() {
         if (global.HistoryStatsService.ensureMetrics) await global.HistoryStatsService.ensureMetrics(metricOptions());
@@ -108,7 +113,7 @@
     function metricLabel(key) {
         const label = key === 'wakes' ? t('唤醒次数', 'Wakes') : t('综合时长', 'Composite time');
         const value = state('bookmark')[key];
-        return value.preset === 'all' ? label : `${label} · ${timeLabel(value)}`;
+        return withPeriod(label, metricPeriod(value));
     }
     function statsErrorMessage(code, details) {
         if (code === 'time-window-out-of-range' && details) return t(`所选追踪日期的明细已归档。最早可查询 ${new Date(details.earliest).toISOString().slice(0, 10)}；更早数据请选择累计。`, `Tracking daily detail has been archived. Earliest date: ${new Date(details.earliest).toISOString().slice(0, 10)}. Select Lifetime for older totals.`);
@@ -123,7 +128,7 @@
     }
     function countLabel() {
         const value = state('bookmark').counted;
-        return value.preset === 'all' ? t('访问次数', 'Visits') : `${t('访问次数', 'Visits')} · ${timeLabel(value)}`;
+        return withPeriod(t('访问次数', 'Visits'), metricPeriod(value));
     }
     function syncCommand(query, source = 'input') {
         const s = state();
@@ -177,7 +182,13 @@
                 (!tag?.active || (tag.kind === 'color' && !tag.showBookmarks))) ||
             (typeof isNoteBrowseRootQuery === 'function' && isNoteBrowseRootQuery(query) && !note?.active)
         );
-        context = { now, pins, scope, copies, browseRoot, created: range(s.created, now), visited: range(s.visited, now), counted: countRange(s.counted, now), wakes: countRange(s.wakes, now), activeTime: countRange(s.activeTime, now), contentOldest: range(s.contentOldest, now), contentNewest: range(s.contentNewest, now) };
+        context = { now, pins, scope, copies, browseRoot, created: range(s.created, now), visited: range(s.visited, now), contentOldest: range(s.contentOldest, now), contentNewest: range(s.contentNewest, now) };
+        context.metrics = {};
+        for (const key of metricKeys) {
+            const bounds = mode() === 'bookmark' ? countRange(s[key], now) : null;
+            context.metrics[key] = bounds;
+            context[key] = filtersMetric(s[key]) ? bounds : null;
+        }
         context.signature = signature();
         return context;
     }
@@ -268,7 +279,7 @@
     }
     function pruneTree(root, owner, payload = null, frozen = null) {
         const s = frozen?.state || state('bookmark');
-        if (!root || (s.created.preset === 'all' && s.visited.preset === 'all' && s.counted.preset === 'all' && s.wakes.preset === 'all' && s.activeTime.preset === 'all')) return payload || root;
+        if (!root || (s.created.preset === 'all' && s.visited.preset === 'all' && !hasMetricFilter(s))) return payload || root;
         const ctx = frozen?.context || context || begin(ui().query || '', 'system');
         const clones = new Map();
         const stack = [[root, false, payload]];
@@ -297,7 +308,7 @@
     }
     function prunePayload(payload, owner, frozen = null) {
         const s = frozen?.state || state('bookmark');
-        if (s.created.preset === 'all' && s.visited.preset === 'all' && s.counted.preset === 'all' && s.wakes.preset === 'all' && s.activeTime.preset === 'all') return payload;
+        if (s.created.preset === 'all' && s.visited.preset === 'all' && !hasMetricFilter(s)) return payload;
         const canvas = typeof getActiveCanvasState === 'function' ? getActiveCanvasState() : global.CanvasModule?.CanvasState;
         const section = canvas?.tempSections?.find(section => String(section.id) === String(owner.sectionId));
         const stack = (section?.items || []).slice();
@@ -389,8 +400,21 @@
             } catch (error) { console.warn('[Search filters] Could not refresh index', error); }
         }, 60);
     }
-    const presets = () => [['all', t('全部', 'All')], ['7', t('近7天', '7 days')], ['30', t('近30天', '30 days')], ['90', t('近90天', '90 days')], ['custom', t('自定义', 'Custom')]];
-    const timeLabel = value => value.preset === 'custom' ? `${value.start} — ${value.end}` : (presets().find(p => p[0] === value.preset) || [null, ({ today: t('今天', 'Today'), yesterday: t('昨天', 'Yesterday'), year: t('今年', 'This year') })[value.preset] || value.preset])[1];
+    const presets = () => [['all', t('不限', 'Any')], ['7', t('近7天', '7 days')], ['30', t('近30天', '30 days')], ['90', t('近90天', '90 days')], ['custom', t('自定义', 'Custom')]];
+    function timeLabel(value) {
+        if (value.preset === 'custom') {
+            const format = date => zh() ? date : date.replace(/^(....)-(..)-(..)$/, '$2/$3/$1');
+            return format(value.start) + ' — ' + format(value.end);
+        }
+        const extra = { today: t('今天', 'Today'), yesterday: t('昨天', 'Yesterday'), year: t('今年', 'This year') };
+        return presets().find(([id]) => id === value.preset)?.[1] || extra[value.preset] || value.preset;
+    }
+    const metricPeriod = value => value.preset === 'all' ? t('累计', 'Lifetime') : timeLabel(value);
+    const withPeriod = (label, period) => zh() ? `${label}（${period}）` : `${label} (${period})`;
+    function dateLabel(key, label) {
+        const value = state('bookmark')[key];
+        return mode() === 'bookmark' ? withPeriod(label, timeLabel(value)) : label;
+    }
     function conditions() {
         const s = state();
         const labels = [];
@@ -398,8 +422,8 @@
         if (mode() === 'bookmark') {
             if (s.created.preset !== 'all') labels.push(['created', `${t('创建', 'Created')}: ${timeLabel(s.created)}`]);
             if (s.visited.preset !== 'all') labels.push(['visited', `${t('最近访问', 'Last visited')}: ${timeLabel(s.visited)}`]);
-            if (s.counted.preset !== 'all') labels.push(['counted', countLabel()]);
-            for (const key of ['wakes', 'activeTime']) if (s[key].preset !== 'all') labels.push([key, metricLabel(key)]);
+            if (filtersMetric(s.counted)) labels.push(['counted', countLabel()]);
+            for (const key of ['wakes', 'activeTime']) if (filtersMetric(s[key])) labels.push([key, metricLabel(key)]);
         }
         if (mode() === 'structure') {
             if (s.contentOldest.preset !== 'all') labels.push(['contentOldest', `${t('最早内容', 'Oldest content')}: ${timeLabel(s.contentOldest)}`]);
@@ -441,7 +465,7 @@
         const anchor = document.querySelector('.canvas-search-filter-btn') || trigger;
         if (!anchor || !anchor.isConnected) { close(); return; }
         const r = anchor.getBoundingClientRect();
-        const width = Math.min(344, Math.max(0, global.innerWidth - 20));
+        const width = Math.min(mode() === 'bookmark' ? 320 : 344, Math.max(0, global.innerWidth - 20));
         popover.style.width = `${width}px`;
         popover.style.maxHeight = `${Math.max(0, global.innerHeight - 16)}px`;
         const height = popover.offsetHeight;
@@ -462,6 +486,11 @@
         const initial = stored || (isEnd ? localDateValue(today) : '');
         const parts = initial ? initial.split('-') : [String(today.getFullYear()), '', ''];
         return { year: parts[0], month: parts[1], day: parts[2], value: initial };
+    }
+    function setPeriod(key, value) {
+        const s = state();
+        s[key] = metricKeys.includes(key) ? { ...value, statsOnly: !filtersMetric(s[key]) } : value;
+        drafts.delete(draftKey(key));
     }
     function ensureDraft(key) {
         const dk = draftKey(key);
@@ -499,23 +528,27 @@
     function renderPopover() {
         if (!popover) return;
         const s = state();
+        popover.dataset.mode = mode();
         const icon = name => `<i class="fas fa-${name}" aria-hidden="true"></i>`;
-        const divider = '<div class="canvas-temp-bubble-divider" aria-hidden="true"></div>';
+        const divider = mode() === 'bookmark' ? '' : '<div class="canvas-temp-bubble-divider" aria-hidden="true"></div>';
 
         const timeGroup = (key, label, glyph) => {
             const value = s[key];
+            const metric = metricKeys.includes(key);
+            const positive = metric && value.preset !== 'all'
+                ? ` <label class="canvas-metric-positive"><input type="checkbox" data-positive="${key}"${filtersMetric(value) ? ' checked' : ''}> ${t('仅显示非零项', 'Nonzero only')}</label>` : '';
             const draft = drafts.get(draftKey(key));
             const edit = !!draft;
             const activeId = edit ? 'custom' : value.preset;
-            return `<fieldset class="canvas-search-filter-time"><legend id="filter-${key}-legend">${icon(glyph)} ${label}</legend><div class="canvas-search-filter-presets" role="radiogroup" aria-labelledby="filter-${key}-legend">${presets().map(([id, text]) => {
+            return `<fieldset class="canvas-search-filter-time"><legend id="filter-${key}-legend"><span>${mode() === 'bookmark' ? '' : icon(glyph)} ${label}</span>${positive}</legend><div class="canvas-search-filter-presets" role="radiogroup" aria-labelledby="filter-${key}-legend">${presets().map(([id, text]) => {
                 const checked = activeId === id;
-                return `<button type="button" role="radio" aria-checked="${checked}" tabindex="${checked ? '0' : '-1'}" class="canvas-temp-bubble-chip${checked ? ' active' : ''}" data-time-key="${key}" data-preset="${id}">${esc(['counted', 'wakes', 'activeTime'].includes(key) && id === 'all' ? t('累计', 'Lifetime') : text)}</button>`;
+                return `<button type="button" role="radio" aria-checked="${checked}" tabindex="${checked ? '0' : '-1'}" class="canvas-temp-bubble-chip${checked ? ' active' : ''}" data-time-key="${key}" data-preset="${id}">${esc(metric && id === 'all' ? t('累计', 'Lifetime') : text)}</button>`;
             }).join('')}</div>${edit ? `<form class="canvas-search-filter-dates" data-time-form="${key}" aria-label="${label} ${t('自定义日期', 'custom dates')}" novalidate>
                 <div class="canvas-search-filter-date-fields">${dateEditor(key, 'start', value.start, draft.start)}${dateEditor(key, 'end', value.end, draft.end)}</div>
                 <p id="filter-${key}-error" role="alert" class="canvas-search-filter-error"></p><div class="canvas-search-filter-date-actions"><button class="canvas-temp-custom-confirm-btn" type="submit">${t('应用', 'Apply')}</button><button class="canvas-export-op-btn" type="button" data-filter-action="cancel">${t('取消', 'Cancel')}</button></div></form>` : value.preset === 'custom' ? `<p class="canvas-search-filter-date-summary">${esc(timeLabel(value))}</p>` : ''}</fieldset>`;
         };
         const timeHeading = `<div class="canvas-search-filter-section-title">${t('时间', 'Time')}</div>`;
-        const bookmarkBody = mode() === 'bookmark' ? `${timeHeading}${timeGroup('created', t('创建时间', 'Created'), 'calendar-plus')}${timeGroup('visited', t('最近访问', 'Last visited'), 'history')}${timeGroup('counted', t('访问次数', 'Visit count'), 'chart-bar')}${timeGroup('wakes', t('唤醒次数', 'Wakes'), 'bolt')}${timeGroup('activeTime', t('综合时长', 'Composite time'), 'clock')}` : mode() === 'structure' ? `${timeHeading}${timeGroup('contentOldest', t('最早内容创建', 'Oldest content created'), 'calendar-plus')}${timeGroup('contentNewest', t('最新内容创建', 'Newest content created'), 'calendar-check')}` : '';
+        const bookmarkBody = mode() === 'bookmark' ? `${timeHeading}${timeGroup('created', t('创建时间', 'Created'), 'calendar-plus')}${timeGroup('visited', t('最近访问', 'Last visited'), 'history')}<div class="canvas-search-filter-section-title">${t('使用统计', 'Usage statistics')}</div>${timeGroup('counted', t('访问次数', 'Visit count'), 'chart-bar')}${timeGroup('wakes', t('唤醒次数', 'Wakes'), 'bolt')}${timeGroup('activeTime', t('综合时长', 'Composite time'), 'clock')}` : mode() === 'structure' ? `${timeHeading}${timeGroup('contentOldest', t('最早内容创建', 'Oldest content created'), 'calendar-plus')}${timeGroup('contentNewest', t('最新内容创建', 'Newest content created'), 'calendar-check')}` : '';
         const directory = global.CanvasSidebarDirectory;
         const anchorOptions = (slots, kind) => (Array.isArray(slots) ? slots : []).map((slot, index) => {
             if (!slot) return '';
@@ -538,7 +571,7 @@
             ${scopeDraft ? `<div class="canvas-search-filter-dates canvas-search-filter-scope-editor"><label for="canvas-search-filter-anchor">${t('锚点', 'Anchor')}</label><select id="canvas-search-filter-anchor" name="anchorScope" aria-describedby="canvas-search-scope-error"${hasAnchors ? '' : ' disabled'}><option value="">${hasAnchors ? t('选择锚点', 'Choose an anchor') : t('暂无锚点', 'No anchors')}</option>${manualOptions ? `<optgroup label="${t('手动锚点', 'Manual anchors')}">${manualOptions}</optgroup>` : ''}${tempOptions ? `<optgroup label="${t('临时锚点', 'Temporary anchors')}">${tempOptions}</optgroup>` : ''}</select></div>` : currentScope && !isViewport ? `<div class="canvas-search-filter-scope-status" role="status" title="${esc(currentLabel)}">${esc(currentLabel)}</div>` : ''}<p id="canvas-search-scope-error" class="canvas-search-filter-error" role="alert" data-scope-error></p>`;
         const helpTitle = t('筛选说明', 'About filters');
         const helpText = mode() === 'bookmark'
-            ? t('空间、置顶和时间条件可组合使用。<br>表格视图中，<u>点击表头可排序</u>。', 'Space, pinned status, and time conditions can be combined.<br>In table view, <u>click a column header to sort</u>.')
+            ? t('使用统计默认显示近30天。只有勾选“仅显示非零项”才会按该指标过滤结果。多项条件同时生效。<br>表格视图中，<u>点击表头可排序</u>。', 'Usage statistics default to 30 days. Select Nonzero only to filter by a metric. All selected conditions must match.<br>In table view, <u>click a column header to sort</u>.')
             : mode() === 'structure'
                 ? t('空间、置顶和时间条件可组合使用。<br>最早／最新内容时间取自卡片内书签和文件夹的创建时间，不代表卡片本身的创建时间。<br>表格视图中，<u>点击表头可排序</u>。', 'Space, pinned status, and time conditions can be combined.<br>Oldest and newest content dates come from bookmarks and folders in the card, not the card creation date.<br>In table view, <u>click a column header to sort</u>.')
                 : t('空间和置顶条件可组合使用。<br>表格视图中，<u>点击表头可排序</u>。', 'Space and pinned conditions can be combined.<br>In table view, <u>click a column header to sort</u>.');
@@ -582,8 +615,7 @@
                     ensureDraft(key);
                     renderPopover();
                 } else {
-                    state()[key] = { preset };
-                    drafts.delete(draftKey(key));
+                    setPeriod(key, { preset });
                     changed();
                     renderPopover();
                 }
@@ -623,6 +655,11 @@
             renderPopover();
             syncButtons();
             popover.querySelector('[data-space-preset="custom"]')?.focus();
+            return;
+        }
+        if (metricKeys.includes(input.dataset.positive)) {
+            s[input.dataset.positive].statsOnly = !input.checked;
+            changed();
             return;
         }
         if (input.name !== 'onlyPinned') return;
@@ -669,8 +706,7 @@
         if (button.dataset.preset) {
             const key = button.dataset.timeKey;
             if (button.dataset.preset === 'custom') { ensureDraft(key); renderPopover(); popover.querySelector(`[data-time-form="${key}"] [data-date-name="start"] [data-date-part="month"]`)?.focus(); return; }
-            state()[key] = { preset: button.dataset.preset };
-            drafts.delete(draftKey(key));
+            setPeriod(key, { preset: button.dataset.preset });
             changed();
             renderPopover();
             popover.querySelector(`[data-time-key="${key}"][data-preset="${button.dataset.preset}"]`)?.focus();
@@ -683,7 +719,7 @@
             renderPopover();
             if (key) popover.querySelector(`[data-time-key="${key}"][data-preset="custom"]`)?.focus();
         }
-        if (action === 'reset') { Object.assign(state(), { onlyPinned: false, created: { preset: 'all' }, visited: { preset: 'all' }, counted: { preset: 'all' }, wakes: { preset: 'all' }, activeTime: { preset: 'all' }, contentOldest: { preset: 'all' }, contentNewest: { preset: 'all' } }); drafts.clear(); scopeDraft = null; changed(); renderPopover(); popover.querySelector('[data-filter-action="reset"]')?.focus(); }
+        if (action === 'reset') { Object.assign(state(), { onlyPinned: false, created: { preset: 'all' }, visited: { preset: 'all' }, ...metricDefaults(), contentOldest: { preset: 'all' }, contentNewest: { preset: 'all' } }); drafts.clear(); scopeDraft = null; changed(); renderPopover(); popover.querySelector('[data-filter-action="reset"]')?.focus(); }
         if (action === 'help') {
             const help = popover.querySelector('#canvas-search-time-help');
             help.hidden = !help.hidden;
@@ -710,8 +746,7 @@
             invalid.focus();
             return;
         }
-        state()[key] = value;
-        drafts.delete(draftKey(key));
+        setPeriod(key, value);
         changed();
         renderPopover();
         popover.querySelector(`[data-time-key="${key}"][data-preset="custom"]`)?.focus();
@@ -785,7 +820,8 @@
             const allChips = Array.from(document.querySelectorAll('[data-clear-search-filter]'));
             const index = Math.max(0, allChips.indexOf(clear));
             const key = clear.dataset.clearSearchFilter;
-            state()[key] = key === 'onlyPinned' ? false : { preset: 'all' };
+            if (metricKeys.includes(key)) state()[key].statsOnly = true;
+            else state()[key] = key === 'onlyPinned' ? false : { preset: 'all' };
             drafts.delete(draftKey(key));
             changed();
             if (popover && !popover.hidden) renderPopover();
@@ -818,5 +854,5 @@
     }, true);
     global.addEventListener('resize', reposition);
     global.addEventListener('scroll', reposition, true);
-    global.CanvasSearchFilters = { metricOptions, metricLabel, state, active, syncCommand, statsErrorMessage, reposition, countBounds, countIndex, statsReady, prepareStats, countLabel, countRange, range, inRange, signature, needsStats, begin, filterIndex, domainIndex, domainLocations, pruneTree, prunePayload, snapshot, locationAllowed, sortResults, compare, buttonHtml, chipsHtml, close, changed, scheduleRefresh, tableSort, setTitleSort, syncTable, bindTable };
+    global.CanvasSearchFilters = { dateLabel, metricOptions, metricLabel, state, active, syncCommand, statsErrorMessage, reposition, countBounds, countIndex, statsReady, prepareStats, countLabel, countRange, range, inRange, signature, needsStats, begin, filterIndex, domainIndex, domainLocations, pruneTree, prunePayload, snapshot, locationAllowed, sortResults, compare, buttonHtml, chipsHtml, close, changed, scheduleRefresh, tableSort, setTitleSort, syncTable, bindTable };
 })(window);

@@ -1,6 +1,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const chartData = import('../../../Bookmark-Canvas-main/history_html/charts/bookmark_days.js');
+const trendView = import('../../../Bookmark-Canvas-main/history_html/charts/bookmark_trends.js');
 const accounting = import('../../../Bookmark-Canvas-main/history_html/tracking/time_tracking_core.js');
 
 test('bookmark trends span 90 local dates and merge only the requested URL, without archive or double counting', async () => {
@@ -51,4 +52,26 @@ test('folder trends sum saved and pending values by local date only for distinct
     const rows = bookmarkDays(today, new Map(), snapshot, new Set(['a', 'b', 'a', 'c']));
     assert.deepEqual(rows.at(-2), { date: rows.at(-2).date, visits: 0, time: 160, wakes: 4 });
     assert.deepEqual(rows.at(-1), { date: rows.at(-1).date, visits: 0, time: 50, wakes: 2 });
+});
+
+test('trend range presets and custom dates select the same local-day rows', async () => {
+    const { selectTrendRows } = await trendView;
+    const snapshot = Array.from({ length: 90 }, (_, index) => ({
+        date: new Date(Date.UTC(2026, 0, index + 1)), visits: index, wakes: 0, time: 0
+    }));
+    assert.equal(selectTrendRows(snapshot, { preset: 'all' }).length, 90);
+    assert.equal(selectTrendRows(snapshot, { preset: '7' }).length, 7);
+    assert.equal(selectTrendRows(snapshot, { preset: '30' }).length, 30);
+    const custom = selectTrendRows(snapshot, { preset: 'custom', start: '2026-01-10', end: '2026-01-12' });
+    assert.deepEqual(custom.map(row => row.date.toISOString().slice(0, 10)), ['2026-01-10', '2026-01-11', '2026-01-12']);
+});
+
+test('trend filenames use the selected calendar days across years and keep the date suffix for long titles', async () => {
+    const { trendExportName } = await trendView;
+    const rows = ['2025-12-31', '2026-01-01'].map(day => ({ date: new Date(day + 'T00:00Z') }));
+    assert.equal(trendExportName(rows, '学习/资料', true, true), '书签画布-文件夹-学习_资料-20251231-20260101');
+    assert.equal(trendExportName(rows, 'Web Docs', false, false), 'Bookmark-Canvas-Bookmark-Web-Docs-20251231-20260101');
+    const name = trendExportName(rows, '📚'.repeat(100), false, true);
+    assert.ok(Buffer.byteLength(name + '.png') < 255);
+    assert.ok(name.endsWith('-20251231-20260101'));
 });

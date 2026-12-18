@@ -44,3 +44,29 @@ test('full duration follows the current language, with a fallback for older brow
     global.currentLang='en';assert.equal(client.format(3723000),'1h 2m 3s');
   } finally {Intl.DurationFormat=native;delete global.currentLang;}
 });
+
+test('daily reads reuse committed rows with fresh pending time and retry after release', async () => {
+  let hold, release, last;
+  const saved = { canonicalUrl: 'one.test', recentDays: { 1: [10, 0, 1, 0] } };
+  global.chrome = { runtime: { async sendMessage(message) {
+    last = message;
+    if (hold) { const wait = hold; hold = null; await wait; }
+    const hit = message.ifRevision === 3 && message.ifGeneration === 2;
+    return { success: true, mode: hit ? 'unchanged' : 'full', generation: 2, revision: 3,
+      records: hit ? null : message.urls ? [] : [saved], now: 86400000,
+      settings: { metricMode: 'composite' }, pending: { 'one.test': { 1: [hit ? 7 : 2, 0, 0, 0] } } };
+  } } };
+  await import(pathToFileURL(path.resolve(__dirname, '../../../Bookmark-Canvas-main/history_html/tracking/time_tracking_client.js')).href + '?days');
+  const client = global.TimeTrackingClient;
+  await client.ensure();
+  const result = await client.readDays(['one.test']);
+  assert.equal(result.mode, 'unchanged');
+  assert.equal(result.records[0].recentDays[1][0], 10);
+  assert.equal(result.pending['one.test'][1][0], 7);
+  hold = new Promise(resolve => { release = resolve; });
+  const loading = client.readDays(['one.test']);
+  client.release();
+  release();
+  assert.deepEqual((await loading).records, []);
+  assert.equal(last.ifRevision, undefined);
+});

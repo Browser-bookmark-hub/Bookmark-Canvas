@@ -61,6 +61,8 @@ test('Info & Tracking modal renders origin banner, live sessions, multi-mode ran
   let visitMetaReads = 0, visitLedgerReads = 0;
   window.SearchIndexDb = {
     getBookmarkVisitMeta: async () => { visitMetaReads++; return { savedAt: 1, manualResetAt: 0 }; },
+    getBookmarkVisitStats: async () => ({ archiveItems: [['github.com/a', 2]], dayBuckets: [[1, [['github.com/a', 1]]]], variants: [], missingTargets: [], knownTargets: [], meta: { savedAt: 1, manualResetAt: 0 } }),
+    getAllTimeTrackingRecords: async () => [{ canonicalUrl: 'github.com/a', archive: [0, 0, 0, 0], recentDays: { [today]: [7200000, 5400000, 6, now] }, updatedAt: now }],
     readBookmarkVisitStatsForOverview: async () => { visitLedgerReads++; return { archiveItems: [['github.com/a', 2]],
       dayBuckets: [[1, [['github.com/a', 1], ['orphan.example', 1]]]], variants: [],
       missingTargets: [], knownTargets: [], meta: { savedAt: 1, manualResetAt: 0 } }; }
@@ -195,6 +197,7 @@ test('Info & Tracking modal renders origin banner, live sessions, multi-mode ran
     await window.CanvasInfoManage.open();
     const modal = window.document.getElementById('canvasInfoManageModal');
     assert.ok(modal.open, 'modal opens');
+    assert.equal(modal.querySelector('[data-range="30"]').getAttribute('aria-pressed'), 'true');
     assert.equal(modal.querySelector('select[aria-label="排行指标"]').value, 'composite');
     assert.equal(modal.querySelector('.info-ranking-secondary').textContent, '唤醒 6 · 访问 25',
       'first render includes visits before changing metrics or polling');
@@ -252,6 +255,16 @@ test('Info & Tracking modal renders origin banner, live sessions, multi-mode ran
     await new Promise(r => setTimeout(r, 20));
     assert.equal(modal.querySelector('[data-ledger-summary="visit-count"]').textContent, '2');
     assert.equal(visitLedgerReads, 1, 'reopening reuses the unchanged visit ledger summary');
+    const ledgerExport = maintenanceSectionInit.querySelector('.info-manage-card .info-manage-btn.is-secondary');
+    assert.ok(ledgerExport, 'read-only ledger export button exists');
+    ledgerExport.click();
+    await new Promise(r => setTimeout(r, 20));
+    const ledgerSnapshot = JSON.parse(downloads.at(-1).content);
+    assert.equal(ledgerSnapshot.type, 'bookmark-canvas-ledger-snapshot');
+    assert.equal(ledgerSnapshot.readOnly, true);
+    assert.equal(ledgerSnapshot.stores.timeTracking.records.length, 1);
+    assert.equal(ledgerSnapshot.stores.visitStats.record.archiveItems[0][0], 'github.com/a');
+    downloads.length = 0;
     maintenanceSectionInit.querySelector('summary').click();
     await new Promise(r => setTimeout(r, 20));
 
@@ -735,7 +748,7 @@ test('Info & Tracking modal renders origin banner, live sessions, multi-mode ran
     assert.equal(sanitized.querySelector('select[aria-label="清理范围"]').value, '1');
     assert.equal(sanitized.querySelector('select[aria-label="排行指标"]').value, 'composite');
     assert.equal(sanitized.querySelector('[data-entity="folder"]').getAttribute('aria-pressed'), 'true');
-    assert.equal(sanitized.querySelector('[data-range="all"]').getAttribute('aria-pressed'), 'true');
+    assert.equal(sanitized.querySelector('[data-range="30"]').getAttribute('aria-pressed'), 'true');
     assert.equal(sanitized.querySelector('select[aria-label="展示条数"]').value, '15');
     sanitized.close();
     window.currentLang = 'en';

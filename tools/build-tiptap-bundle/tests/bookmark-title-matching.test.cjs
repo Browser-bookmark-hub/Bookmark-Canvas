@@ -196,7 +196,7 @@ test('an existing URL ledger entry still validates bookmark titles without a ful
         missingTargets: [],
         knownTargets: ['linux.do/t/topic/3317939/4'],
         meta: {
-            schemaVersion: 4,
+            schemaVersion: 5,
             lastSyncTime: Date.UTC(2026, 11, 11, 12),
             lastPurgedAt: 0,
             savedAt: Date.UTC(2026, 11, 11, 12),
@@ -807,4 +807,250 @@ test('seed handoff keeps tracking-parameter alias visits on the new bookmark', a
     await h.runTimers(220);
     assert.equal(h.stats.getBookmarkStatsFromIndex(newBookmark).visitCount, 1);
     assert.equal(h.stats.getBookmarkStatsFromIndex(saved).visitCount, 0);
+});
+
+test('cold info and trends keep a discovered same-canonical variant exactly once', async () => {
+    const h = fixture();
+    h.add(savedUrl + '?utm_source=newsletter');
+    h.add(savedUrl + '?id=other', 'Different page');
+    assert.equal((await h.stats.getSingleUrlHistoryStats(savedUrl)).visitCount, 1);
+    assert.equal((await h.stats.getFolderHistoryStats([saved, saved])).totalVisits, 1);
+    for (const warm of [false, true]) {
+        if (warm) await h.refresh();
+        assert.equal((await h.stats.getSingleUrlVisitDays(savedUrl, () => 1)).get(1)[0], 1);
+        assert.equal((await h.stats.getFolderVisitDays([saved, saved], () => 1)).get(1)[0], 1);
+    }
+});
+
+test('overlapping folders and single-URL variants share the page visit limit without losing visits', async () => {
+    const leaves = Array.from({ length: 20 }, (_, i) => ({ url: 'https://batch.test/' + i, title: 'Unique topic ' + i }));
+    const h = fixture(leaves);
+    for (const leaf of leaves) {
+        for (let i = 0; i < 12; i++) h.add(leaf.url + '/' + i, leaf.title);
+    }
+    const read = h.api.history.getVisits;
+    let busy = 0, peak = 0;
+    h.api.history.getVisits = (q, cb) => {
+        peak = Math.max(peak, ++busy);
+        setImmediate(() => { busy--; read(q, cb); });
+    };
+    const [folder, one] = await Promise.all([
+        h.stats.getFolderVisitDays(leaves, () => 1),
+        h.stats.getSingleUrlVisitDays(leaves[0].url, () => 1)
+    ]);
+    assert.equal(folder.get(1)[0], 240);
+    assert.equal(one.get(1)[0], 12);
+    assert.ok(peak > 1 && peak <= 64, 'peak ' + peak);
+});
+
+test('canceling inside a variant batch prevents further calls while other queries still complete', async () => {
+    for (const folder of [false, true]) {
+        const h = fixture();
+        for (let i = 10; i < 255; i++) h.add('https://linux.do/t/topic/3317939/' + i);
+        const controller = new AbortController();
+        let reads = 0;
+        h.api.history.getVisits = (_, cb) => {
+            if (++reads === 2) controller.abort();
+            cb([]);
+        };
+        const load = folder ? h.stats.getFolderVisitDays : h.stats.getSingleUrlVisitDays;
+        await assert.rejects(load(folder ? [saved] : savedUrl, () => 1, controller.signal), { name: 'AbortError' });
+        assert.equal(reads, 2);
+        assert.equal((await h.stats.getSingleUrlVisitDays(savedUrl, () => 1)).size, 0);
+        assert.ok(reads > 245);
+    }
+});
+
+test('no visits, failed history and partially available results have distinct states', async () => {
+    const h = fixture();
+    assert.equal((await h.stats.getSingleUrlVisitDays(savedUrl, () => 1)).size, 0);
+    const read = h.api.history.getVisits;
+    h.api.history.getVisits = (q, cb) => {
+        if (q.url !== savedUrl) return read(q, cb);
+        h.api.runtime.lastError = { message: 'unavailable' };
+        cb();
+        delete h.api.runtime.lastError;
+    };
+    await assert.rejects(h.stats.getSingleUrlVisitDays(savedUrl, () => 1), /unavailable/);
+    assert.equal((await h.stats.getSingleUrlHistoryStats(savedUrl)).visitStatus, 'unavailable');
+    h.add(nextUrl);
+    let partial = false;
+    const days = await h.stats.getFolderVisitDays([saved], () => 1, undefined, () => { partial = true; });
+    assert.equal(days.get(1)[0], 1);
+    assert.equal(partial, true);
+    assert.equal((await h.stats.getFolderHistoryStats([saved])).visitStatus, 'partial');
+});
+
+test('tracking failure keeps available visit counts on information cards', async () => {
+    const h = fixture();
+    h.add(savedUrl);
+    const fail = async () => { throw new Error('unavailable'); };
+    h.context.TimeTrackingClient = { loadSingle: fail, ensure: fail, get: () => null };
+    const one = await h.stats.getSingleUrlHistoryStats(savedUrl);
+    const folder = await h.stats.getFolderHistoryStats([saved]);
+    assert.equal(one.visitCount, 1);
+    assert.equal(folder.totalVisits, 1);
+    assert.equal(one.trackingUnavailable, true);
+    assert.equal(folder.trackingUnavailable, true);
+});
+
+test('indexed folder trends keep old variants and local midnights, then discover new visits from the overlap', async () => {
+    const leaves = Array.from({ length: 100 }, (_, i) => ({ url: 'https://trend.test/' + i, title: 'Topic ' + i }));
+    const h = fixture(leaves);
+    const localDay = t => Math.floor((t + DAY / 3) / DAY);
+    const now = h.context.Date.now();
+    const midnight = now - 4 * DAY - 20 * 3600000;
+    h.add(leaves[0].url + '?utm_source=old', 'Original page', now - midnight + 1);
+    h.add('https://trend.test/discussion/1', leaves[0].title, now - midnight - 1);
+    const read = () => h.stats.getFolderVisitDays(leaves, localDay);
+    const cold = await read();
+    assert.equal(cold.get(localDay(midnight) - 1)[0], 1);
+    assert.equal(cold.get(localDay(midnight))[0], 1);
+    await h.refresh();
+    const get = h.api.history.getVisits;
+    const requests = [];
+    h.api.history.getVisits = (query, callback) => { requests.push(query.url); get(query, callback); };
+    assert.deepEqual(await read(), cold);
+    assert.equal(h.queries.at(-1).startTime, now - DAY);
+    assert.equal(requests.length, 3);
+    h.advance(60000);
+    h.add(leaves[1].url, leaves[1].title);
+    h.add('https://trend.test/new-thread', leaves[2].title);
+    assert.equal((await read()).get(localDay(now))[0], 2);
+    h.items.delete(leaves[1].url);
+    h.storage.canvas_history_deleted_urls = [[leaves[1].url, now + 60000], [leaves[0].url, now + 60000]];
+    assert.equal((await read()).get(localDay(now))[0], 1);
+    assert.ok(h.queries.at(-1).startTime < midnight);
+    h.storage.canvas_history_purged_at = now + 60000;
+    assert.equal((await read()).size, 0);
+});
+
+test('saturated variant sets and changed titles force the full folder scan', async () => {
+    const leaves = Array.from({ length: 12 }, (_, i) => ({ url: 'https://guard.test/' + i, title: 'Topic ' + i }));
+    for (const saturated of [true, false]) {
+        const h = fixture(leaves);
+        for (let i = 0; i < (saturated ? 20 : 1); i++) h.add(leaves[0].url + '?utm_source=' + i, 'Other', 5 * DAY);
+        await h.refresh();
+        if (!saturated) h.stats.invalidateTitleReferences();
+        const days = await h.stats.getFolderVisitDays(leaves, () => 1);
+        assert.equal(days.get(1)[0], saturated ? 20 : 1);
+        const d = new Date(h.context.Date.now());
+        assert.equal(h.queries.at(-1).startTime, +new Date(d.getFullYear(), d.getMonth(), d.getDate() - 89));
+    }
+});
+
+test('v4 snapshots are rebuilt once from available visits, without republishing failed reads', async () => {
+    const key = 'linux.do/t/topic/3317939/4';
+    const h = fixture();
+    h.add(savedUrl);
+    await h.refresh();
+    const old = h.snapshot();
+    old.meta.schemaVersion = 4;
+    old.archiveItems = [[key, 123, 1]];
+    old.dayBuckets = [[123, [[key, 456, 2]]]];
+    const upgraded = fixture([saved], old);
+    upgraded.add(savedUrl);
+    const search = upgraded.api.history.search;
+    upgraded.api.history.search = () => { throw new Error('history not ready'); };
+    await assert.rejects(upgraded.refresh(), /unavailable/);
+    assert.equal(upgraded.snapshot().meta.schemaVersion, 4);
+    upgraded.api.history.search = search;
+    await upgraded.refresh();
+    assert.equal(upgraded.snapshot().meta.schemaVersion, 5);
+    assert.equal(upgraded.stats.getBookmarkStatsFromIndex(saved).visitCount, 1);
+    const reopened = fixture([saved], upgraded.snapshot());
+    await reopened.refresh();
+    assert.equal(reopened.queries.length, 0);
+    assert.equal(reopened.stats.getBookmarkStatsFromIndex(saved).visitCount, 1);
+});
+
+test('folder trends reuse unaffected local days, replacing changed URLs once and honoring deletion', async () => {
+    const leaves = Array.from({ length: 200 }, (_, i) => ({ url: 'https://daily.test/' + i, title: 'Topic ' + i }));
+    const h = fixture(leaves);
+    for (const item of leaves) h.add(item.url, item.title, 5 * DAY);
+    await h.refresh();
+    const read = h.api.history.getVisits;
+    const requests = [];
+    h.api.history.getVisits = (q, cb) => { requests.push(q.url); read(q, cb); };
+    const days = () => h.stats.getFolderVisitDays([...leaves, leaves[0]]);
+    const initial = await days();
+    assert.deepEqual([...initial.values()].map(tuple => tuple[0]), [200]);
+    assert.equal(requests.length, 0);
+    h.advance(60000);
+    h.add(leaves[0].url, leaves[0].title);
+    const updated = await days();
+    assert.deepEqual([...updated.values()].map(tuple => tuple[0]), [200, 1]);
+    assert.deepEqual(requests, [leaves[0].url]);
+    h.items.delete(leaves[1].url);
+    h.storage.canvas_history_deleted_urls = [[leaves[1].url, h.context.Date.now()]];
+    assert.deepEqual([...await days()].map(([, tuple]) => tuple[0]).sort((a,b) => a-b), [1, 199]);
+    await h.refresh();
+    assert.deepEqual([...await days()].map(([, tuple]) => tuple[0]).sort((a,b) => a-b), [1, 199]);
+});
+
+test('single cards and small folder trends reuse the same indexed days after a restart', async () => {
+    const h = fixture();
+    for (let i = 0; i < 58; i++) h.add('https://linux.do/topic/' + i, title, 3 * DAY);
+    h.add(savedUrl, title, 120 * DAY);
+    await h.refresh();
+    const restored = fixture([saved], h.snapshot());
+    for (const [url, data] of h.items) restored.items.set(url, data);
+    for (const f of [h, restored]) {
+        let reads = 0;
+        const original = f.api.history.getVisits;
+        f.api.history.getVisits = (query, cb) => { reads++; original(query, cb); };
+        const total = days => [...days.values()].reduce((sum, row) => sum + row[0], 0);
+        const start = f.queries.length;
+        assert.equal((await f.stats.getSingleUrlHistoryStats(savedUrl)).visitCount, 59);
+        assert.equal(total(await f.stats.getSingleUrlVisitDays(savedUrl)), 58);
+        assert.equal(total(await f.stats.getFolderVisitDays([saved, saved])), 58);
+        assert.equal(reads, 0);
+        assert.ok(f.queries.slice(start).every(q => !q.text && q.startTime >= f.context.Date.now() - DAY));
+        f.advance(60000);
+        f.add(nextUrl);
+        assert.equal((await f.stats.getSingleUrlHistoryStats(savedUrl)).visitCount, 60);
+        assert.equal(total(await f.stats.getSingleUrlVisitDays(savedUrl)), 59);
+        f.items.delete(nextUrl);
+        f.items.delete('https://linux.do/topic/0');
+        f.storage.canvas_history_deleted_urls = [['https://linux.do/topic/0', f.context.Date.now()]];
+        assert.equal((await f.stats.getSingleUrlHistoryStats(savedUrl)).visitCount, 58);
+        assert.equal(total(await f.stats.getFolderVisitDays([saved])), 57);
+    }
+});
+
+test('a known URL without a ledger row can have details even when history search omits it', async () => {
+    const h = fixture();
+    h.add(savedUrl, title, 3 * DAY);
+    h.api.history.search = (_, cb) => cb([]);
+    await h.refresh();
+    assert.equal(h.snapshot().knownTargets.length, 1);
+    assert.equal(h.snapshot().dayBuckets.length, 0);
+    for (const release of [false, true]) {
+        if (release) h.stats.releaseMemory();
+        assert.equal((await h.stats.getSingleUrlHistoryStats(savedUrl)).visitCount, 1);
+        const days = await h.stats.getFolderVisitDays([saved]);
+        assert.deepEqual([...days.values()].map(tuple => tuple[0]), [1]);
+    }
+});
+
+test('info cards count only selected local days, keeping the actual last visit and folder leader', async () => {
+    const second = { id: '2', url: 'https://second.test/', title: 'Second' };
+    const h = fixture([saved, second]);
+    const day = 86400000;
+    for (const age of [12, 19, 35, 60]) h.add(savedUrl, title, age * day);
+    h.add(second.url, second.title, day);
+    for (const warm of [false, true]) {
+        if (warm) await h.refresh();
+        const single = await h.stats.getSingleUrlHistoryStats(savedUrl, title, undefined, 7);
+        assert.equal(single.visitCount, 0);
+        assert.equal(single.lastVisitTime, h.context.Date.now() - 12 * day);
+        const folder = days => h.stats.getFolderHistoryStats([saved, saved, second], undefined, days);
+        const week = await folder(7);
+        assert.equal(week.totalVisits, 1);
+        assert.equal(week.topBookmark.title, second.title);
+        const month = await folder(30);
+        assert.equal(month.totalVisits, 3);
+        assert.equal(month.topBookmark.title, saved.title);
+        assert.equal((await folder(0)).totalVisits, 5);
+    }
 });

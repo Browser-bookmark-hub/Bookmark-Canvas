@@ -5,14 +5,156 @@
     let scrollSequence = 0;
     let controlSequence = 0;
 
+    const trendColors = Object.freeze({ visits: '#5185ec', wakes: '#ee9147', activeTime: '#19aa91' });
+    const highlightKeys = Object.keys(trendColors);
+    const tierKeys = ['warm', 'strong', 'deep', 'deepest', 'extra', 'maximum'];
+    const maxTiers = 12;
+    const thresholdsByMetric = {
+        visits: [10, 30, 100, 300, 600, 1200, 3000, 6000],
+        wakes: [5, 20, 50, 100, 200, 500, 2000, 8000],
+        activeTime: [30, 60, 120, 300, 600, 1800, 6000, 18000] // minutes
+    };
+    const legacyThresholds = {
+        visits: [10, 50, 100, 150, 200, 300],
+        wakes: [5, 20, 50],
+        activeTime: [30, 60, 120]
+    };
+    const colorSettingsKey = 'canvasInfoOverviewVisitColors';
+
+    // On light surfaces, deepen the high end through saturation and hue
+    // as well as luminance so the three columns keep their distinct colors.
+    const numberStops = {
+        light: {
+            visits: ['#336ca8', '#0b4ed2', '#0328b6'],
+            wakes: ['#9c5a00', '#a43800', '#8e2600'],
+            activeTime: ['#307476', '#006a5a', '#005446']
+        },
+        dark: {
+            visits: ['#d6ebff', '#77c0ff', '#278cff'],
+            wakes: ['#ffe9c7', '#ffab49', '#ff5900'],
+            activeTime: ['#bbffed', '#49dabc', '#00a083']
+        }
+    };
+
+    function numberPalette(key, tiers) {
+        const dark = document.documentElement.dataset.theme === 'dark';
+        const stops = (dark ? numberStops.dark : numberStops.light)[key]
+            .map(color => color.slice(1).match(/../g).map(hex => parseInt(hex, 16)));
+        const sorted = tiers.slice().sort((a, b) => a.threshold - b.threshold);
+        return Object.fromEntries(sorted.map((tier, index) => {
+            const position = sorted.length === 1 ? 1 : 2 * index / (sorted.length - 1);
+            const segment = position < 1 ? 0 : 1;
+            const amount = position - segment;
+            const shade = '#' + stops[segment].map((channel, i) =>
+                Math.round(channel + (stops[segment + 1][i] - channel) * amount).toString(16).padStart(2, '0')
+            ).join('');
+            return [tier.threshold, shade];
+        }));
+    }
+
+    function defaultLevels(key, thresholds = thresholdsByMetric[key]) {
+        return thresholds.map((threshold, index) => ({
+            threshold, color: null, defaultKey: tierKeys[Math.round(index * (tierKeys.length - 1) / (thresholds.length - 1))]
+        }));
+    }
+
+    function matchesLevels(levels, thresholds) {
+        return levels.length === thresholds.length &&
+            levels.every((tier, i) => tier.threshold === thresholds[i] && tier.color === null);
+    }
+
+    function validLevels(levels) {
+        return Array.isArray(levels) && levels.length > 0 && levels.length <= maxTiers &&
+            levels.every(tier => tier && Number.isInteger(tier.threshold) && tier.threshold >= 1 && tier.threshold <= 1000000000 &&
+                (tier.color === null || /^#[\da-f]{6}$/i.test(tier.color)) && tierKeys.includes(tier.defaultKey)) &&
+            new Set(levels.map(tier => tier.threshold)).size === levels.length;
+    }
+
+    function loadHighlights() {
+        let stored;
+        try { stored = JSON.parse(root.localStorage.getItem(colorSettingsKey)); } catch (_) { }
+        const result = { created: { enabled: true }, visited: { enabled: true } };
+        for (const key of highlightKeys) result[key] = { enabled: true, tiers: defaultLevels(key) };
+        if (!stored) return result;
+        if (stored.version === 4 || stored.version === 5) {
+            for (const [key, config] of Object.entries(result)) {
+                const saved = stored.highlights?.[key];
+                if (typeof saved?.enabled === 'boolean') config.enabled = saved.enabled;
+                if (!config.tiers || !validLevels(saved?.tiers)) continue;
+                if (stored.version === 4 && matchesLevels(saved.tiers, legacyThresholds[key])) {
+                    config.previousTiers = saved.tiers;
+                } else {
+                    config.tiers = saved.tiers;
+                    if (validLevels(saved.previousTiers)) config.previousTiers = saved.previousTiers;
+                }
+            }
+            return result;
+        }
+
+        // The old selector chose which levels to edit. Only the master switch
+        // recorded an explicit opt-out. Keep custom levels on their original metric.
+        const target = highlightKeys.includes(stored.target) ? stored.target : 'visits';
+        for (const key of highlightKeys) result[key].enabled = stored.enabled !== false;
+        if (!validLevels(stored.tiers)) return result;
+        const defaults = defaultLevels('visits', legacyThresholds.visits);
+        const tiers = stored.tiers;
+        if (matchesLevels(tiers, legacyThresholds.visits)) {
+            result[target].previousTiers = tiers;
+            return result;
+        }
+        if ((!stored.version || stored.version < 3) && [2, 4].includes(tiers.length) &&
+            tiers.every((tier, i) => tier.threshold === defaults[i].threshold && tier.defaultKey === defaults[i].defaultKey && tier.color === null)) return result;
+        if (!stored.version) {
+            tiers.slice().sort((a, b) => a.threshold - b.threshold).forEach((tier, index) => {
+                tier.defaultKey = tierKeys[Math.min(index, tierKeys.length - 1)];
+            });
+        }
+        if (!stored.version || stored.version < 3) {
+            defaults.slice(3).forEach(tier => {
+                if (tiers.length < maxTiers && !tiers.some(existing => existing.threshold === tier.threshold)) tiers.push(tier);
+            });
+            tiers.sort((a, b) => a.threshold - b.threshold);
+        }
+        result[target].tiers = tiers;
+        return result;
+    }
+
     let pendingTrends = null;
-    async function openTrends(options, trigger) {
+    // Dynamic imports share the page's module cache with an immediate click.
+    // Warming the code must never start a history or tracking query.
+    function warmTrends(signal) {
+        if (!root.requestIdleCallback || signal.aborted) return;
+        let idle;
+        function cancel() {
+            if (idle !== undefined) root.cancelIdleCallback(idle);
+            idle = undefined;
+        }
+        function schedule() {
+            cancel();
+            if (document.hidden) return;
+            idle = root.requestIdleCallback(() => {
+                idle = undefined;
+                if (document.hidden || signal.aborted) return;
+                document.removeEventListener('visibilitychange', schedule);
+                Promise.all([import('./charts/bookmark_trends.js'), import('./vendor/echarts.min.js')])
+                    .catch(() => {}); // A user-initiated open handles failures.
+            });
+        }
+        document.addEventListener('visibilitychange', schedule, { signal });
+        signal.addEventListener('abort', cancel, { once: true });
+        schedule();
+    }
+
+    async function openTrends(options, trigger, ownerSignal) {
         if (document.querySelector('dialog.usage-trends[open]')) return;
         pendingTrends?.abort();
         const request = new AbortController();
         pendingTrends = request;
+        ownerSignal?.addEventListener('abort', () => request.abort(), { signal: request.signal });
+        root.addEventListener('pagehide', () => request.abort(), { signal: request.signal });
         const cancel = event => {
-            if (event.key === 'Escape') {
+            if (event.type === 'keydown') {
+                if (event.key !== 'Escape') return;
                 event.preventDefault();
                 event.stopPropagation();
             }
@@ -37,13 +179,14 @@
 
     function attach(card) {
         if (!card || !card.querySelector('.bookmark-tree')) return () => {};
+        const lifetime = new AbortController();
+        warmTrends(lifetime.signal);
         const isEn = typeof currentLang !== 'undefined' && currentLang === 'en';
         const labels = isEn
             ? { created: 'Created', visited: 'Last visited', visits: 'Visits', wakes: 'Wakes', activeTime: 'Composite time', tree: 'Bookmarks', fields: 'Fields', pending: 'Loading', unknown: 'Unavailable', empty: 'No visits recorded', folder: 'Visits to bookmarks in this folder' }
-            : { created: '创建时间', visited: '最近访问', visits: '访问次数', wakes: '唤醒次数', activeTime: '综合时长', tree: '书签树', fields: '字段', pending: '加载中', unknown: '暂无数据', empty: '暂无访问记录', folder: '文件夹内书签的累计访问次数' };
+            : { created: '创建时间', visited: '最近访问', visits: '访问次数', wakes: '唤醒次数', activeTime: '综合时长', tree: '书签树', fields: '字段', pending: '加载中', unknown: '暂无数据', empty: '暂无访问记录', folder: '文件夹内书签的访问次数' };
         const service = root.HistoryStatsService;
-        let status = service && typeof service.isCacheReady === 'function' && service.isCacheReady() ? 'ready' : 'pending';
-        let visitIndex = null;
+        let status = 'pending';
         let closed = false;
         let frame = 0;
         let midnightTimer = 0;
@@ -52,37 +195,37 @@
         const scrollControllers = new Map();
         let generation = 0;
         let savedTreeIndex = null;
-        const timeSettings = { created: { preset: 'all' }, visited: { preset: '7' }, counted: { preset: 'all' }, wakes: { preset: 'all' }, activeTime: { preset: 'all' } };
-        const colorSettingsKey = 'canvasInfoOverviewVisitColors';
-        const defaultTiers = [
-            { threshold: 10, color: null, defaultKey: 'warm' },
-            { threshold: 50, color: null, defaultKey: 'strong' },
-            { threshold: 100, color: null, defaultKey: 'deep' },
-            { threshold: 150, color: null, defaultKey: 'deepest' },
-            { threshold: 200, color: null, defaultKey: 'extra' },
-            { threshold: 300, color: null, defaultKey: 'maximum' }
-        ];
-        const maxTiers = 8;
-        let storedColors = null;
-        try { storedColors = JSON.parse(root.localStorage.getItem(colorSettingsKey) || 'null'); } catch (_) { }
-        const validTier = tier => tier && Number.isInteger(tier.threshold) && tier.threshold >= 1 && tier.threshold <= 1000000000 && (tier.color === null || /^#[\da-f]{6}$/i.test(tier.color)) && defaultTiers.some(item => item.defaultKey === tier.defaultKey);
-        const validStoredTiers = storedColors && Array.isArray(storedColors.tiers) && storedColors.tiers.length > 0 && storedColors.tiers.length <= maxTiers && storedColors.tiers.every(validTier) && new Set(storedColors.tiers.map(tier => tier.threshold)).size === storedColors.tiers.length;
-        const oldDefaults = validStoredTiers && [2, 4].includes(storedColors.tiers.length) && storedColors.tiers.every((tier, index) => tier.threshold === defaultTiers[index].threshold && tier.defaultKey === defaultTiers[index].defaultKey && tier.color === null);
-        const tiers = (validStoredTiers && !oldDefaults ? storedColors.tiers : defaultTiers).map(tier => ({ ...tier }));
-        if (validStoredTiers && !oldDefaults && !storedColors.version) {
-            tiers.slice().sort((a, b) => a.threshold - b.threshold).forEach((tier, index) => {
-                tier.defaultKey = defaultTiers[Math.min(index, defaultTiers.length - 1)].defaultKey;
-            });
+        const metricKeys = ['counted', 'wakes', 'activeTime'];
+        const timeKeys = ['created', 'visited', ...metricKeys];
+        const timeSettings = Object.fromEntries(timeKeys.map(key => [key, { preset: '30' }]));
+        function commonRange() {
+            const first = timeSettings.created;
+            return Object.values(timeSettings).every(value => value.preset === first.preset &&
+                value.start === first.start && value.end === first.end) ? first : null;
         }
-        if (validStoredTiers && !oldDefaults && (!storedColors.version || storedColors.version < 3)) {
-            defaultTiers.slice(3).forEach(tier => {
-                if (tiers.length < maxTiers && !tiers.some(existing => existing.threshold === tier.threshold)) tiers.push({ ...tier });
-            });
-            tiers.sort((a, b) => a.threshold - b.threshold);
+        function showRange(badge) {
+            const key = badge.dataset.rangeKey;
+            const { preset, start, end } = timeSettings[key];
+            const metric = metricKeys.includes(key);
+            if (!metric && !highlights[key].enabled) {
+                badge.textContent = '';
+                badge.title = '';
+                return;
+            }
+            let text;
+            if (preset === 'custom') {
+                const format = date => isEn ? date.replace(/^(....)-(..)-(..)$/, '$2/$3/$1') : date;
+                text = format(start) + ' – ' + format(end);
+            } else if (preset === 'all') {
+                text = metric ? (isEn ? 'Lifetime' : '累计') : (isEn ? 'Any' : '不限');
+            } else text = isEn ? preset + ' days' : '近' + preset + '天';
+            badge.textContent = isEn ? `(${text})` : `（${text}）`;
+            badge.title = metric || preset === 'all' ? text : (isEn ? 'Date highlight · ' : '日期高亮 · ') + text;
         }
-        const highlight = { target: ['visits', 'wakes', 'activeTime'].includes(storedColors?.target) ? storedColors.target : 'visits', visitsEnabled: storedColors && typeof storedColors.enabled === 'boolean' ? storedColors.enabled : true, tiers };
+        const highlights = loadHighlights();
+        const palette = Object.fromEntries(highlightKeys.map(key => [key, numberPalette(key, highlights[key].tiers)]));
         let windowIndex = null;
-        let windowStatus = 'ready';
+        let windowStatus = 'pending';
         let windowRevision = 0;
         const metricUnavailable = { counted: false, wakes: false, activeTime: false };
         const enabled = { created: true, visited: true, visits: true, wakes: true, activeTime: true };
@@ -110,7 +253,7 @@
         }
 
         function saveHighlight() {
-            try { root.localStorage.setItem(colorSettingsKey, JSON.stringify({ version: 3, target: highlight.target, enabled: highlight.visitsEnabled, tiers: highlight.tiers.map(({ threshold, color, defaultKey }) => ({ threshold, color, defaultKey })) })); } catch (_) { }
+            try { root.localStorage.setItem(colorSettingsKey, JSON.stringify({ version: 5, highlights })); } catch (_) { }
         }
 
         function applyLayout() {
@@ -192,7 +335,6 @@
             const revision = ++windowRevision;
             const dayLabel = value => { const d = new Date(value); return Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()); };
             const options = {};
-            const metricKeys = ['counted', 'wakes', 'activeTime'];
             for (const key of metricKeys) { const bounds = timeRange(timeSettings[key]); options[key] = bounds ? { start: dayLabel(bounds.start), end: dayLabel(bounds.end) } : null; }
             if (!silent) {
                 windowStatus = 'pending';
@@ -232,8 +374,11 @@
                         if (closed || revision !== windowRevision) return;
                         windowIndex = partial;
                         status = 'ready';
-                    } catch (_) { }
-                }
+                    } catch (_) {
+                        if (closed || revision !== windowRevision) return;
+                        status = 'unavailable';
+                    }
+                } else status = 'unavailable';
                 windowStatus = 'unavailable';
             }
             card.querySelectorAll('.canvas-info-settings-status').forEach(note => {
@@ -324,11 +469,49 @@
                 panel.appendChild(section);
             };
             sectionTitle(isEn ? 'Time range' : '时间范围');
-            const choices = [['all', isEn ? 'All' : '全部'], ['7', isEn ? '7 days' : '近7天'], ['30', isEn ? '30 days' : '近30天'], ['90', isEn ? '90 days' : '近90天'], ['custom', isEn ? 'Custom' : '自定义']];
-            ['created', 'visited', 'counted', 'wakes', 'activeTime'].forEach(key => {
+            const choices = [['all', isEn ? 'Any' : '不限'], ['7', isEn ? '7 days' : '近7天'], ['30', isEn ? '30 days' : '近30天'], ['90', isEn ? '90 days' : '近90天'], ['custom', isEn ? 'Custom' : '自定义']];
+            const controls = new Map();
+            function highlightToggle(key, onChange) {
+                const input = document.createElement('input');
+                input.type = 'checkbox';
+                input.dataset.highlight = key;
+                input.checked = highlights[key].enabled;
+                input.setAttribute('aria-label', isEn ? `Highlight ${labels[key]}` : `高亮${labels[key]}`);
+                input.addEventListener('change', () => {
+                    highlights[key].enabled = input.checked;
+                    saveHighlight();
+                    onChange();
+                    schedule();
+                });
+                return input;
+            }
+            ['unified', ...metricKeys, 'created', 'visited'].forEach(key => {
+                const unified = key === 'unified';
+                const current = () => unified ? commonRange() : timeSettings[key];
                 const field = document.createElement('fieldset');
                 const legend = document.createElement('legend');
-                legend.textContent = labels[key === 'counted' ? 'visits' : key];
+                field.dataset.rangeControl = key;
+                if (key === 'created') sectionTitle(isEn ? 'Highlight' : '高亮');
+                const date = !unified && !metricKeys.includes(key);
+                const updateLegend = () => {
+                    if (unified) {
+                        legend.textContent = (isEn ? 'Set all columns' : '统一设置') +
+                            (current() ? '' : (isEn ? ' · Mixed ranges' : '（各列不同）'));
+                    }
+                };
+                if (date) {
+                    const label = document.createElement('label');
+                    const input = highlightToggle(key, () => {
+                        field.disabled = !input.checked;
+                        card.querySelectorAll('.canvas-info-range').forEach(showRange);
+                    });
+                    field.disabled = !input.checked;
+                    label.append(input, labels[key]);
+                    legend.appendChild(label);
+                } else if (!unified) {
+                    legend.textContent = labels[key === 'counted' ? 'visits' : key];
+                }
+                updateLegend();
                 field.appendChild(legend);
                 const row = document.createElement('div');
                 row.className = 'canvas-info-settings-choices';
@@ -407,30 +590,42 @@
                     initialized = true;
                     const now = new Date();
                     const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
-                    start.set(timeSettings[key].start || String(now.getFullYear()));
-                    end.set(timeSettings[key].end || today);
+                    start.set(current()?.start || String(now.getFullYear()));
+                    end.set(current()?.end || today);
                 }
                 const setActive = preset => row.querySelectorAll('button').forEach(btn => {
                     const active = btn.dataset.preset === preset;
                     btn.setAttribute('aria-pressed', String(active));
                     btn.classList.toggle('active', active);
                 });
+                controls.set(key, reset => {
+                    updateLegend();
+                    setActive(current()?.preset);
+                    if (reset) {
+                        initialized = false;
+                        dates.hidden = true;
+                        error.textContent = '';
+                        dates.querySelectorAll('[aria-invalid]').forEach(input => input.removeAttribute('aria-invalid'));
+                    }
+                });
                 const commit = value => {
-                    timeSettings[key] = value;
-                    setActive(value.preset);
-                    if (['counted', 'wakes', 'activeTime'].includes(key)) updateVisitWindow(); else schedule();
+                    for (const target of unified ? timeKeys : [key]) timeSettings[target] = { ...value };
+                    for (const [target, sync] of controls) sync(target !== key && (unified || target === 'unified'));
+                    card.querySelectorAll('.canvas-info-range').forEach(showRange);
+                    if (unified || metricKeys.includes(key)) updateVisitWindow(); else schedule();
                 };
                 choices.forEach(([preset, name]) => {
                     const btn = document.createElement('button');
                     btn.type = 'button';
-                    btn.className = `canvas-temp-bubble-chip${preset === timeSettings[key].preset ? ' active' : ''}`;
+                    btn.className = `canvas-temp-bubble-chip${preset === current()?.preset ? ' active' : ''}`;
                     btn.dataset.preset = preset;
-                    btn.textContent = ['counted', 'wakes', 'activeTime'].includes(key) && preset === 'all' ? (isEn ? 'Lifetime' : '累计') : name;
-                    btn.setAttribute('aria-pressed', String(preset === timeSettings[key].preset));
+                    btn.textContent = metricKeys.includes(key) && preset === 'all' ? (isEn ? 'Lifetime' : '累计') : name;
+                    if (date && preset === 'all') btn.title = isEn ? 'No date highlighting' : '不限日期时不高亮';
+                    btn.setAttribute('aria-pressed', String(preset === current()?.preset));
                     btn.addEventListener('click', () => {
                         dates.hidden = preset !== 'custom';
                         if (preset !== 'custom') commit({ preset });
-                        else { initializeDates(); start.inputs.month.focus(); }
+                        else { initializeDates(); start.inputs.month.focus(); start.inputs.month.select(); }
                     });
                     row.appendChild(btn);
                 });
@@ -451,103 +646,168 @@
                 field.append(row, dates);
                 panel.appendChild(field);
             });
-            sectionTitle(isEn ? 'Highlight' : '高亮');
-            const thresholdRow = document.createElement('div');
-            thresholdRow.className = 'canvas-info-visit-threshold';
-            const enableLabel = document.createElement('label');
-            const enabledInput = document.createElement('input');
-            enabledInput.type = 'checkbox';
-            enabledInput.checked = highlight.visitsEnabled;
-            enableLabel.append(enabledInput, document.createTextNode(isEn ? 'Highlight metric' : '高亮指标'));
-            thresholdRow.appendChild(enableLabel);
-            const target = document.createElement('select'); target.setAttribute('aria-label', isEn ? 'Highlight metric' : '高亮指标');
-            for (const key of ['visits', 'wakes', 'activeTime']) { const option = document.createElement('option'); option.value = key; option.textContent = labels[key]; target.append(option); }
-            target.value = highlight.target;
-            target.addEventListener('change', () => { highlight.target = target.value; saveHighlight(); renderTiers(); schedule(); });
-            thresholdRow.appendChild(target);
-            const tierList = document.createElement('div');
-            tierList.className = 'canvas-info-visit-tiers';
-            const addTier = document.createElement('button');
-            addTier.type = 'button';
-            addTier.className = 'canvas-info-visit-add';
-            addTier.textContent = isEn ? '+ Add level' : '+ 添加档位';
-            function renderTiers() {
-                tierList.replaceChildren();
-                highlight.tiers.forEach((tier, index) => {
-                    const group = document.createElement('div');
-                    const row = document.createElement('div');
-                    row.className = 'canvas-info-visit-tier';
-                    const thresholdLabel = document.createElement('label');
-                    const threshold = document.createElement('input');
-                    threshold.type = 'number';
-                    threshold.id = `canvas-info-visits-threshold-${settingsId}-${index}`;
-                    threshold.name = 'visit-threshold';
-                    threshold.min = '1';
-                    threshold.max = '1000000000';
-                    threshold.step = '1';
-                    threshold.value = String(tier.threshold);
-                    threshold.disabled = !highlight.visitsEnabled;
-                    thresholdLabel.htmlFor = threshold.id;
-                    thresholdLabel.textContent = isEn ? 'At least' : '达到';
-                    const unit = document.createElement('span');
-                    unit.textContent = highlight.target === 'activeTime' ? (isEn ? 'minutes' : '分钟以上') : (isEn ? 'count' : '次以上');
-                    const color = document.createElement('input');
-                    color.type = 'color';
-                    const fallbackColors = { warm: '#a85b14', strong: '#9f4b15', deep: '#923b14', deepest: '#842e13', extra: '#752110', maximum: '#68150d' };
-                    color.value = tier.color || root.getComputedStyle(card).getPropertyValue(`--canvas-info-visit-${tier.defaultKey}`).trim() || fallbackColors[tier.defaultKey];
-                    color.disabled = !highlight.visitsEnabled;
-                    color.setAttribute('aria-label', isEn ? `Color for level ${index + 1}` : `第 ${index + 1} 档数字颜色`);
-                    color.title = isEn ? 'Choose a number color' : '选择数字颜色';
-                    const remove = document.createElement('button');
-                    remove.type = 'button';
-                    remove.className = 'canvas-info-visit-remove';
-                    remove.textContent = '×';
-                    remove.title = isEn ? 'Remove level' : '删除档位';
-                    remove.setAttribute('aria-label', isEn ? `Remove level ${index + 1}` : `删除第 ${index + 1} 档`);
-                    remove.disabled = !highlight.visitsEnabled || highlight.tiers.length === 1;
-                    const error = document.createElement('div');
-                    error.className = 'canvas-info-settings-error';
-                    error.id = `${threshold.id}-error`;
-                    error.setAttribute('role', 'alert');
-                    threshold.setAttribute('aria-describedby', error.id);
-                    threshold.addEventListener('input', () => { error.textContent = ''; threshold.removeAttribute('aria-invalid'); });
-                    threshold.addEventListener('change', () => {
-                        const value = Number(threshold.value);
-                        if (!threshold.value || !Number.isInteger(value) || value < 1 || value > 1000000000 || highlight.tiers.some(other => other !== tier && other.threshold === value)) {
-                            error.textContent = isEn ? 'Enter a unique whole number from 1 to 1,000,000,000.' : '请输入不重复的 1 到 10 亿之间的整数。';
-                            threshold.setAttribute('aria-invalid', 'true');
-                            return;
-                        }
-                        error.textContent = '';
-                        threshold.removeAttribute('aria-invalid');
-                        tier.threshold = value;
-                        saveHighlight();
-                        schedule();
-                    });
-                    color.addEventListener('input', () => { tier.color = color.value; saveHighlight(); schedule(); });
-                    remove.addEventListener('click', () => { highlight.tiers.splice(index, 1); saveHighlight(); renderTiers(); schedule(); addTier.focus(); });
-                    row.append(thresholdLabel, threshold, unit, color, remove);
-                    group.append(row, error);
-                    tierList.appendChild(group);
+            for (const key of highlightKeys) {
+                const highlight = highlights[key];
+                const section = document.createElement('div');
+                section.className = 'canvas-info-highlight-card';
+                section.dataset.highlightMetric = key;
+                section.style.setProperty('--metric-accent', trendColors[key]);
+                const header = document.createElement('div');
+                header.className = 'canvas-info-visit-threshold';
+                const toggle = highlightToggle(key, renderTiers);
+                const expand = document.createElement('button');
+                expand.type = 'button';
+                expand.className = 'canvas-info-highlight-expand';
+                expand.setAttribute('aria-expanded', 'false');
+                const arrow = document.createElement('i');
+                arrow.className = 'fas fa-chevron-down appearance-section-chevron';
+                arrow.setAttribute('aria-hidden', 'true');
+                expand.append(labels[key], arrow);
+                const body = document.createElement('div');
+                body.className = 'canvas-info-highlight-body';
+                body.id = `canvas-info-levels-${settingsId}-${key}`;
+                body.hidden = true;
+                expand.setAttribute('aria-controls', body.id);
+                expand.addEventListener('click', () => {
+                    body.hidden = !body.hidden;
+                    expand.setAttribute('aria-expanded', String(!body.hidden));
+                    if (!body.hidden) {
+                        const bottom = section.getBoundingClientRect().bottom - panel.getBoundingClientRect().bottom;
+                        if (bottom > 0) panel.scrollTop += bottom * panel.offsetHeight / panel.getBoundingClientRect().height;
+                    }
                 });
-                addTier.disabled = !highlight.visitsEnabled || highlight.tiers.length >= maxTiers;
-            }
-            enabledInput.addEventListener('change', () => { highlight.visitsEnabled = enabledInput.checked; saveHighlight(); renderTiers(); schedule(); });
-            addTier.addEventListener('click', () => {
-                const highest = Math.max(...highlight.tiers.map(tier => tier.threshold));
-                let next = Math.min(1000000000, highest + 50);
-                while (highlight.tiers.some(tier => tier.threshold === next)) next--;
-                highlight.tiers.push({ threshold: next, color: null, defaultKey: 'maximum' });
-                saveHighlight();
+                header.append(toggle, expand);
+                const tierList = document.createElement('div');
+                tierList.className = 'canvas-info-visit-tiers';
+                const addTier = document.createElement('button');
+                addTier.type = 'button';
+                addTier.className = 'canvas-info-visit-add';
+                const actions = document.createElement('div');
+                actions.className = 'canvas-info-level-actions';
+                const defaultsButton = document.createElement('button');
+                defaultsButton.type = 'button';
+                defaultsButton.className = 'canvas-info-level-defaults';
+                actions.append(addTier, defaultsButton);
+                function updateActions() {
+                    const isDefault = matchesLevels(highlight.tiers, thresholdsByMetric[key]);
+                    defaultsButton.hidden = isDefault && !highlight.previousTiers;
+                    defaultsButton.disabled = !highlight.enabled;
+                    defaultsButton.textContent = isDefault ? (isEn ? 'Restore previous' : '恢复原档位') : (isEn ? 'Use defaults' : '使用默认档位');
+                    addTier.disabled = !highlight.enabled || highlight.tiers.length >= maxTiers;
+                    addTier.textContent = (isEn ? '+ Add level' : '+ 添加档位') + ` (${highlight.tiers.length}/${maxTiers})`;
+                }
+                defaultsButton.addEventListener('click', () => {
+                    if (matchesLevels(highlight.tiers, thresholdsByMetric[key])) {
+                        if (!highlight.previousTiers) return;
+                        highlight.tiers = highlight.previousTiers;
+                        delete highlight.previousTiers;
+                    } else {
+                        highlight.previousTiers = highlight.tiers;
+                        highlight.tiers = defaultLevels(key);
+                    }
+                    renderTiers();
+                    saveHighlight();
+                    schedule();
+                });
+                function renderTiers() {
+                    highlight.tiers.sort((a, b) => a.threshold - b.threshold);
+                    palette[key] = numberPalette(key, highlight.tiers);
+                    tierList.replaceChildren();
+                    highlight.tiers.forEach((tier, index) => {
+                        const group = document.createElement('div');
+                        const row = document.createElement('div');
+                        row.className = 'canvas-info-visit-tier';
+                        const thresholdLabel = document.createElement('label');
+                        const threshold = document.createElement('input');
+                        threshold.type = 'number';
+                        threshold.id = `canvas-info-${key}-threshold-${settingsId}-${index}`;
+                        threshold.name = `${key}-threshold`;
+                        threshold.min = '1';
+                        threshold.max = '1000000000';
+                        threshold.step = '1';
+                        threshold.value = String(tier.threshold);
+                        threshold.disabled = !highlight.enabled;
+                        thresholdLabel.htmlFor = threshold.id;
+                        thresholdLabel.textContent = isEn ? 'At least' : '达到';
+                        threshold.setAttribute('aria-label', isEn ? `${labels[key]} level ${index + 1}, minimum ${key === 'activeTime' ? 'minutes' : 'count'}` : `${labels[key]}第 ${index + 1} 档下限（${key === 'activeTime' ? '分钟' : '次'}）`);
+                        const unit = document.createElement('span');
+                        function updateUnit() {
+                            const minutes = Number(threshold.value);
+                            unit.textContent = key === 'activeTime' ? (isEn ? 'min' : '分钟') : (isEn ? 'count' : '次');
+                            if (key === 'activeTime' && minutes >= 60 && minutes % 60 === 0) {
+                                unit.textContent += isEn ? ` (${minutes / 60} h)` : `（${minutes / 60}小时）`;
+                            }
+                        }
+                        updateUnit();
+                        const color = document.createElement('input');
+                        color.type = 'color';
+                        color.value = tier.color || palette[key][tier.threshold];
+                        if (!tier.color) color.dataset.shade = tier.threshold;
+                        color.disabled = !highlight.enabled;
+                        color.setAttribute('aria-label', isEn ? `Color for level ${index + 1}` : `第 ${index + 1} 档数字颜色`);
+                        color.title = isEn ? 'Choose a number color' : '选择数字颜色';
+                        const remove = document.createElement('button');
+                        remove.type = 'button';
+                        remove.className = 'canvas-info-visit-remove';
+                        remove.textContent = '×';
+                        remove.title = isEn ? 'Remove level' : '删除档位';
+                        remove.setAttribute('aria-label', isEn ? `Remove level ${index + 1}` : `删除第 ${index + 1} 档`);
+                        remove.disabled = !highlight.enabled || highlight.tiers.length === 1;
+                        const error = document.createElement('div');
+                        error.className = 'canvas-info-settings-error';
+                        error.id = `${threshold.id}-error`;
+                        error.setAttribute('role', 'alert');
+                        threshold.setAttribute('aria-describedby', error.id);
+                        threshold.addEventListener('input', () => { updateUnit(); error.textContent = ''; threshold.removeAttribute('aria-invalid'); });
+                        threshold.addEventListener('change', () => {
+                            const value = Number(threshold.value);
+                            if (!threshold.value || !Number.isInteger(value) || value < 1 || value > 1000000000 || highlight.tiers.some(other => other !== tier && other.threshold === value)) {
+                                error.textContent = isEn ? 'Enter a unique whole number from 1 to 1,000,000,000.' : '请输入不重复的 1 到 10 亿之间的整数。';
+                                threshold.setAttribute('aria-invalid', 'true');
+                                return;
+                            }
+                            error.textContent = '';
+                            threshold.removeAttribute('aria-invalid');
+                            tier.threshold = value;
+                            const moved = value < highlight.tiers[index - 1]?.threshold || value > highlight.tiers[index + 1]?.threshold;
+                            if (moved) {
+                                renderTiers();
+                            } else {
+                                palette[key] = numberPalette(key, highlight.tiers);
+                                if (!tier.color) color.dataset.shade = value;
+                                updateUnit();
+                                updateActions();
+                            }
+                            saveHighlight();
+                            schedule();
+                        });
+                        color.addEventListener('input', () => { delete color.dataset.shade; tier.color = color.value; updateActions(); saveHighlight(); schedule(); });
+                        remove.addEventListener('click', () => { highlight.tiers.splice(index, 1); saveHighlight(); renderTiers(); schedule(); addTier.focus(); });
+                        row.append(thresholdLabel, threshold, unit, color, remove);
+                        group.append(row, error);
+                        tierList.appendChild(group);
+                    });
+                    updateActions();
+                }
+                addTier.addEventListener('click', () => {
+                    const highest = Math.max(...highlight.tiers.map(tier => tier.threshold));
+                    let next = Math.min(1000000000, highest * 2);
+                    while (highlight.tiers.some(tier => tier.threshold === next)) next--;
+                    highlight.tiers.push({ threshold: next, color: null, defaultKey: 'maximum' });
+                    renderTiers();
+                    saveHighlight();
+                    tierList.children[highlight.tiers.findIndex(tier => tier.threshold === next)].querySelector('input[type="number"]').focus();
+                    schedule();
+                });
                 renderTiers();
-                tierList.lastElementChild.querySelector('input[type="number"]').focus();
-                schedule();
-            });
-            renderTiers();
+                body.append(tierList, actions);
+                section.append(header, body);
+                panel.appendChild(section);
+            }
             const note = document.createElement('div');
             note.className = 'canvas-info-settings-status canvas-info-settings-error';
             note.setAttribute('role', 'status');
-            panel.append(thresholdRow, tierList, addTier, note);
+            panel.appendChild(note);
             details.append(summary, panel);
             return details;
         }
@@ -635,7 +895,7 @@
                 const folder = !item.url && item.type !== 'bookmark';
                 const itemId = String(item.id || '');
                 const raw = indexes.nodes.get(temporary ? itemId : chromeIds.get(itemId) || itemId) || item;
-                const stats = service.getBookmarkStatsFromIndex(raw, windowIndex || visitIndex);
+                const stats = service.getBookmarkStatsFromIndex(raw, windowIndex);
                 const created = typeof getBookmarkItemCreationTime === 'function'
                     ? getBookmarkItemCreationTime({ id: raw.id, source: temporary ? 'temporary' : 'permanent', rawItem: raw }) : null;
                 const snapshot = {
@@ -917,6 +1177,13 @@
                 label.className = `canvas-info-metric-${key}`;
                 label.dataset.column = key;
                 label.appendChild(document.createTextNode(labels[key]));
+                if (key !== 'tree') {
+                    const badge = document.createElement('small');
+                    badge.className = 'canvas-info-range';
+                    badge.dataset.rangeKey = key === 'visits' ? 'counted' : key;
+                    showRange(badge);
+                    label.appendChild(badge);
+                }
                 label.addEventListener('pointerdown', event => {
                     if (event.button !== 0 || event.target.closest('button')) return;
                     const startX = event.clientX, startY = event.clientY, pointerId = event.pointerId;
@@ -1095,14 +1362,22 @@
             const folder = nodeType === 'folder';
             const url = folder ? '' : nodeUrl || raw?.url;
             if (!url && !folder) return;
-            const ranges = new Set([timeSettings.counted, timeSettings.wakes, timeSettings.activeTime]
-                .map(setting => Number(setting.preset)).filter(Boolean));
+            const trendSettings = [timeSettings.counted, timeSettings.wakes, timeSettings.activeTime];
+            const sameTrendRange = trendSettings.every(setting => JSON.stringify(setting) === JSON.stringify(trendSettings[0]));
+            const customTrendSetting = trendSettings.find(setting => setting.preset === 'custom');
+            const customIsOnlyNonLifetime = customTrendSetting && trendSettings.every(setting => setting.preset === 'all' || setting === customTrendSetting);
+            const commonTrendRange = (sameTrendRange || customIsOnlyNonLifetime) && customTrendSetting
+                ? { preset: 'custom', start: customTrendSetting.start, end: customTrendSetting.end }
+                : null;
+            const ranges = new Set(trendSettings.map(setting => Number(setting.preset)).filter(Boolean));
             openTrends({
                 url, title: nodeTitle || raw?.title || url || labels.tree,
+                favicon: row.querySelector('img.tree-icon')?.src,
                 loadFolder: folder ? () => temporary ? raw : readPermanentNodeForPayload(nodeId) : null,
                 lang: isEn ? 'en' : 'zh_CN',
-                initialDays: ranges.size === 1 ? [...ranges][0] : 30
-            }, button);
+                initialDays: ranges.size === 1 ? [...ranges][0] : 30,
+                initialRange: commonTrendRange
+            }, button, lifetime.signal);
         }
 
         function cell(metrics, key, text, description, spokenLabel = labels[key]) {
@@ -1146,7 +1421,7 @@
             }
             const trend = metrics.querySelector('.canvas-info-trend');
             trend.hidden = !isFolder && !url;
-            trend.title = isFolder ? (isEn ? 'Folder trends' : '文件夹使用趋势') : (isEn ? 'Usage trends' : '使用趋势');
+            trend.title = isEn ? 'Usage trends' : '使用趋势';
             trend.setAttribute('aria-label', trend.title + ' · ' + (row.dataset.nodeTitle || raw?.title || url || labels.tree));
             const indent = `${indentation(row, tree, styleCache)}px`;
             metrics.style.setProperty('--canvas-info-indent', indent);
@@ -1154,13 +1429,13 @@
             let created = null;
             try { if (typeof getBookmarkItemCreationTime === 'function') created = getBookmarkItemCreationTime(forDate); } catch (_) { }
             cell(metrics, 'created', (created && created.dateOnly) || '—', (created && created.text) || labels.unknown);
-            metrics.querySelector('.canvas-info-metric-created').classList.toggle('is-match', !!created && inRange(created.timestamp, timeSettings.created));
+            metrics.querySelector('.canvas-info-metric-created').classList.toggle('is-match', highlights.created.enabled && !!created?.timestamp && inRange(created.timestamp, timeSettings.created));
 
             let stats = null;
             if (status === 'ready' && service && typeof service.getBookmarkStatsFromIndex === 'function' && (!isFolder || raw)) {
                 if (statsCache.has(item)) stats = statsCache.get(item);
                 else {
-                    try { stats = service.getBookmarkStatsFromIndex(item, windowIndex || visitIndex); } catch (_) { }
+                    try { stats = service.getBookmarkStatsFromIndex(item, windowIndex); } catch (_) { }
                     statsCache.set(item, stats);
                 }
             }
@@ -1174,7 +1449,7 @@
             const countText = countPending ? (windowStatus === 'pending' ? '…' : '—') : count > 0 ? count.toLocaleString(locale) : (waiting ? '…' : '—');
             const missing = waiting ? labels.pending : (stats ? labels.empty : labels.unknown);
             cell(metrics, 'visited', lastText, last > 0 ? new Date(last).toLocaleString(locale) : missing);
-            metrics.querySelector('.canvas-info-metric-visited').classList.toggle('is-match', inRange(last, timeSettings.visited));
+            metrics.querySelector('.canvas-info-metric-visited').classList.toggle('is-match', highlights.visited.enabled && last > 0 && inRange(last, timeSettings.visited));
             cell(metrics, 'visits', countText, countUnavailable ? (isEn ? 'This visit period is unavailable' : '该时间范围的逐日明细不可用') : stats && isFolder ? labels.folder : (count > 0 ? labels.visits : missing), isFolder ? labels.folder : labels.visits);
             const wakes = Number(stats?.wakeCount) || 0, duration = Number(stats?.activeTimeMs) || 0;
             for (const key of ['wakes', 'activeTime']) {
@@ -1184,22 +1459,27 @@
                 const title = key === 'wakes' ? labels.wakes : `${service?.formatActiveTime?.(duration) || '—'}${stats?.lastActiveTime ? ` · ${new Date(stats.lastActiveTime).toLocaleString(locale)}` : ''}`;
                 cell(metrics, key, waiting || isKeyPending ? '…' : unavailable ? '—' : value, unavailable ? labels.unknown : title, labels[key]);
             }
-            for (const key of ['visits', 'wakes', 'activeTime']) metrics.querySelector(`.canvas-info-metric-${key}`).classList.remove('is-count-match');
-            const visitsTarget = metrics.querySelector(`.canvas-info-metric-${highlight.target}`);
-            const targetSettingKey = highlight.target === 'visits' ? 'counted' : highlight.target;
-            const targetPending = timeSettings[targetSettingKey].preset !== 'all' && (windowStatus === 'pending' || metricUnavailable[targetSettingKey]);
-            const highlightedValue = highlight.target === 'wakes' ? wakes : highlight.target === 'activeTime' ? duration / 60000 : count;
-            const match = highlight.visitsEnabled && !!stats && !waiting && !targetPending
-                ? highlight.tiers.reduce((best, tier) => highlightedValue >= tier.threshold && (!best || tier.threshold > best.threshold) ? tier : best, null)
-                : null;
-            visitsTarget.classList.toggle('is-count-match', !!match);
-            if (match) {
-                visitsTarget.style.setProperty('--canvas-info-visit-color', match.color || `var(--canvas-info-visit-${match.defaultKey})`);
-                const description = `${labels[highlight.target]} ≥ ${match.threshold}${highlight.target === 'activeTime' ? ' min' : ''}`;
-                const baseLabel = highlight.target === 'visits' ? (isFolder ? labels.folder : labels.visits) : labels[highlight.target];
-                visitsTarget.title += ` · ${description}`;
-                visitsTarget.querySelector('.canvas-info-metric-label').textContent = `${baseLabel}（${description}）：`;
-            } else visitsTarget.style.removeProperty('--canvas-info-visit-color');
+            for (const key of highlightKeys) {
+                const config = highlights[key];
+                const target = metrics.querySelector(`.canvas-info-metric-${key}`);
+                const rangeKey = key === 'visits' ? 'counted' : key;
+                const pending = timeSettings[rangeKey].preset !== 'all' && (windowStatus === 'pending' || metricUnavailable[rangeKey]);
+                const value = key === 'wakes' ? wakes : key === 'activeTime' ? duration / 60000 : count;
+                const match = config.enabled && stats && !waiting && !pending
+                    ? config.tiers.reduce((best, tier) => value >= tier.threshold && (!best || tier.threshold > best.threshold) ? tier : best, null)
+                    : null;
+                target.classList.toggle('is-count-match', !!match);
+                if (!match) {
+                    target.style.removeProperty('--canvas-info-visit-color');
+                    continue;
+                }
+                target.style.setProperty('--canvas-info-visit-color', match.color || palette[key][match.threshold]);
+                const unit = key === 'activeTime' ? (isEn ? ' min' : ' 分钟') : '';
+                const description = `${labels[key]} ≥ ${match.threshold}${unit}`;
+                const baseLabel = key === 'visits' && isFolder ? labels.folder : labels[key];
+                target.title += ` · ${description}`;
+                target.querySelector('.canvas-info-metric-label').textContent = isEn ? `${baseLabel} (${description}):` : `${baseLabel}（${description}）：`;
+            }
         }
 
         function refresh() {
@@ -1243,11 +1523,19 @@
             })) schedule();
         });
         observer.observe(card, { subtree: true, childList: true, attributes: true, attributeFilter: ['data-node-id', 'data-node-url', 'data-node-type'] });
+        const themeObserver = new MutationObserver(() => {
+            for (const key of highlightKeys) palette[key] = numberPalette(key, highlights[key].tiers);
+            card.querySelectorAll('[data-highlight-metric] input[data-shade]').forEach(input => {
+                const key = input.closest('[data-highlight-metric]').dataset.highlightMetric;
+                input.value = palette[key][input.dataset.shade];
+            });
+            schedule();
+        });
+        themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
         const onStats = () => {
             if (service && (typeof service.ensureMetrics === 'function' || (typeof service.isCacheReady === 'function' && service.isCacheReady()))) {
                 status = 'ready';
                 // The service may replace its map after a background reconciliation.
-                visitIndex = null;
                 updateVisitWindow({ silent: windowIndex !== null });
                 return;
             }
@@ -1255,6 +1543,7 @@
         };
         root.addEventListener('canvas-history-stats-updated', onStats);
         applyLayout();
+        updateVisitWindow();
         refresh();
         function scheduleMidnight() {
             const next = new Date();
@@ -1279,25 +1568,13 @@
                 } catch (_) { }
             })();
         }
-        if (service && typeof service.ensureHistoryStatsIndex === 'function') {
-            (async () => {
-                try {
-                    const result = await service.ensureHistoryStatsIndex({ awaitSync: true });
-                    if (closed) return;
-                    visitIndex = result && result.urlMap instanceof Map ? result : null;
-                    status = typeof service.isCacheReady !== 'function' || service.isCacheReady() ? 'ready' : 'unavailable';
-                } catch (_) { if (closed) return; status = 'unavailable'; }
-                schedule();
-            })();
-        } else {
-            status = 'unavailable';
-            schedule();
-        }
 
         return () => {
             closed = true;
+            lifetime.abort();
             generation++;
             observer.disconnect();
+            themeObserver.disconnect();
             root.removeEventListener('canvas-history-stats-updated', onStats);
             if (frame) root.cancelAnimationFrame(frame);
             if (midnightTimer) root.clearTimeout(midnightTimer);
@@ -1314,5 +1591,5 @@
         };
     }
 
-    root.CanvasInfoMetrics = { attach, openTrends, get loadingTrends() { return !!pendingTrends && !pendingTrends.signal.aborted; } };
+    root.CanvasInfoMetrics = { trendColors, attach, warmTrends, openTrends, get loadingTrends() { return !!pendingTrends && !pendingTrends.signal.aborted; } };
 })(window);

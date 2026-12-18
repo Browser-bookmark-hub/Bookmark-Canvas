@@ -685,7 +685,7 @@ test('history preparation is triggered by a blank-query filter and never renders
     h.ui.resultAll = [item('old-render', 10)];
     let ready = false, requests = 0, resolve;
     const pending = new Promise(done => { resolve = done; });
-    h.window.HistoryStatsService = { isCacheReady: () => ready, ensureHistoryStatsIndex: () => { requests++; return pending; } };
+    h.window.HistoryStatsService = { isCacheReady: () => ready, ensureHistoryStatsIndex: () => { requests++; return pending; }, ensureVisitWindow: async () => {} };
     h.api.state().visited = { preset: '7' };
     search();
     assert.equal(requests, 1);
@@ -926,7 +926,7 @@ test('visit count period excludes zero rows independently of last-visited filter
     h.context.canvasBookmarkVisitStatsCache = new WeakMap();
     h.context.canvasBookmarkActiveTimestampCache = new WeakMap();
     h.load(['invalidateCanvasBookmarkVisitStatsCache', 'getCanvasBookmarkVisitStats']);
-    assert.equal(h.context.getCanvasBookmarkVisitStats(sourceItems[0]).visitCount, 100);
+    assert.equal(h.context.getCanvasBookmarkVisitStats(sourceItems[0]).visitCount, 0, 'never use lifetime while daily counts are loading');
     h.api.state().counted = { preset: 'custom', start: '2026-12-01', end: '2026-12-03' };
     h.api.state().visited = { preset: 'custom', start: '2026-12-05', end: '2026-12-05' };
     h.api.begin('', 'system');
@@ -1012,6 +1012,11 @@ test('all custom date editors default to this year and today, with Chinese and E
       h.context.getCurrentLangSafe = () => lang;
       for (const key of ['created', 'visited', 'counted']) {
         doc.querySelector('.canvas-search-filter-btn').click();
+        const anyTime = lang === 'en' ? 'Any' : '不限';
+        const lifetime = lang === 'en' ? 'Lifetime' : '累计';
+        assert.equal(doc.querySelector(`[data-time-key="${key}"][data-preset="all"]`).textContent, key === 'counted' ? lifetime : anyTime);
+        if (key !== 'counted') assert.ok(h.api.dateLabel(key, key).includes(anyTime));
+        assert.equal(doc.querySelector('[data-space-preset="all"]').textContent, lang === 'en' ? 'All' : '全部');
         doc.querySelector(`[data-time-key="${key}"][data-preset="custom"]`).click();
         const form = doc.querySelector(`[data-time-form="${key}"]`);
         assert.equal(form.elements.end.value, iso);
@@ -1023,7 +1028,7 @@ test('all custom date editors default to this year and today, with Chinese and E
         form.elements['start-day'].dispatchEvent(new h.window.Event('input', { bubbles: true }));
         assert.equal(form.elements.start.value, `${today.getFullYear()}-01-02`);
         doc.querySelector('[data-filter-action="cancel"]').click();
-        assert.equal(h.api.state()[key].preset, 'all');
+        assert.equal(h.api.state()[key].preset, key === 'counted' ? '30' : 'all');
         h.api.close();
       }
     }
@@ -1680,27 +1685,27 @@ test('grid details show visit and tracking statistics, missing values, selected 
     const bookmark = item('tracked', Date.now(), { visitCount: 3, lastVisitTime: 100, wakeCount: 0, activeTimeMs: 1200, hasTrackingData: true });
     h.ui.query = '@时长';
     let tracking = h.context.buildCanvasTrackingDetails(bookmark, true, true);
-    assert.match(tracking.html, /唤醒次数: 0/);
-    assert.match(tracking.html, /综合时长: 1200ms/);
+    assert.match(tracking.html, /唤醒次数（近30天）: 0/);
+    assert.match(tracking.html, /综合时长（近30天）: 1200ms/);
     assert.equal(tracking.entries.find(entry => entry.type === 'activeTime').matched, true);
     h.ui.query = '@唤醒';
     assert.equal(h.context.buildCanvasTrackingDetails(bookmark, true).entries.find(entry => entry.type === 'wake').matched, true);
     h.ui.query = '@最近';
     let visits = h.context.buildCanvasSearchVisitDetails(bookmark, true);
     assert.match(visits.html, /最近访问: 2026-12-01/);
-    assert.match(visits.html, /访问次数: 3/);
+    assert.match(visits.html, /访问次数（近30天）: 3/);
     assert.equal(visits.entries.find(entry => entry.type === 'lastVisit').matched, true);
     h.ui.query = '@热度';
     assert.equal(h.context.buildCanvasSearchVisitDetails(bookmark, true).entries.find(entry => entry.type === 'visit').matched, true);
     h.api.state().counted = { preset: '7' };
-    assert.match(h.context.buildCanvasSearchVisitDetails(bookmark, true).html, /访问次数 · 近7天/);
+    assert.match(h.context.buildCanvasSearchVisitDetails(bookmark, true).html, /访问次数（近7天）/);
     const missing = item('missing', Date.now(), { hasTrackingData: false });
     tracking = h.context.buildCanvasTrackingDetails(missing, true, true);
-    assert.match(tracking.html, /唤醒次数: -/);
-    assert.match(tracking.html, /综合时长: -/);
+    assert.match(tracking.html, /唤醒次数（近30天）: -/);
+    assert.match(tracking.html, /综合时长（近30天）: -/);
     visits = h.context.buildCanvasSearchVisitDetails(missing, true);
     assert.match(visits.html, /最近访问: -/);
-    assert.match(visits.html, /访问次数 · 近7天: -/);
+    assert.match(visits.html, /访问次数（近7天）: -/);
   } finally { h.close(); }
 });
 
@@ -1757,6 +1762,37 @@ test('a historically visited bookmark displays a zero count within the selected 
     h.context.formatCanvasLastVisitTime = () => 'earlier';
     h.load(['formatCanvasSearchVisitCount', 'buildCanvasSearchVisitDetails']);
     h.api.state().counted = { preset: '7' };
-    assert.match(h.context.buildCanvasSearchVisitDetails(item('old', 1, { visitCount: 0, lastVisitTime: 1 }), true).html, /访问次数 · 近7天: 0/);
+    assert.match(h.context.buildCanvasSearchVisitDetails(item('old', 1, { visitCount: 0, lastVisitTime: 1 }), true).html, /访问次数（近7天）: 0/);
+  } finally { h.close(); }
+});
+
+test('usage ranges change displayed statistics independently of bookmark inclusion', () => {
+  const h = harness();
+  try {
+    const doc = h.window.document;
+    const data = [item('never', 1), item('used', 2)];
+    h.stats.set(data[1].url, { visitCount: 1, wakeCount: 0, activeTimeMs: 500 });
+    const results = () => { h.api.begin('title', 'filter'); return ids(h.api.filterIndex(data)); };
+    const periods = () => Object.values(h.api.metricOptions()).map(value => value && (value.end - value.start) / 86400000);
+    assert.deepEqual(results(), ['never', 'used']);
+    assert.equal(h.api.active(), false);
+    assert.deepEqual(periods(), [30, 30, 30]);
+    assert.equal(h.api.pruneTree({ children: data }, data[0]).children.length, 2);
+    doc.getElementById('panel').innerHTML = h.api.buttonHtml();
+    doc.querySelector('.canvas-search-filter-btn').click();
+    doc.querySelector('[data-time-key="counted"][data-preset="7"]').click();
+    doc.querySelector('[data-time-key="wakes"][data-preset="90"]').click();
+    assert.deepEqual(results(), ['never', 'used']);
+    assert.deepEqual(periods(), [7, 90, 30]);
+    assert.match(h.api.metricLabel('wakes'), /90/);
+    doc.querySelector('[data-positive="counted"]').click();
+    assert.deepEqual(results(), ['used']);
+    doc.querySelector('[data-time-key="counted"][data-preset="all"]').click();
+    assert.deepEqual(results(), ['never', 'used']);
+    assert.deepEqual(periods(), [null, 90, 30]);
+    assert.match(h.api.countLabel(), /累计/);
+    doc.querySelector('[data-filter-action="reset"]').click();
+    assert.deepEqual(periods(), [30, 30, 30]);
+    assert.equal(h.api.active(), false);
   } finally { h.close(); }
 });

@@ -22305,7 +22305,12 @@ function __openCanvasMermaidLightbox(wrapper, options = {}) {
         helpBtn.addEventListener('mouseleave', onHelpLeave);
     }
 
+    const inInfoSettings = event => isInfo && event.target?.closest?.('.canvas-info-settings-panel');
     const onPointerDown = (e) => {
+        if (inInfoSettings(e)) {
+            cancelAllZoomAnimations();
+            return;
+        }
         panTail.cancel();
         if (helpPopover && helpPopover.style.display !== 'none' && (!helpBtn || !helpBtn.contains(e.target))) {
             helpPopover.style.display = 'none';
@@ -22417,6 +22422,13 @@ function __openCanvasMermaidLightbox(wrapper, options = {}) {
 
     const onWheel = (e) => {
         e.stopPropagation();
+
+        // The settings panel owns its native scroll even at either end of the list.
+        if (inInfoSettings(e)) {
+            cancelAllZoomAnimations();
+            if (e.ctrlKey || e.metaKey) e.preventDefault();
+            return;
+        }
 
         const ctrlVal = (typeof canvasShortcuts !== 'undefined' && (canvasShortcuts.ctrlKey || canvasShortcuts.ctrl)) || 'Control';
         const modifiers = (CanvasState && CanvasState.physicalModifiers) || {};
@@ -22705,7 +22717,7 @@ function __openCanvasMermaidLightbox(wrapper, options = {}) {
         if (isInfo && document.querySelector('.canvas-mermaid-lightbox-overlay.active:not(.canvas-info-lightbox-overlay)')) return;
         if (isInfo && e.target && e.target.closest && e.target.closest('input, textarea, select, [contenteditable="true"]')) return;
         if (isInfo && /^Arrow(Left|Right|Up|Down)$/.test(e.key) && e.target && e.target.closest && e.target.closest('.canvas-info-resize-handle')) return;
-        if (/^(ArrowLeft|ArrowRight|ArrowUp|ArrowDown|Home|End|PageUp|PageDown)$/.test(e.key) && e.target?.closest?.('.canvas-lightbox-scrollbar .scrollbar-track, .canvas-info-top-scroll')) return;
+        if (/^(ArrowLeft|ArrowRight|ArrowUp|ArrowDown|Home|End|PageUp|PageDown)$/.test(e.key) && (inInfoSettings(e) || e.target?.closest?.('.canvas-lightbox-scrollbar .scrollbar-track, .canvas-info-top-scroll'))) return;
         if ((e.key === ' ' || e.key === 'Enter') && e.target?.closest?.('summary, button')) return;
         if (isInfo && e.key === 'Escape') {
             if (overlay.querySelector('.canvas-info-metrics-header .is-dragging')) return;

@@ -98,7 +98,7 @@
     const rankingDefaults = {
         metric: 'composite', // 'composite' | 'wakes' | 'visits'
         entity: 'bookmark',  // 'bookmark' | 'folder' | 'domain'
-        range: 'all',        // '1' | '7' | '30' | '90' | 'all'
+        range: '30',         // '1' | '7' | '30' | '90' | 'all'
         limit: '15'          // '15' | '50' | '100' | 'all'
     };
     const rankingOptions = {
@@ -135,6 +135,7 @@
     const RANKING_BATCH_SIZE = 15;
 
     let cachedCatalog = null;
+    let catalogRevision = 0;
     let cachedRankingRows = [];
     let cachedLiveRows = [];
 
@@ -284,6 +285,58 @@
     async function getCore() {
         if (!accountingMod) accountingMod = await import('./tracking/time_tracking_core.js');
         return accountingMod;
+    }
+
+    function browserFamily() {
+        const ua = String(root.navigator?.userAgent || '').toLowerCase();
+        if (ua.includes('edg/')) return 'edge';
+        if (ua.includes('firefox/')) return 'firefox';
+        if (ua.includes('opr/') || ua.includes('opera')) return 'opera';
+        if (ua.includes('chrome/') || ua.includes('chromium/')) return 'chromium';
+        if (ua.includes('safari/')) return 'safari';
+        return 'unknown';
+    }
+
+    async function exportLedgerSnapshot() {
+        const db = root.SearchIndexDb;
+        if (!db?.getBookmarkVisitStats || !db.getBookmarkVisitMeta || !db.getAllTimeTrackingRecords) {
+            throw new Error(t('账本导出功能不可用。', 'Ledger export is unavailable.'));
+        }
+        const [visitStats, visitMeta, timeRecords] = await Promise.all([
+            db.getBookmarkVisitStats(), db.getBookmarkVisitMeta(), db.getAllTimeTrackingRecords()
+        ]);
+        const capturedAt = new Date().toISOString();
+        const payload = {
+            type: 'bookmark-canvas-ledger-snapshot',
+            schemaVersion: 1,
+            readOnly: true,
+            purpose: 'audit-and-analysis',
+            capturedAt,
+            source: {
+                browserFamily: browserFamily(),
+                locale: root.navigator?.language || '',
+                timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'local',
+                normalizationVersion: 1,
+                dayBasis: 'local-calendar-day'
+            },
+            stores: {
+                visitStats: { meta: visitMeta || null, record: visitStats || null },
+                timeTracking: { records: Array.isArray(timeRecords) ? timeRecords : [] }
+            },
+            limitations: [
+                'This file is a read-only snapshot of normalized extension ledgers.',
+                'It does not contain browser-native history events.',
+                'It does not restore or merge data into another browser profile.'
+            ]
+        };
+        const text = JSON.stringify(payload, null, 2);
+        const stamp = capturedAt.replace(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z');
+        const filename = `bookmark-canvas-ledgers-${stamp}.json`;
+        const downloader = root.downloadSearchExportTextFile;
+        if (typeof downloader !== 'function') throw new Error(t('下载功能不可用。', 'Download unavailable.'));
+        const ok = await downloader(text, filename, 'application/json;charset=utf-8');
+        if (ok === false) throw new Error(t('账本导出已取消或失败。', 'Ledger export was cancelled or failed.'));
+        return true;
     }
 
     function parseCanonical(rawUrl) {
@@ -456,7 +509,14 @@
         help.showModal();
     }
 
+    function invalidateCatalog() {
+        catalogRevision++;
+        cachedCatalog = null;
+        baseRankingCache = null;
+    }
+
     async function loadBookmarkCatalog() {
+        const revision = catalogRevision;
         const browser = api();
         const tree = browser?.bookmarks?.getTree ? await browser.bookmarks.getTree().catch(() => []) : [];
         const byCanonical = new Map();
@@ -623,7 +683,10 @@
             }
         } catch (_) { }
 
-        cachedCatalog = { byCanonical, folders, canonicalToFolders };
+        const catalog = { byCanonical, folders, canonicalToFolders };
+        // A move may arrive while getTree() is in flight. Never cache the old tree.
+        if (revision !== catalogRevision) return catalog;
+        cachedCatalog = catalog;
         baseRankingCache = null;
         return cachedCatalog;
     }
@@ -690,15 +753,12 @@
         let rangeOutOfBoundsNote = '';
         if (root.HistoryStatsService) {
             try {
-                // Every sort displays visits, even on the first render after a reload.
-                if (bounds) {
-                    const cachedWin = root.HistoryStatsService.getCachedVisitWindow?.(bounds);
-                    const win = cachedWin?.urlMap instanceof Map ? cachedWin : await root.HistoryStatsService.ensureVisitWindow(bounds);
-                    visitMap = win?.urlMap || null;
-                } else {
-                    await root.HistoryStatsService.ensureMemoryLoaded?.({ awaitSync: false });
-                    visitMap = root.HistoryStatsService.getCachedMetrics?.({})?.urlMap || null;
-                }
+                // Check deletion signals and the sync watermark before reusing a range.
+                // ensureVisitWindow already caches projections of the current ledger.
+                const service = root.HistoryStatsService;
+                await service.ensureMemoryLoaded({ awaitSync: true });
+                const visits = bounds ? await service.ensureVisitWindow(bounds) : service.getCachedMetrics({});
+                visitMap = visits?.urlMap || null;
             } catch (err) {
                 if (err?.message === 'visit-window-out-of-range' && rankingState.metric === 'visits') {
                     rangeOutOfBoundsNote = t('所选访问区间超出近期逐日明细范围，请改选近30天或全部累计。', 'Selected visit period exceeds retained daily buckets. Choose 30 days or Lifetime.');
@@ -1580,7 +1640,7 @@
             ['7', t('近7天', '7d')],
             ['30', t('近30天', '30d')],
             ['90', t('近90天', '90d')],
-            ['all', t('全部', 'All')]
+            ['all', t('累计', 'Lifetime')]
         ]) {
             const b = button(txt, rangeGroup, async () => {
                 rankingState.range = val;
@@ -2107,6 +2167,19 @@
         sumTitle.querySelector('i')?.setAttribute('aria-hidden', 'true');
         node('h2', t('数据概况', 'Data overview'), sumTitle);
         const sumHeadActions = node('div', '', sumHead, 'info-manage-card-actions');
+        const ledgerExportBtn = button('', sumHeadActions, async () => {
+            ledgerExportBtn.disabled = true;
+            try {
+                await exportLedgerSnapshot();
+                root.showCanvasToastSafe?.(t('只读账本快照已导出。', 'Read-only ledger snapshot exported.'), 'success', 2400);
+            } catch (error) {
+                root.showCanvasToastSafe?.(error?.message || t('账本导出失败。', 'Ledger export failed.'), 'warning', 3000);
+            } finally { ledgerExportBtn.disabled = false; }
+        }, 'info-manage-btn is-secondary');
+        ledgerExportBtn.title = t('导出访问账本和时间追踪账本的只读快照', 'Export a read-only snapshot of visit and time-tracking ledgers');
+        ledgerExportBtn.setAttribute('aria-label', ledgerExportBtn.title);
+        node('i', '', ledgerExportBtn, 'fas fa-file-export').setAttribute('aria-hidden', 'true');
+        node('span', t('导出账本', 'Export ledgers'), ledgerExportBtn);
         const sumHelpNote = createHeaderHelpButton(
             sumHeadActions,
             t('存储与账本说明', 'Storage and ledger help'),
@@ -2115,6 +2188,7 @@
                     t('访问统计与时间追踪两本账相互独立，分别校准或清理，互不影响。', 'Visit stats and time tracking are independent ledgers; recalibrating or clearing one does not affect the other.'),
                     t('任何按钮均不会删除浏览器书签或原生历史记录；删除书签后重新添加同一网址可继续原时间累计。', 'None of these controls delete bookmarks or browser history; re-adding a deleted URL resumes its saved time totals.'),
                     t('所有统计仅保存在本机 IndexedDB 中，不进入画布备份包或 GitHub 同步。', 'All totals stay in local IndexedDB and are excluded from canvas backups and GitHub sync.'),
+                    t('导出账本是只读快照，仅用于审计和分析，不会自动写回或跨浏览器合并。', 'Ledger exports are read-only snapshots for audit and analysis. They are never written back or merged across browsers automatically.'),
                     t('数据量为已保存数据行的 UTF-8 JSON 字节数估算，不包含结构和元数据开销，不代表磁盘占用或可释放空间；访问账本不包含浏览器原生历史。', 'Sizes estimate UTF-8 JSON bytes of saved data rows, excluding structure and metadata. They are not disk usage or reclaimable space; visit data excludes browser history.'),
                     t('访问数据量仅包括访问次数和逐日统计；辅助数据包括用于书签核对的网址名单、网址变体和待清理标记，即使访问记录为零也可能保留或重建。', 'Visit data includes counts and daily statistics. Auxiliary data includes bookmark reference URLs, URL variants, and cleanup markers; it may remain or be rebuilt even when there are no visits.')
                 ]) {
@@ -2562,8 +2636,16 @@
         }
     }
 
+    // Coalesce bookmark edits until the next ranking refresh.
+    for (const event of ['onCreated', 'onRemoved', 'onMoved', 'onChanged']) {
+        api()?.bookmarks?.[event]?.addListener(invalidateCatalog);
+    }
     api()?.storage?.onChanged?.addListener((changes, area) => {
-        if (area !== 'local' || !overview) return;
+        if (area !== 'local') return;
+        if (changes['bcs:canvas'] || Object.keys(changes).some(key => key.startsWith('bcs:section:'))) {
+            invalidateCatalog();
+        }
+        if (!overview) return;
         const reminder = changes.bcs_maintenance_reminder_v1;
         if (reminder?.newValue) reminderSettingsUpdate?.(reminder.newValue);
         const preferences = changes.bcs_time_tracking_settings;

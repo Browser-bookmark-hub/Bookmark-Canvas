@@ -6428,6 +6428,7 @@ function renderSubmenu(context) {
         flushInfoSubmenuNoteEditor();
     }
     contextSubmenu.__flushInfoNoteEditor = null;
+    contextSubmenu.__activeInfoToken?.abort();
     contextSubmenu.__activeInfoToken = null;
     contextSubmenu.__refreshInfoStats = null;
     contextSubmenu.classList.remove('is-tag-submenu', 'is-trace-submenu', 'is-info-submenu', 'is-tab-placement-submenu');
@@ -6583,6 +6584,7 @@ function hideSubmenu() {
     if (contextSubmenu) {
         flushInfoSubmenuNoteEditor();
         contextSubmenu.__flushInfoNoteEditor = null;
+        contextSubmenu.__activeInfoToken?.abort();
         contextSubmenu.__activeInfoToken = null;
         contextSubmenu.__refreshInfoStats = null;
         contextSubmenu.style.display = 'none';
@@ -8955,15 +8957,16 @@ function getInfoNoteColorLabel(color, lang) {
 }
 
 // 渲染二级信息菜单
-function renderInfoTrackingRows(data, lang) {
+function renderInfoTrackingRows(data, lang, suffix) {
     const stats = data.historyStats || data.folderStats;
     if (!stats) return '';
     const folder = !!data.folderStats, zh = lang === 'zh_CN';
-    const row = (label, value) => `<div class="info-card-row info-stats-tracking-row"><span class="info-card-label">${escapeHtml(label)}</span><span class="info-card-value">${escapeHtml(value)}</span></div>`;
+    const row = (label, value) => `<div class="info-card-row info-stats-tracking-row"><span class="info-card-label">${escapeHtml(label + suffix)}</span><span class="info-card-value">${escapeHtml(value)}</span></div>`;
+    if (stats.trackingUnavailable) return row(zh ? '唤醒与时长' : 'WAKES & TIME', zh ? '读取失败' : 'Unavailable');
     const wakes = Number(folder ? stats.totalWakes : stats.wakeCount) || 0;
     const duration = Number(folder ? stats.totalActiveTimeMs : stats.activeTimeMs) || 0;
-    let html = row(folder ? (zh ? '累计唤醒' : 'TOTAL WAKES') : (zh ? '唤醒次数' : 'WAKES'), wakes ? String(wakes) : (zh ? '暂无唤醒记录' : 'No wakes recorded'));
-    html += row(folder ? (zh ? '累计时长' : 'TOTAL TIME') : (zh ? '综合时长' : 'COMPOSITE TIME'), duration ? window.HistoryStatsService.formatActiveTime(duration) : (zh ? '暂无追踪记录' : 'No tracking recorded'));
+    let html = row(zh ? '唤醒次数' : 'WAKES', wakes ? String(wakes) : (zh ? '暂无唤醒记录' : 'No wakes recorded'));
+    html += row(zh ? '综合时长' : 'COMPOSITE TIME', duration ? window.HistoryStatsService.formatActiveTime(duration) : (zh ? '暂无追踪记录' : 'No tracking recorded'));
     if (stats.lastActiveTime) html += row(zh ? '最近活跃' : 'LAST ACTIVE', new Date(stats.lastActiveTime).toLocaleString());
     if (stats.topActiveBookmark) html += row(zh ? '最常停留' : 'MOST TIME', `${stats.topActiveBookmark.title} · ${window.HistoryStatsService.formatActiveTime(stats.topActiveBookmark.activeTimeMs)}`);
     return html;
@@ -8975,13 +8978,18 @@ window.addEventListener('canvas-history-stats-updated', () => {
 async function renderInfoSubmenu(context) {
     if (!contextSubmenu) return;
 
-    const requestToken = Symbol('infoSubmenu');
+    contextSubmenu.__activeInfoToken?.abort();
+    const requestToken = new AbortController();
+    let usageDays = 30;
     contextSubmenu.__activeInfoToken = requestToken;
 
     contextSubmenu.classList.remove('is-tag-submenu', 'is-trace-submenu');
     contextSubmenu.classList.add('is-info-submenu');
 
     const lang = currentLang || 'zh_CN';
+    const periodName = days => days
+        ? (lang === 'zh_CN' ? `近${days}天` : `${days} days`)
+        : (lang === 'zh_CN' ? '累计' : 'Lifetime');
     const isTemporary = context.treeType === 'temporary';
     const nodeId = context.nodeId;
 
@@ -9195,8 +9203,7 @@ async function renderInfoSubmenu(context) {
             }
         }
 
-        const trendLabel = data.url ? (lang === 'zh_CN' ? '使用趋势' : 'Usage trends')
-            : (lang === 'zh_CN' ? '文件夹使用趋势' : 'Folder trends');
+        const trendLabel = lang === 'zh_CN' ? '使用趋势' : 'Usage trends';
         const closeLabel = lang === 'zh_CN' ? '关闭' : 'Close';
 
         return `
@@ -9211,6 +9218,9 @@ async function renderInfoSubmenu(context) {
                 ${pathHtml}
                 ${urlHtml}
                 ${timesHtml}
+                <div class="info-usage-range" role="group" aria-label="${lang === 'zh_CN' ? '统计时间范围' : 'Usage period'}">
+                    ${[7, 30, 90, 0].map(days => `<button type="button" class="canvas-temp-bubble-chip" data-days="${days}" aria-pressed="${usageDays === days}">${periodName(days)}</button>`).join('')}
+                </div>
                 <div class="info-card-stats">${renderStats(data)}</div>
                 <button type="button" class="info-trend-btn" aria-haspopup="dialog">${trendLabel}</button>
                 ${renderInfoTagsHtml(data.tags)}
@@ -9278,7 +9288,8 @@ async function renderInfoSubmenu(context) {
             event.stopPropagation();
             hideContextMenu();
             window.CanvasInfoMetrics.openTrends({
-                url: data.url, title: data.title, lang,
+                url: data.url, title: data.title, lang, initialDays: usageDays || 90,
+                favicon: treeIconEl?.currentSrc || treeIconEl?.src,
                 loadFolder: data.url ? null : () => data.target.kind === 'temporary'
                     ? getTempManager()?.findItem(data.target.sectionId, data.id)?.item
                     : readPermanentNodeForPayload(data.id)
@@ -9437,19 +9448,25 @@ async function renderInfoSubmenu(context) {
 
     function renderStats(data) {
         let statsHtml = '';
+        const zh = lang === 'zh_CN';
+        const suffix = zh ? `（${periodName(usageDays)}）` : ` (${periodName(usageDays)})`;
+        const visitLabel = (count, status, empty) => {
+            if (status === 'unavailable') return zh ? '读取失败' : 'Unavailable';
+            const value = zh ? `${count} 次` : `${count} visits`;
+            if (status === 'partial') return value + (zh ? '（部分记录）' : ' (partial)');
+            return count ? value : empty;
+        };
         if (data.historyStats) {
             const visitCount = Number(data.historyStats.visitCount) || 0;
             const lastVisitTime = data.historyStats.lastVisitTime ? formatInfoTime(data.historyStats.lastVisitTime) : '';
-            const visitsText = visitCount > 0
-                ? (lang === 'zh_CN' ? `${visitCount} 次` : `${visitCount} visits`)
-                : (lang === 'zh_CN' ? '暂无访问记录' : 'No visits recorded');
+            const visitsText = visitLabel(visitCount, data.historyStats.visitStatus, zh ? '暂无访问记录' : 'No visits recorded');
             statsHtml = `
                 <div class="info-card-row info-stats-visits-row">
-                    <span class="info-card-label">${lang === 'zh_CN' ? '访问频次' : 'VISITS'}</span>
+                    <span class="info-card-label">${lang === 'zh_CN' ? '访问频次' : 'VISITS'}${suffix}</span>
                     <span class="info-card-value">${escapeHtml(visitsText)}</span>
                 </div>
             `;
-            if (lastVisitTime) {
+            if (lastVisitTime && !data.historyStats.visitStatus) {
                 statsHtml += `
                     <div class="info-card-row info-stats-last-time-row">
                         <span class="info-card-label">${lang === 'zh_CN' ? '最近访问' : 'LAST VISIT'}</span>
@@ -9460,25 +9477,23 @@ async function renderInfoSubmenu(context) {
         } else if (data.folderStats) {
             const totalVisits = Number(data.folderStats.totalVisits) || 0;
             const topBm = data.folderStats.topBookmark;
-            const visitsText = totalVisits > 0
-                ? (lang === 'zh_CN' ? `${totalVisits} 次` : `${totalVisits} visits`)
-                : (lang === 'zh_CN' ? '0 次' : '0 visits');
+            const visitsText = visitLabel(totalVisits, data.folderStats.visitStatus, zh ? '0 次' : '0 visits');
             statsHtml = `
                 <div class="info-card-row info-stats-visits-row">
-                    <span class="info-card-label">${lang === 'zh_CN' ? '累计访问(书签)' : 'FOLDER VISITS (BOOKMARKS)'}</span>
+                    <span class="info-card-label">${lang === 'zh_CN' ? '文件夹访问次数' : 'FOLDER VISITS'}${suffix}</span>
                     <span class="info-card-value">${escapeHtml(visitsText)}</span>
                 </div>
             `;
-            if (topBm && topBm.title) {
+            if (topBm && topBm.title && !data.folderStats.visitStatus) {
                 statsHtml += `
                     <div class="info-card-row info-stats-top-bm-row" title="${escapeHtml(topBm.title)}">
-                        <span class="info-card-label">${lang === 'zh_CN' ? '最常访问' : 'TOP BOOKMARK'}</span>
-                        <span class="info-card-value" style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">${escapeHtml(topBm.title)} (${topBm.visitCount}次)</span>
+                        <span class="info-card-label">${lang === 'zh_CN' ? '最常访问' : 'TOP BOOKMARK'}${suffix}</span>
+                        <span class="info-card-value" style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">${escapeHtml(topBm.title)} (${topBm.visitCount}${zh ? '次' : ' visits'})</span>
                     </div>
                 `;
             }
         }
-        return statsHtml + renderInfoTrackingRows(data, lang);
+        return statsHtml + renderInfoTrackingRows(data, lang, suffix);
     }
 
     function showCard(data, loadStats) {
@@ -9490,7 +9505,18 @@ async function renderInfoSubmenu(context) {
         bindPathToggleEvent();
         bindNoteEditorEvent(data);
         repositionSubmenu();
+        window.CanvasInfoMetrics?.warmTrends?.(requestToken.signal);
 
+        const period = contextSubmenu.querySelector('.info-usage-range');
+        period.addEventListener('click', event => {
+            event.stopPropagation();
+            const button = event.target.closest('button[data-days]');
+            if (!button || Number(button.dataset.days) === usageDays) return;
+            usageDays = Number(button.dataset.days);
+            for (const option of period.children) option.setAttribute('aria-pressed', String(option === button));
+            contextSubmenu.querySelector('.info-card-stats').textContent = '…';
+            contextSubmenu.__refreshInfoStats();
+        });
         // Refresh just the statistics so editing a note never loses focus.
         let revision = 0;
         contextSubmenu.__refreshInfoStats = async () => {
@@ -9510,7 +9536,7 @@ async function renderInfoSubmenu(context) {
             : [];
         if (leaves.length === 0) return null;
         if (typeof hss.getFolderHistoryStats === 'function') {
-            return hss.getFolderHistoryStats(leaves);
+            return hss.getFolderHistoryStats(leaves, requestToken.signal, usageDays);
         }
         const statsIndex = await hss.ensureHistoryStatsIndex();
         return hss.computeFolderAggregatedStats(leaves, statsIndex);
@@ -9520,7 +9546,7 @@ async function renderInfoSubmenu(context) {
         const service = window.HistoryStatsService;
         if (!service) return {};
         try {
-            if (node.url) return { historyStats: await service.getSingleUrlHistoryStats(node.url, node.title) };
+            if (node.url) return { historyStats: await service.getSingleUrlHistoryStats(node.url, node.title, requestToken.signal, usageDays) };
             const folder = isTemporary ? node : await readPermanentNodeForPayload(node.id);
             return { folderStats: await resolveFolderStatsForInfo(folder) };
         } catch (_) {
@@ -21913,15 +21939,17 @@ function showBookmarkTreeObjectContextMenu(e, target) {
     const labels = __getCanvasObjectMenuLabels();
     const type = target && target.type;
     let items = [
-        { action: 'fullscreen', label: labels.fullscreen, icon: 'expand' },
         { action: 'info-overview', label: labels.infoOverview, icon: 'book-open' },
+        { action: 'fullscreen', label: labels.fullscreen, icon: 'expand' }
+    ];
+    if (['temporary', 'md-node', 'permanent', 'permanent-copy'].includes(type)) {
+        items.push({ action: 'canvas-move-cut', label: (currentLang || 'zh_CN') === 'zh_CN' ? '移动剪切' : 'Cut for move', icon: 'cut' });
+    }
+    items.push(
         { action: 'search-scope', label: labels.searchScope, icon: 'search' },
         { action: 'locate', label: labels.locate, icon: 'crosshairs' },
         { separator: true }
-    ];
-    if (['temporary', 'md-node', 'permanent', 'permanent-copy'].includes(type)) {
-        items.unshift({ action: 'canvas-move-cut', label: (currentLang || 'zh_CN') === 'zh_CN' ? '移动剪切' : 'Cut for move', icon: 'cut' });
-    }
+    );
     if (type === 'temporary') {
         const canvas = window.CanvasModule || {};
         const section = (canvas.temp && typeof canvas.temp.getSection === 'function')

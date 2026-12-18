@@ -23,7 +23,7 @@ let forceLiveReferencesOnInit = false;
 let commitLog = [];
 const queue = [];
 let queueRunning = false;
-const channel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('bcs_visit_stats_v4') : null;
+const channel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('bcs_visit_stats_v5') : null;
 const overviewEpoch = `${Date.now()}-${Math.random()}`;
 const notice = (extra = {}) => channel?.postMessage({
     type: 'time-tracking-updated',
@@ -771,7 +771,11 @@ api.runtime.onMessage.addListener((message, sender, respond) => {
         let rows = null;
         let deltaRecords = null;
         let deltaUrls = null;
-        if (message.urls) {
+        // Only the saved rows are reusable. The current pending time still
+        // comes from this read's settled runtime, including on a cache hit.
+        if (message.urls && message.ifRevision === currentRev && message.ifGeneration === currentGen) {
+            mode = 'unchanged';
+        } else if (message.urls) {
             mode = 'subset';
             rows = await readRecords(message.urls);
         } else if (message.command === 'overview') {
