@@ -73,6 +73,50 @@ test('information view uses the Mermaid microcanvas and restores the original in
   } finally { r.close(); }
 });
 
+test('right-click resizes temporary, blank and copied cards only in the current overview', () => {
+  const r = fixture();
+  try {
+    const { window, document } = r;
+    const copy = document.createElement('section');
+    copy.id = 'copy';
+    copy.className = 'permanent-bookmark-section permanent-section-copy';
+    r.parent.appendChild(copy);
+    window.canvasShortcuts.ctrlKey = 'Shift';
+    const mouse = (el, type, init = {}) => el.dispatchEvent(new window.MouseEvent(type, {
+      bubbles: true, cancelable: true, button: 2, ...init
+    }));
+    for (const id of ['one', 'two', 'copy']) {
+      const card = document.getElementById(id);
+      card.style.cssText = 'width: 400px; height: 300px';
+      assert.ok(r.run(`openCanvasInfoOverview(document.getElementById('${id}'))`));
+      const overlay = document.querySelector('.canvas-info-lightbox-overlay.active');
+      const sheet = overlay.querySelector('.canvas-info-lightbox-sheet');
+      const width = sheet.style.width;
+      overlay.__zoomAtPoint(100, 100, 1.5);
+      const start = () => {
+        mouse(card, 'pointerdown', { shiftKey: true });
+        assert.equal(mouse(card, 'contextmenu'), false);
+        mouse(window, 'pointerup');
+        mouse(window, 'pointermove', { clientX: 100, clientY: 50 });
+        assert.equal(parseFloat(sheet.style.width), Math.round(880 + 100 / overlay.__getScale()));
+        assert.ok(sheet.classList.contains('canvas-info-height-resized'));
+      };
+      start();
+      window.dispatchEvent(new window.Event('blur'));
+      assert.equal(sheet.style.width, width);
+      assert.equal(sheet.style.getPropertyValue('--canvas-info-height'), '');
+      assert.ok(!sheet.classList.contains('canvas-info-height-resized'));
+      start();
+      mouse(overlay, 'pointerdown');
+      assert.equal(mouse(overlay, 'contextmenu'), false);
+      assert.equal(mouse(card, 'contextmenu'), true, 'ordinary menu is available again');
+      overlay.__closeLightbox();
+      assert.equal(card.parentElement, r.parent);
+      assert.deepEqual([card.style.width, card.style.height], ['400px', '300px']);
+    }
+  } finally { r.close(); }
+});
+
 test('overview scrollbars pan the viewport independently, follow zoom, and clean up on reopen', () => {
   const r = fixture();
   try {

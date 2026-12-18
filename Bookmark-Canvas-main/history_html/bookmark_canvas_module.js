@@ -21259,15 +21259,17 @@ function __updateCanvasMermaidLightboxHint(overlay) {
     const zoomKey = (typeof canvasShortcuts !== 'undefined' && (canvasShortcuts.ctrlKey || canvasShortcuts.ctrl)) || 'Control';
     const showShiftScroll = zoomKey !== 'Shift';
 
+    const isInfo = overlay.classList.contains('canvas-info-lightbox-overlay');
     const isTableLightbox = !!overlay.querySelector('.pele-lightbox-table-sheet table.pele-lightbox-cloned-table');
+    const resizeLabel = isInfo ? (isZh ? '调整栏目尺寸' : 'Resize card')
+        : isTableLightbox ? (isZh ? '等比调整表格' : 'Scale table') : (isZh ? '等比调整图形' : 'Scale diagram');
     const rows = isZh
         ? [
             ['缩放', `${zoomKeyName} + 滚轮 / 双指捏合`],
             ['平移', '按住拖动 / 滚轮'],
             ...(showShiftScroll ? [['水平滚动', 'Shift + 滚轮']] : []),
-            ...(isTableLightbox ? [
-                ['表格尺寸状态', '临时预览，不会保存']
-            ] : []),
+            [resizeLabel, `${zoomKeyName} + 右键后移动鼠标`],
+            ['仅本次大图', '再点右键确认，Esc 取消'],
             ['自适应', '双击'],
             ['退出', 'Esc']
         ]
@@ -21275,9 +21277,8 @@ function __updateCanvasMermaidLightboxHint(overlay) {
             ['Zoom', `${zoomKeyName} + Wheel / Pinch`],
             ['Pan', 'Hold & drag / Wheel'],
             ...(showShiftScroll ? [['Horizontal scroll', 'Shift + Wheel']] : []),
-            ...(isTableLightbox ? [
-                ['Table size state', 'Temporary preview; not saved']
-            ] : []),
+            [resizeLabel, `${zoomKeyName} + right-click, then move`],
+            ['This view only', 'Right-click to finish, Esc to cancel'],
             ['Fit', 'Double-click'],
             ['Exit', 'Esc']
         ];
@@ -21291,7 +21292,6 @@ function __updateCanvasMermaidLightboxHint(overlay) {
         helpBtn.setAttribute('title', isZh ? '快捷键与手势说明' : 'Shortcuts & gestures');
         helpBtn.setAttribute('aria-label', [headerText, ...rows.map(([desc, keys]) => `${desc} ${keys}`)].join(isZh ? '；' : '; '));
     }
-    const isInfo = overlay.classList.contains('canvas-info-lightbox-overlay');
     overlay.setAttribute('aria-label', isInfo ? (isZh ? '信息大图' : 'Information overview') : (isZh ? 'Mermaid 与表格全屏微画布' : 'Diagram & table zoomable lightbox'));
     const headerButtonsI18n = {
         'zoom-in': [isZh ? '放大 (+)' : 'Zoom in (+)', isZh ? '放大' : 'Zoom in'],
@@ -21580,6 +21580,8 @@ function __openCanvasMermaidLightbox(wrapper, options = {}) {
 
     let sheetTotalW = 896;
     let sheetTotalH = 672;
+    // 图表的临时尺寸与视口缩放独立，不写入源 SVG 或表格的行列布局。
+    let previewScale = 1;
     let lightboxTableResizeConfig = null;
 
     if (isInfo) {
@@ -22199,11 +22201,11 @@ function __openCanvasMermaidLightbox(wrapper, options = {}) {
         const availW = Math.max(200, vpW - marginX * 2);
         const availH = Math.max(200, vpH - marginY * 2);
 
-        const fitScale = Math.min(availW / sheetTotalW, availH / sheetTotalH);
+        const fitScale = Math.min(availW / sheetTotalW, availH / sheetTotalH) / previewScale;
         const maxFitScale = isTableLightbox ? 1.15 : 5.0;
         const targetS = isInfo ? Math.min(1, availW / sheetTotalW) : Math.max(0.15, Math.min(maxFitScale, fitScale));
-        const targetX = (vpW - sheetTotalW * targetS) / 2;
-        const targetY = isInfo ? 24 : (vpH - sheetTotalH * targetS) / 2;
+        const targetX = (vpW - sheetTotalW * previewScale * targetS) / 2;
+        const targetY = isInfo ? 24 : (vpH - sheetTotalH * previewScale * targetS) / 2;
 
         if (animate) {
             animateGlideTo(targetS, targetX, targetY);
@@ -22222,8 +22224,8 @@ function __openCanvasMermaidLightbox(wrapper, options = {}) {
         const vpW = vpRect.width || (typeof window !== 'undefined' ? window.innerWidth : 1000) || 1000;
         const vpH = vpRect.height || (typeof window !== 'undefined' ? window.innerHeight : 800) || 800;
         const targetS = 1;
-        const targetX = (vpW - sheetTotalW) / 2;
-        const targetY = isInfo ? 24 : (vpH - sheetTotalH) / 2;
+        const targetX = (vpW - sheetTotalW * previewScale) / 2;
+        const targetY = isInfo ? 24 : (vpH - sheetTotalH * previewScale) / 2;
 
         animateGlideTo(targetS, targetX, targetY);
     };
@@ -22306,6 +22308,74 @@ function __openCanvasMermaidLightbox(wrapper, options = {}) {
     }
 
     const inInfoSettings = event => isInfo && event.target?.closest?.('.canvas-info-settings-panel');
+    // 与主画布一样，两次右键之间无需一直按住按键。状态只属于这次打开的大图。
+    let resize = null;
+    let customKeyDown = false;
+    let suppressResizeMenu = false;
+    const resizeKeyPressed = event => {
+        switch (getCustomCtrlKeyCode()) {
+            case 'Control': return event.ctrlKey || (isMacEnvironment() && event.metaKey);
+            case 'Alt': return event.altKey;
+            case 'Shift': return event.shiftKey;
+            case 'Meta': return event.metaKey;
+            default: return customKeyDown;
+        }
+    };
+    const beginPreviewResize = () => {
+        const start = previewScale;
+        const rect = sheet.getBoundingClientRect();
+        const w = rect.width || sheetTotalW * scale * start;
+        const h = rect.height || sheetTotalH * scale * start;
+        const apply = value => {
+            previewScale = value;
+            sheet.style.scale = value === 1 ? '' : String(value);
+            lightboxScrollbars?.sync();
+        };
+        return {
+            move(dx, dy) {
+                // 将鼠标位移投影到画纸对角线，保持文字、连线和表格的比例。
+                const ratio = 1 + (w * dx + h * dy) / (w * w + h * h);
+                apply(Math.max(0.15, Math.min(8, start * ratio)));
+            },
+            cancel: () => apply(start)
+        };
+    };
+    const finishResize = cancel => {
+        if (!resize) return;
+        if (cancel) resize.cancel();
+        resize = null;
+        overlay.classList.remove('is-resizing-preview');
+    };
+    const onResizePointerDown = e => {
+        if (e.target.closest('.canvas-mermaid-lightbox-overlay') !== overlay) return;
+        suppressResizeMenu = false;
+        if (resize) {
+            if (e.button === 2) finishResize(false);
+            else if (e.target.closest('[data-action="close"]')) return;
+        } else {
+            if (e.button !== 2 || isPointerDown || !sheet.contains(e.target) || !resizeKeyPressed(e)) return;
+            if (inInfoSettings(e) || e.target.closest('input, textarea, select, [contenteditable="true"], [role="menu"], .tag-popover')) return;
+            cancelAllZoomAnimations();
+            const session = isInfo ? sheet.__beginInfoCornerResize?.() : beginPreviewResize();
+            if (!session) return;
+            resize = { ...session, x: e.clientX, y: e.clientY };
+            overlay.classList.add('is-resizing-preview');
+            if (helpBtn) helpBtn.classList.remove('active');
+            onHelpLeave();
+        }
+        suppressResizeMenu = e.button === 2;
+        preventEvent(e);
+    };
+    const onResizeMenu = e => {
+        if (!suppressResizeMenu || e.target.closest('.canvas-mermaid-lightbox-overlay') !== overlay) return;
+        suppressResizeMenu = false;
+        preventEvent(e);
+    };
+    const onResizeBlur = () => {
+        customKeyDown = false;
+        suppressResizeMenu = false;
+        finishResize(true);
+    };
     const onPointerDown = (e) => {
         if (inInfoSettings(e)) {
             cancelAllZoomAnimations();
@@ -22339,6 +22409,11 @@ function __openCanvasMermaidLightbox(wrapper, options = {}) {
     };
 
     const onPointerMove = (e) => {
+        if (resize) {
+            resize.move(e.clientX - resize.x, e.clientY - resize.y);
+            preventEvent(e);
+            return;
+        }
         if (!isPointerDown) return;
         const dx = e.clientX - lastPointerX;
         const dy = e.clientY - lastPointerY;
@@ -22422,6 +22497,7 @@ function __openCanvasMermaidLightbox(wrapper, options = {}) {
 
     const onWheel = (e) => {
         e.stopPropagation();
+        if (resize) return e.preventDefault();
 
         // The settings panel owns its native scroll even at either end of the list.
         if (inInfoSettings(e)) {
@@ -22704,6 +22780,7 @@ function __openCanvasMermaidLightbox(wrapper, options = {}) {
     };
 
     const onDblClick = (e) => {
+        if (resize) return preventEvent(e);
         if (e.target && e.target.closest && e.target.closest('button, a')) return;
         if (isInfo && e.target.closest('.canvas-info-lightbox-card')) return;
         e.preventDefault();
@@ -22715,7 +22792,16 @@ function __openCanvasMermaidLightbox(wrapper, options = {}) {
         if (!overlay.classList.contains('active')) return;
         if (isInfo && (window.CanvasInfoMetrics?.loadingTrends || e.target?.closest?.('dialog.usage-trends'))) return;
         if (isInfo && document.querySelector('.canvas-mermaid-lightbox-overlay.active:not(.canvas-info-lightbox-overlay)')) return;
+        if (resize) {
+            if (e.key === 'Escape') finishResize(true);
+            return preventEvent(e);
+        }
         if (isInfo && e.target && e.target.closest && e.target.closest('input, textarea, select, [contenteditable="true"]')) return;
+        if (e.code === getCustomCtrlKeyCode()) {
+            customKeyDown = true;
+            // 这些键也可被录制为修饰键，按下时不能同时触发大图缩放或复位。
+            if (['Equal', 'Minus', 'Digit0', 'Space'].includes(e.code)) return preventEvent(e);
+        }
         if (isInfo && /^Arrow(Left|Right|Up|Down)$/.test(e.key) && e.target && e.target.closest && e.target.closest('.canvas-info-resize-handle')) return;
         if (/^(ArrowLeft|ArrowRight|ArrowUp|ArrowDown|Home|End|PageUp|PageDown)$/.test(e.key) && (inInfoSettings(e) || e.target?.closest?.('.canvas-lightbox-scrollbar .scrollbar-track, .canvas-info-top-scroll'))) return;
         if ((e.key === ' ' || e.key === 'Enter') && e.target?.closest?.('summary, button')) return;
@@ -22770,6 +22856,7 @@ function __openCanvasMermaidLightbox(wrapper, options = {}) {
     };
 
     const onKeyUp = (e) => {
+        if (e.code === getCustomCtrlKeyCode()) customKeyDown = false;
         if (e.code === 'Space' || (typeof isCustomSpaceKeyCode === 'function' && isCustomSpaceKeyCode(e.code))) {
             viewport.classList.remove('space-pressed');
         }
@@ -22810,6 +22897,7 @@ function __openCanvasMermaidLightbox(wrapper, options = {}) {
         const action = btn.getAttribute('data-action');
         e.preventDefault();
         e.stopPropagation();
+        if (resize && action !== 'close') return;
         if (action === 'help') {
             if (helpPopover) {
                 const isHidden = helpPopover.style.display === 'none';
@@ -22847,6 +22935,9 @@ function __openCanvasMermaidLightbox(wrapper, options = {}) {
     };
 
     // 拖拽移动/抬起只在 window 捕获阶段处理一次（含拖出视口），避免同一次移动被重复计算而稀释惯性采样
+    overlay.addEventListener('pointerdown', onResizePointerDown, true);
+    overlay.addEventListener('contextmenu', onResizeMenu, true);
+    window.addEventListener('blur', onResizeBlur);
     viewport.addEventListener('pointerdown', onPointerDown);
     window.addEventListener('pointermove', onPointerMove, true);
     window.addEventListener('pointerup', onPointerUp, true);
@@ -22863,6 +22954,7 @@ function __openCanvasMermaidLightbox(wrapper, options = {}) {
     overlay.querySelector('.canvas-mermaid-lightbox-header').addEventListener('click', onHeaderClick);
 
     const onShortcutsUpdated = () => {
+        customKeyDown = false;
         __updateCanvasMermaidLightboxHint(overlay);
     };
     const onWindowResize = () => {
@@ -22874,6 +22966,10 @@ function __openCanvasMermaidLightbox(wrapper, options = {}) {
     window.addEventListener('resize', onWindowResize);
 
     overlay.__cleanupListeners = () => {
+        finishResize(false);
+        overlay.removeEventListener('pointerdown', onResizePointerDown, true);
+        overlay.removeEventListener('contextmenu', onResizeMenu, true);
+        window.removeEventListener('blur', onResizeBlur);
         lightboxScrollbars?.destroy();
         lightboxScrollbars = null;
         cancelAllZoomAnimations();
@@ -22938,7 +23034,7 @@ function __openCanvasMermaidLightbox(wrapper, options = {}) {
     }
     lightboxScrollbars = __bindCanvasLightboxScrollbars(
         viewport, sheet,
-        () => ({ x: translateX, y: translateY, scale }),
+        () => ({ x: translateX, y: translateY, scale: scale * previewScale }),
         cancelAllZoomAnimations,
         (key, value) => {
             if (key === 'x') translateX = value;
@@ -48689,6 +48785,21 @@ function __attachCanvasInfoResize(sheet, card, overlay) {
             );
         }
     };
+    sheet.__beginInfoCornerResize = () => {
+        if (drag) return null;
+        const start = snapshot();
+        const width = sheet.style.width;
+        const height = sheet.style.getPropertyValue('--canvas-info-height');
+        const resized = sheet.classList.contains('canvas-info-height-resized');
+        return {
+            move: (dx, dy) => updateSize(start, 'se', dx / start.scale, dy / start.scale),
+            cancel() {
+                sheet.style.width = width;
+                sheet.style.setProperty('--canvas-info-height', height);
+                sheet.classList.toggle('canvas-info-height-resized', resized);
+            }
+        };
+    };
     const onMove = (event) => {
         if (!drag || event.pointerId !== drag.pointerId) return;
         const dx = (event.clientX - drag.x) / drag.scale;
@@ -48750,6 +48861,7 @@ function __attachCanvasInfoResize(sheet, card, overlay) {
             try { if (drag.handle.hasPointerCapture && drag.handle.hasPointerCapture(drag.pointerId)) drag.handle.releasePointerCapture(drag.pointerId); } catch (_) { }
         }
         drag = null;
+        delete sheet.__beginInfoCornerResize;
         created.forEach(handle => handle.remove());
         window.removeEventListener('pointermove', onMove, true);
         window.removeEventListener('pointerup', onEnd, true);

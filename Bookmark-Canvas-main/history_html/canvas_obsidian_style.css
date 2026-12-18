@@ -5399,6 +5399,18 @@ html.side-panel-mode .perf-tri-state button {
     cursor: grabbing !important;
 }
 
+.canvas-mermaid-lightbox-overlay.is-resizing-preview .canvas-mermaid-lightbox-viewport {
+    cursor: nwse-resize !important;
+}
+
+.canvas-mermaid-lightbox-overlay.is-resizing-preview .canvas-mermaid-lightbox-viewport * {
+    pointer-events: none !important;
+}
+
+.canvas-mermaid-lightbox-overlay.is-resizing-preview .pele-lightbox-sheet {
+    outline: 2px solid var(--accent-primary, #1877f2);
+}
+
 .canvas-mermaid-lightbox-viewport.space-pressed {
     cursor: grab !important;
 }
@@ -5435,6 +5447,7 @@ html.side-panel-mode .perf-tri-state button {
 /* 核心：浮层大图画纸（Sheet），自动根据当前主题渲染实底与立体投影，确保文字与连线高对比度完全清晰 */
 .canvas-mermaid-lightbox-content .pele-lightbox-sheet {
     display: inline-block;
+    transform-origin: top left;
     padding: 36px 48px !important;
     margin: 0 !important;
     border-radius: 14px;

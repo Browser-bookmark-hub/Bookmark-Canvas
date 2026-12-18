@@ -883,15 +883,17 @@ const openTestLightbox = () => {
 };
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
-test('lightbox follows every shallow turn and horizontal reversal by default', () => {
+test('lightbox filters isolated drift and releases a confirmed shallow turn before reversal', () => {
   const { overlay, wheel } = openTestLightbox();
   let { x, y } = overlay.__getTranslate();
-  for (const [deltaX, deltaY] of [[0.2, 8], [1, 4], [0.1, 0], [-0.3, 0], [-1, -4], [0.2, -8]]) {
+  // The first shallow sample is buffered. The second releases it, and the
+  // easing tail follows the reversal without applying each full delta at once.
+  for (const [deltaX, deltaY, direction] of [[0.2, 8, 0], [1, 4, 0], [0.1, 0, 1], [-0.3, 0, -1], [-1, -4, -1], [0.2, -8, 0]]) {
     wheel({ deltaX, deltaY });
-    x -= deltaX;
-    y -= deltaY;
-    assert.equal(overlay.__getTranslate().x, x);
-    assert.equal(overlay.__getTranslate().y, y);
+    const next = overlay.__getTranslate();
+    if (direction || deltaY > 0) assert.equal(Math.sign(x - next.x), direction);
+    if (deltaY) assert.equal(Math.sign(y - next.y), Math.sign(deltaY));
+    ({ x, y } = next);
   }
   overlay.__closeLightbox();
 });
@@ -1562,10 +1564,12 @@ test('lightbox help lists Shift + wheel horizontal scrolling, unless Shift is th
   const hint = overlay.querySelector('.canvas-mermaid-lightbox-hint');
   assert.match(hint.textContent, /水平滚动/);
   assert.match(hint.textContent, /Shift \+ 滚轮/);
-  assert.equal(hint.querySelectorAll('.canvas-mermaid-lightbox-hint-row').length, 5);
+  assert.match(hint.textContent, /Ctrl.*右键后移动鼠标/);
+  assert.match(hint.textContent, /仅本次大图.*再点右键确认，Esc 取消/);
   runtime.window.canvasShortcuts.ctrlKey = 'Shift';
   runtime.window.__updateCanvasMermaidLightboxHint(overlay);
   assert.doesNotMatch(hint.textContent, /水平滚动/);
+  assert.match(hint.textContent, /Shift \+ 右键后移动鼠标/);
   runtime.window.canvasShortcuts.ctrlKey = 'Control';
   overlay.__closeLightbox();
 });

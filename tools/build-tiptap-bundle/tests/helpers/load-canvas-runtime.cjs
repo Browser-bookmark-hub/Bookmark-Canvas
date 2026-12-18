@@ -55,7 +55,7 @@ module.exports = function loadCanvasRuntime({ platform } = {}) {
     '__deselectCanvasMermaidDiagram', '__selectCanvasMermaidDiagram',
     '__focusTiptapMermaidCodeBlock', '__resolveCanvasTableCellTarget', '__focusTiptapTableNode', '__focusTiptapAtEditTarget',
     '__triggerDiagramParentEdit', '__filterCanvasTouchpadPan', '__getCanvasTrackpadPanFactor', '__createCanvasTrackpadPanTail',
-    '__getCanvasMermaidLightboxZoomKeyName', '__updateCanvasMermaidLightboxHint',
+    'getCustomCtrlKeyCode', '__getCanvasMermaidLightboxZoomKeyName', '__updateCanvasMermaidLightboxHint',
     'attachScrollbarHoverHandlers', '__ensureCanvasMermaidLightboxOverlay', '__bindCanvasLightboxScrollbars', '__openCanvasMermaidLightbox',
     '__bindCanvasMermaidSelectionClear',
     '__isHeadingNode', '__getHeadingLevel', '__applyHeadingCollapse', '__postProcessCanvasObservationDom', '__handleHeadingCollapseClick',
@@ -66,7 +66,7 @@ module.exports = function loadCanvasRuntime({ platform } = {}) {
     '__bindFormatEditingHelp', '__syncFormatToolbarActiveStates', '__renderMdNodeImpl',
     '__cleanupMdNodeElementLifecycle', '__resetMdNodeElementForRender',
     'clearMdSelection', 'selectMdNode',
-    '__syncMdNodeFromEditor', 'getOverlayContainer', '__positionCanvasFloatingPopoverAboveButton',
+    '__syncMdNodeFromEditor', 'getOverlayContainer', '__positionCanvasFloatingPopoverAboveButton', '__repositionFormatFloatingDependencyPopovers',
     '__setCanvasPopoverTopLayer', '__bindCanvasFormatPopoverLayout', '__positionCanvasFormatSubmenu',
   ];
   run([

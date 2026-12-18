@@ -1185,6 +1185,90 @@ test('bookmark search keeps unused bookmarks while switching usage periods', asy
     if (process.env.BCS_SCREENSHOTS) await pop.screenshot({ path: path.join(process.env.BCS_SCREENSHOTS, 'search-en-light.png') });
 });
 
+test('right-click resize stays local to the active lightbox and follows shortcut changes', async t => {
+    const page = await openExtension(t);
+    await page.waitForFunction(() => typeof openCanvasInfoOverview === 'function' && document.getElementById('permanentSection'));
+    const original = await page.evaluate(async () => {
+        await renderTreeView(false);
+        currentLang = window.currentLang = 'zh_CN';
+        const card = document.getElementById('permanentSection');
+        const size = [card.style.width, card.style.height];
+        openCanvasInfoOverview(card);
+        return size;
+    });
+    const info = page.locator('.canvas-info-lightbox-overlay.active');
+    const card = info.locator('.canvas-info-lightbox-card');
+    const bind = key => page.evaluate(key => {
+        currentLang = window.currentLang = 'en';
+        canvasShortcuts.ctrlKey = key;
+        window.dispatchEvent(new CustomEvent('canvas-shortcuts-updated'));
+    }, key);
+    const view = overlay => overlay.evaluate(el => [el.__getScale(), el.__getTranslate()]);
+    const resize = async (overlay, target, key) => {
+        await target.waitFor();
+        await target.evaluate(el => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+        const start = await target.boundingBox();
+        const before = await view(overlay);
+        const x = Math.round(start.x + start.width * .4);
+        const y = Math.round(start.y + Math.min(86, start.height / 2));
+        const rightClick = (x, y) => page.mouse.click(x, y, { button: 'right' });
+        const begin = async () => {
+            await page.keyboard.down(key);
+            await rightClick(x, y);
+            await page.keyboard.up(key);
+            assert.ok(await overlay.evaluate(el => el.classList.contains('is-resizing-preview')), key);
+        };
+        if (key !== 'Control') {
+            await page.keyboard.down('Control');
+            await rightClick(x, y);
+            await page.keyboard.up('Control');
+            assert.ok(!await overlay.evaluate(el => el.classList.contains('is-resizing-preview')));
+        }
+        await begin();
+        await page.mouse.move(x + 95, y + 42);
+        const enlarged = await target.boundingBox();
+        assert.ok(enlarged.width > start.width + 35 && enlarged.height > start.height, JSON.stringify({ start, enlarged }));
+        assert.deepEqual(await view(overlay), before);
+        await rightClick(x + 95, y + 42);
+        await page.mouse.move(x, y);
+        assert.deepEqual(await target.boundingBox(), enlarged);
+        await begin();
+        await page.mouse.move(x - 60, y - 20);
+        assert.ok((await target.boundingBox()).width < enlarged.width);
+        await page.keyboard.press('Escape');
+        assert.deepEqual(await target.boundingBox(), enlarged);
+        assert.deepEqual(await view(overlay), before);
+        return enlarged;
+    };
+    assert.match(await info.locator('.canvas-mermaid-lightbox-hint').textContent(), /调整栏目尺寸.*Ctrl.*右键/);
+    const enlargedCard = await resize(info, card, 'Control');
+    assert.equal(await info.locator('#bookmark-context-menu:visible').count(), 0);
+    for (const [type, setting, key] of [['mermaid', 'Alt', 'Alt'], ['table', 'KeyR', 'r']]) {
+        await page.evaluate(type => {
+            const host = document.createElement('div');
+            host.id = type + '-source';
+            host.innerHTML = type === 'table'
+                ? '<table><tbody><tr><td>One</td><td>Two</td></tr></tbody></table>'
+                : '<svg viewBox="0 0 500 180"><rect width="500" height="180"/></svg>';
+            if (type === 'table') host.setAttribute('data-canvas-md-table', 'true');
+            document.body.appendChild(host);
+            window.__openCanvasMermaidLightbox(host);
+        }, type);
+        const overlay = page.locator('.canvas-mermaid-lightbox-overlay.active:not(.canvas-info-lightbox-overlay)');
+        const source = page.locator('#' + type + '-source');
+        const markup = await source.innerHTML();
+        await bind(setting);
+        assert.match(await overlay.locator('.canvas-mermaid-lightbox-hint').textContent(),
+            type === 'table' ? /Scale tableR \+ right-click/ : /Scale diagram(Alt|Option) \+ right-click/);
+        await resize(overlay, overlay.locator('.pele-lightbox-cloned-svg, .pele-lightbox-cloned-table'), key);
+        await overlay.locator('[data-action="close"]').click();
+        assert.equal(await source.innerHTML(), markup);
+        assert.deepEqual(await card.boundingBox(), enlargedCard);
+    }
+    await info.locator(':scope > .canvas-mermaid-lightbox-header [data-action="close"]').click();
+    assert.deepEqual(await page.locator('#permanentSection').evaluate(el => [el.style.width, el.style.height]), original);
+});
+
 test('page brightness covers information, Mermaid and table lightboxes exactly once', async t => {
     const page = await openExtension(t);
     await page.waitForFunction(() => typeof openCanvasInfoOverview === 'function' && document.getElementById('permanentSection'));
