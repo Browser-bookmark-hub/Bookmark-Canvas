@@ -1392,8 +1392,18 @@ function __renderPermanentTreeIntoTree(tree, options = {}) {
     if (!sourceFragment) return false;
 
     const body = tree.closest('.permanent-section-body');
-    const prevScrollTop = body ? body.scrollTop : null;
-    const prevScrollLeft = body ? body.scrollLeft : 0;
+    const bodyUnavailable = !!(body
+        && typeof window.__isCanvasSectionScrollContentUnavailable === 'function'
+        && window.__isCanvasSectionScrollContentUnavailable(body));
+    // 先提交本视图尚未落盘的防抖滚动（<160ms），避免随后的持久化读取拿到旧坐标。
+    if (body && !bodyUnavailable && typeof window.__flushPendingCanvasSectionScroll === 'function') {
+        try { window.__flushPendingCanvasSectionScroll(body); } catch (_) { }
+    }
+    const prevScrollTop = (body && !bodyUnavailable) ? body.scrollTop : null;
+    const prevScrollLeft = (body && !bodyUnavailable) ? body.scrollLeft : 0;
+    const preRenderRestoreBlockUntil = (body && body.dataset)
+        ? (parseInt(body.dataset.scrollRestoreBlockUntil || '0', 10) || 0)
+        : 0;
     const prevExpanded = __captureTreeExpandedNodeIds(tree);
     let persistedExpanded = null;
     try {
@@ -1415,6 +1425,15 @@ function __renderPermanentTreeIntoTree(tree, options = {}) {
             desiredScrollLeft = (typeof persisted.left === 'number' && isFinite(persisted.left)) ? persisted.left : 0;
         }
     } catch (_) { }
+
+    // 替换成懒加载折叠骨架会瞬间缩小 scrollHeight，浏览器会夹紧 scrollTop 并触发 scroll 事件；
+    // 必须在替换 DOM 前屏蔽持久化，避免夹紧后的 0/小坐标覆盖共享存储并广播给其他视图。
+    if (body && body.dataset) {
+        try {
+            const prevGuardUntil = parseInt(body.dataset.scrollPersistBlockUntil || '0', 10) || 0;
+            body.dataset.scrollPersistBlockUntil = String(Math.max(prevGuardUntil, Date.now() + 450));
+        } catch (_) { }
+    }
 
     const releaseVisualLock = __beginPermanentTreeRenderVisualLock(tree);
     try {
@@ -1455,11 +1474,20 @@ function __renderPermanentTreeIntoTree(tree, options = {}) {
     }
 
     if (body && desiredScrollTop !== null) {
+        // 重绘前的滚轮护盾不应拦截本次重绘自身所需的滚动恢复；
+        // 只有重绘开始之后出现的新用户滚轮/触摸才停止后续延迟补恢复。
+        const isFollowUpRestoreBlocked = () => {
+            try {
+                const currentUntil = parseInt(body.dataset && body.dataset.scrollRestoreBlockUntil ? body.dataset.scrollRestoreBlockUntil : '0', 10) || 0;
+                if (currentUntil > preRenderRestoreBlockUntil && Date.now() < currentUntil) return true;
+            } catch (_) { }
+            return __shouldSuppressCanvasBootstrapRestoreInHistory(body);
+        };
         __scheduleCanvasBodyScrollRestoreInHistory(body, {
             top: desiredScrollTop,
             left: desiredScrollLeft
         }, {
-            isBlocked: () => __isCanvasBodyScrollRestoreBlocked(body),
+            isBlocked: isFollowUpRestoreBlocked,
             fallbackDelays: [80, 180, 360]
         });
     }
@@ -13757,25 +13785,34 @@ async function renderTreeView(forceRefresh = false) {
     // 记录永久栏目滚动位置，渲染后恢复
     // 优先使用当前滚动位置；如果是0，尝试从 localStorage 读取持久化的值（页面刷新场景）
     const permBody = document.querySelector('.permanent-section-body');
-    let permScrollTop = permBody ? permBody.scrollTop : null;
-    let permScrollLeft = permBody ? permBody.scrollLeft : 0;
+    const permBodyUnavailable = !!(permBody
+        && typeof window.__isCanvasSectionScrollContentUnavailable === 'function'
+        && window.__isCanvasSectionScrollContentUnavailable(permBody));
+    if (permBody && !permBodyUnavailable && typeof window.__flushPendingCanvasSectionScroll === 'function') {
+        try { window.__flushPendingCanvasSectionScroll(permBody); } catch (_) { }
+    }
+    let permScrollTop = (permBody && !permBodyUnavailable) ? permBody.scrollTop : (permBody ? 0 : null);
+    let permScrollLeft = (permBody && !permBodyUnavailable) ? permBody.scrollLeft : 0;
+    const preRenderPermRestoreBlockUntil = (permBody && permBody.dataset)
+        ? (parseInt(permBody.dataset.scrollRestoreBlockUntil || '0', 10) || 0)
+        : 0;
 
-    // 避免“渲染后多次恢复滚动”与用户滚动产生抢夺：一旦检测到用户开始滚动，短时间内停止自动恢复
+    // 避免“渲染后多次恢复滚动”与用户滚动产生抢夺：一旦检测到用户在本次渲染后开始滚动，短时间内停止自动恢复
     const isScrollRestoreBlocked = () => {
         if (!permBody) return false;
         try {
             const until = parseInt(permBody.dataset.scrollRestoreBlockUntil || '0', 10) || 0;
-            return until && Date.now() < until;
-        } catch (_) {
-            return false;
-        }
+            if (until > preRenderPermRestoreBlockUntil && Date.now() < until) return true;
+        } catch (_) { }
+        return __shouldSuppressCanvasBootstrapRestoreInHistory(permBody);
     };
     if (permBody && permBody.dataset.scrollRestoreGuardAttached !== 'true') {
         permBody.dataset.scrollRestoreGuardAttached = 'true';
         const blockMs = 1000;
         const block = () => {
             try {
-                permBody.dataset.scrollRestoreBlockUntil = String(Date.now() + blockMs);
+                const prev = parseInt(permBody.dataset.scrollRestoreBlockUntil || '0', 10) || 0;
+                permBody.dataset.scrollRestoreBlockUntil = String(Math.max(Date.now() + blockMs, prev + 1));
             } catch (_) { }
         };
         permBody.addEventListener('wheel', block, { passive: true });
@@ -14179,8 +14216,8 @@ async function renderTreeView(forceRefresh = false) {
                 }
             }
 
-            // 恢复滚动位置（延迟确保展开状态和懒加载完成后再恢复滚动位置）
-            if (permBody && permScrollTop !== null) {
+            // 恢复滚动位置（共享源路径已在 __renderPermanentTreeIntoTree 内以最新状态完成恢复，避免用异步拉树前的旧快照覆盖）
+            if (!renderedFromSharedSource && permBody && permScrollTop !== null) {
                 __scheduleCanvasBodyScrollRestoreInHistory(permBody, {
                     top: permScrollTop,
                     left: permScrollLeft

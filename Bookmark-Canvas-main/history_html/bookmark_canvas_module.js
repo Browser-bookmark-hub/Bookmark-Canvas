@@ -1175,8 +1175,44 @@ function __readCanvasSectionScrollPayload(body) {
     };
 }
 
+// 卸载内容会让浏览器将 scrollTop / scrollLeft 夹到 0。空壳的坐标不能
+// 覆盖其他视图的有效位置。只检查内容状态，保留用户主动滚到顶部的操作。
+function __isCanvasSectionScrollContentUnavailable(body) {
+    if (!body || !body.isConnected) return true;
+    if (body.dataset.contentUnloaded === 'true' || body.dataset.contentHidden === 'true') return true;
+    if (body.classList.contains('temp-node-body')) {
+        const card = body.closest('.temp-canvas-node');
+        if (card && (card.classList.contains('dormant-content') || card.classList.contains('temp-tree-unloaded'))) {
+            return true;
+        }
+        const tree = body.querySelector('.temp-bookmark-tree');
+        return !tree || tree.dataset.contentUnloaded === 'true' || tree.dataset.contentHidden === 'true';
+    }
+    if (body.classList.contains('permanent-section-body')) {
+        const card = body.closest('.permanent-bookmark-section');
+        if (card && card.classList.contains('permanent-tree-unloaded')) return true;
+        const tree = body.querySelector('.bookmark-tree');
+        if (tree && (tree.dataset.contentUnloaded === 'true' || tree.dataset.contentHidden === 'true')) {
+            return true;
+        }
+        return false;
+    }
+    if (body.classList.contains('md-canvas-editor')) {
+        const card = body.closest('.md-canvas-node');
+        return !!card && (
+            card.dataset.mdContentUnloaded === 'true' ||
+            card.dataset.contentUnloaded === 'true' ||
+            card.classList.contains('md-content-unloaded')
+        );
+    }
+    return false;
+}
+if (typeof window !== 'undefined') {
+    window.__isCanvasSectionScrollContentUnavailable = __isCanvasSectionScrollContentUnavailable;
+}
+
 function __isCanvasSectionScrollPersistenceBlocked(body) {
-    if (!body || !body.dataset) return false;
+    if (__isCanvasSectionScrollContentUnavailable(body)) return true;
     try {
         const until = parseInt(body.dataset.scrollPersistBlockUntil || '0', 10) || 0;
         return until > Date.now();
@@ -1213,14 +1249,13 @@ function __flushCanvasSectionScrollPersistence(body, options = {}) {
     const baseKey = String(entry.baseKey || '').trim();
     if (!baseKey) return false;
 
-    // Restoring a stored scrollTop also emits a scroll event in some browsers.
-    // Treat that event as restoration work, never as a new user change.
-    if (__isCanvasSectionScrollPersistenceBlocked(body)) return false;
-
     if (entry.flushTimer) {
         clearTimeout(entry.flushTimer);
         entry.flushTimer = 0;
     }
+
+    // 防抖等待期间可能已卸载或开始恢复，写入前必须重新检查。
+    if (__isCanvasSectionScrollPersistenceBlocked(body)) return false;
 
     const partitionKey = (options && typeof options.partitionKey === 'string' && options.partitionKey)
         ? options.partitionKey
@@ -1270,6 +1305,23 @@ function __scheduleCanvasSectionScrollPersistence(body, baseKey, options = {}) {
             readFromDom: true
         });
     }, delayMs);
+}
+
+// 收到远端更新、切换视图或进入休眠/卸载时，只提交本视图尚未保存的滚动。
+// 没有待提交的操作时，不用本地旧坐标覆盖其他视图的共享位置。
+function __flushPendingCanvasSectionScroll(body, options = {}) {
+    if (!body) return false;
+    const entry = __canvasSectionScrollRegistry.get(body);
+    if (!entry || !entry.flushTimer) return false;
+    return __flushCanvasSectionScrollPersistence(body, Object.assign({ readFromDom: false }, options));
+}
+if (typeof window !== 'undefined') {
+    window.__flushPendingCanvasSectionScroll = __flushPendingCanvasSectionScroll;
+}
+
+function __flushPendingTempSectionScroll(element) {
+    if (!element || typeof element.querySelector !== 'function') return false;
+    return __flushPendingCanvasSectionScroll(element.querySelector('.temp-node-body'));
 }
 
 function __canCanvasSectionBodyConsumeScroll(body, delta, axis) {
@@ -1322,6 +1374,11 @@ function __bindCanvasSectionScrollPerformance(body) {
     const arm = () => {
         __markCanvasSectionScrollPerfActive(body);
     };
+    const releaseScrollPersistBlockOnUserScroll = () => {
+        if (body.dataset && body.dataset.scrollPersistBlockUntil) {
+            delete body.dataset.scrollPersistBlockUntil;
+        }
+    };
 
     // 树容器自己的滚动不应再冒泡到画布级 wheel 总监听，否则高刷设备会先卡主线程。
     body.addEventListener('wheel', (event) => {
@@ -1333,13 +1390,20 @@ function __bindCanvasSectionScrollPerformance(body) {
         if (isCustomCtrlKeyPressed(event) || event.metaKey) {
             return;
         }
+        releaseScrollPersistBlockOnUserScroll();
         if (__shouldPreferSectionBodyWheel(body, event)) {
             event.stopPropagation();
         }
     }, { passive: true });
     body.addEventListener('touchstart', arm, { passive: true });
-    body.addEventListener('touchmove', arm, { passive: true });
-    body.addEventListener('pointerdown', arm, { passive: true });
+    body.addEventListener('touchmove', () => {
+        arm();
+        releaseScrollPersistBlockOnUserScroll();
+    }, { passive: true });
+    body.addEventListener('pointerdown', (event) => {
+        arm();
+        if (event && event.target === body) releaseScrollPersistBlockOnUserScroll();
+    }, { passive: true });
 }
 
 function __normalizeDescHeightSettings(raw, defaults) {
@@ -10299,7 +10363,7 @@ function __syncExpandAndScrollForFullscreenCard(descriptor, sourcePartition) {
 
             try {
                 const body = target.querySelector('.permanent-section-body');
-                if (body && scrollBaseKey) {
+                if (scrollBaseKey && !__isCanvasSectionScrollPersistenceBlocked(body)) {
                     saveViewState('scroll', scrollBaseKey, {
                         top: body.scrollTop || 0,
                         left: body.scrollLeft || 0
@@ -10329,7 +10393,7 @@ function __syncExpandAndScrollForFullscreenCard(descriptor, sourcePartition) {
         if (target && scrollBaseKey) {
             try {
                 const body = target.querySelector('.temp-node-body');
-                if (body) {
+                if (!__isCanvasSectionScrollPersistenceBlocked(body)) {
                     saveViewState('scroll', scrollBaseKey, {
                         top: body.scrollTop || 0,
                         left: body.scrollLeft || 0
@@ -10362,7 +10426,7 @@ function __syncExpandAndScrollForFullscreenCard(descriptor, sourcePartition) {
         if (target && scrollBaseKey) {
             try {
                 const body = target.querySelector('.md-canvas-editor');
-                if (body) {
+                if (!__isCanvasSectionScrollPersistenceBlocked(body)) {
                     saveViewState('scroll', scrollBaseKey, {
                         top: body.scrollTop || 0,
                         left: body.scrollLeft || 0
@@ -10401,7 +10465,34 @@ function __flushCurrentPartitionExpandAndScrollState(partitionKey) {
                 const sectionId = nodeEl && nodeEl.dataset ? nodeEl.dataset.sectionId : null;
                 const body = nodeEl ? nodeEl.querySelector('.temp-node-body') : null;
                 const baseKey = __getTempSectionScrollBaseKey(sectionId);
-                if (!body || !baseKey) return;
+                if (!baseKey || __isCanvasSectionScrollPersistenceBlocked(body)) return;
+                saveViewState('scroll', baseKey, {
+                    top: body.scrollTop || 0,
+                    left: body.scrollLeft || 0
+                }, { partitionKey });
+            } catch (_) { }
+        });
+    } catch (_) { }
+
+    try {
+        const canvasContent = document.getElementById('canvasContent');
+        const scope = canvasContent || document;
+        scope.querySelectorAll('.permanent-bookmark-section').forEach((sectionEl) => {
+            try {
+                const body = sectionEl ? sectionEl.querySelector('.permanent-section-body') : null;
+                const baseKey = __getPermanentSectionScrollBaseKey(sectionEl);
+                if (!baseKey || __isCanvasSectionScrollPersistenceBlocked(body)) return;
+                saveViewState('scroll', baseKey, {
+                    top: body.scrollTop || 0,
+                    left: body.scrollLeft || 0
+                }, { partitionKey });
+            } catch (_) { }
+        });
+        scope.querySelectorAll('.md-canvas-node').forEach((nodeEl) => {
+            try {
+                const body = nodeEl ? nodeEl.querySelector('.md-canvas-editor') : null;
+                const baseKey = nodeEl && nodeEl.id ? `md-node-scroll:${nodeEl.id}` : null;
+                if (!baseKey || __isCanvasSectionScrollPersistenceBlocked(body)) return;
                 saveViewState('scroll', baseKey, {
                     top: body.scrollTop || 0,
                     left: body.scrollLeft || 0
@@ -12674,7 +12765,7 @@ function __flushPermanentSectionViewState(sectionEl) {
     try {
         const body = sectionEl.querySelector('.permanent-section-body');
         const baseKey = __getPermanentSectionScrollBaseKey(sectionEl);
-        if (body && baseKey) {
+        if (baseKey && !__isCanvasSectionScrollPersistenceBlocked(body)) {
             saveViewState('scroll', baseKey, {
                 top: body.scrollTop || 0,
                 left: body.scrollLeft || 0
@@ -12743,7 +12834,7 @@ function __getCanvasSectionScrollBaseKeyFromBody(body) {
     return null;
 }
 
-// 刷新/关闭前强制 flush 树滚动位置，避免 debounce 尾帧丢失。
+// 刷新/关闭/切页前只 flush 尚未落盘的防抖滚动，避免未滚动的旧视图坐标覆盖其他视图。
 function __flushCanvasSectionScrollStates() {
     try {
         const canvasContent = document.getElementById('canvasContent');
@@ -12752,10 +12843,7 @@ function __flushCanvasSectionScrollStates() {
             try {
                 const baseKey = __getCanvasSectionScrollBaseKeyFromBody(body);
                 if (!baseKey) return;
-                __flushCanvasSectionScrollPersistence(body, {
-                    baseKey,
-                    readFromDom: true
-                });
+                __flushPendingCanvasSectionScroll(body, { baseKey });
             } catch (_) { }
         });
     } catch (_) { }
@@ -13423,7 +13511,8 @@ function makePermanentSectionDraggable(permanentSection) {
             const blockMs = 1000;
             const block = () => {
                 try {
-                    permanentBody.dataset.scrollRestoreBlockUntil = String(Date.now() + blockMs);
+                    const prev = parseInt(permanentBody.dataset.scrollRestoreBlockUntil || '0', 10) || 0;
+                    permanentBody.dataset.scrollRestoreBlockUntil = String(Math.max(Date.now() + blockMs, prev + 1));
                 } catch (_) { }
             };
             permanentBody.addEventListener('wheel', block, { passive: true });
@@ -14922,6 +15011,7 @@ function __unloadMdNodeContentInPlace(node) {
     if (__shouldKeepLazyCardDomLoaded(el)) return false;
     try {
         const innerEditor = el.querySelector && el.querySelector('.md-canvas-editor');
+        if (innerEditor) __flushPendingCanvasSectionScroll(innerEditor);
         const activeInst = (innerEditor && innerEditor.__tiptapInstance) || el.__tiptapInstance;
         if (activeInst && !activeInst.isDestroyed && innerEditor) {
             const md = activeInst.getMarkdown();
@@ -24743,23 +24833,20 @@ function __renderTempNodeImpl(section, options = {}) {
     let hasLiveScrollSnapshot = false;
     if (!isNew && nodeElement) {
         const existingBody = nodeElement.querySelector('.temp-node-body');
-        if (existingBody) {
+        if (!__isCanvasSectionScrollContentUnavailable(existingBody)) {
             savedScrollTop = existingBody.scrollTop || 0;
             savedScrollLeft = existingBody.scrollLeft || 0;
             hasLiveScrollSnapshot = true;
             try {
                 const scrollBaseKey = __getTempSectionScrollBaseKey(section.id);
-                if (scrollBaseKey && typeof __flushCanvasSectionScrollPersistence === 'function') {
-                    __flushCanvasSectionScrollPersistence(existingBody, {
-                        baseKey: scrollBaseKey,
-                        readFromDom: true
-                    });
+                if (scrollBaseKey) {
+                    __flushPendingCanvasSectionScroll(existingBody, { baseKey: scrollBaseKey });
                 }
             } catch (_) { }
             ;
         }
     }
-    // 已有 DOM 的情况下，以实时滚动值为准；仅在首次创建/无现成 body 时回退到持久化值。
+    // 已卸载的旧 body 只有占位内容，和首次创建一样使用持久化位置。
     const persisted = hasLiveScrollSnapshot
         ? null
         : __readPartitionedViewJSON(__getTempSectionScrollKey(section.id), null, 'scroll');
@@ -25915,6 +26002,7 @@ function __renderTempNodeImpl(section, options = {}) {
         if (nodeElement) nodeElement.classList.add('dormant-content');
         treeContainer.style.display = 'none';
         treeContainer.dataset.contentHidden = 'true';
+        treeContainer.dataset.contentUnloaded = 'true';
         CanvasState.unloadedTempSectionTrees.add(section.id);
     } else {
         const shouldSkipTreeBuild = !!(options && options.skipTree) && !nodeElement.classList.contains('canvas-info-lightbox-card');
@@ -28396,6 +28484,7 @@ function scheduleDormancy(section, reason) {
         // 再次检查栏目是否仍然应该休眠
         const element = document.getElementById(sectionId);
         if (element && !section.dormant) {
+            __flushPendingTempSectionScroll(element);
             section.dormant = true;
             // [MOD] 不再隐藏整个元素，而是只隐藏内容，保留外框可见性
             // element.style.display = 'none';
@@ -39761,7 +39850,9 @@ function __unloadPermanentSectionTreeInPlace(sectionEl) {
         (sectionEl.classList && sectionEl.classList.contains('permanent-tree-unloaded'));
     if (alreadyUnloaded) return false;
 
-    try { __flushPermanentSectionViewState(sectionEl); } catch (_) { }
+    try {
+        __flushPendingCanvasSectionScroll(sectionEl.querySelector('.permanent-section-body'));
+    } catch (_) { }
 
     try { tree.replaceChildren(); } catch (_) { tree.innerHTML = ''; }
     try { tree.style.display = 'none'; } catch (_) { }
@@ -41783,6 +41874,8 @@ function runCanvasBlockDormancyUpdate(options = {}) {
 
         if (!inBlock) {
             if (doUnload && element) {
+                // 先提交尚未落盘的本地滚动，再切入 dormant-content（其 CSS 会立即隐藏树并把 scrollTop 夹到 0）
+                try { __flushPendingTempSectionScroll(element); } catch (_) { }
                 try { element.classList.add('dormant-content'); } catch (_) { }
                 // 区块外：强制卸载树 DOM（保持壳体与叠层文字可见）
                 try { __unloadTempSectionTreeInPlace(section.id); } catch (_) { }
@@ -41928,24 +42021,13 @@ function __unloadTempSectionTreeInPlace(sectionId, options = {}) {
         (CanvasState.unloadedTempSectionTrees && CanvasState.unloadedTempSectionTrees.has(sectionId));
     if (alreadyUnloaded) return false;
 
+    // 卸载前先提交尚未落盘的本地滚动；没有待提交滚动时不用旧 DOM 坐标覆盖其他视图。
+    try { __flushPendingTempSectionScroll(element); } catch (_) { }
+
     // 非立即模式：先让内容淡出，再在下一拍真正卸载。
     if (!(options && options.immediate)) {
         __scheduleDeferredLodContentUnload(sectionId);
         return true;
-    }
-
-    // 保存滚动位置，避免卸载 DOM 后 scrollTop 重置丢失
-    const body = element.querySelector('.temp-node-body');
-    if (body && typeof __flushCanvasSectionScrollPersistence === 'function') {
-        const scrollBaseKey = __getTempSectionScrollBaseKey(sectionId);
-        if (scrollBaseKey) {
-            try {
-                __flushCanvasSectionScrollPersistence(body, {
-                    baseKey: scrollBaseKey,
-                    readFromDom: true
-                });
-            } catch (_) { }
-        }
     }
 
     // 卸载 DOM（释放大量节点的布局/样式/事件负担）；后续可通过 renderTempNode / __ensureTempSectionTreeLoadedInPlace 恢复
@@ -42077,6 +42159,14 @@ function __clearCanvasTreeFadeInClasses(scope = null) {
     });
 }
 
+function __restoreTempSectionScrollAfterLoad(element, sectionId) {
+    const persisted = __readPartitionedViewJSON(__getTempSectionScrollKey(sectionId), null);
+    if (!persisted || typeof persisted.top !== 'number') return;
+    const body = element.querySelector('.temp-node-body');
+    if (!body) return;
+    __scheduleCanvasBodyScrollRestore(body, persisted, { target: element });
+}
+
 function __ensureTempSectionTreeLoadedInPlace(section) {
     if (!section || !section.id) return false;
 
@@ -42142,22 +42232,7 @@ function __ensureTempSectionTreeLoadedInPlace(section) {
     try { if (typeof attachDragEvents === 'function') attachDragEvents(treeContainer); } catch (_) { }
     try { if (typeof attachPointerDragEvents === 'function') attachPointerDragEvents(treeContainer); } catch (_) { }
 
-    // 恢复滚动位置，避免懒加载重新渲染后页面重置到顶部
-    const persisted = typeof __readPartitionedViewJSON === 'function' ? __readPartitionedViewJSON(__getTempSectionScrollKey(section.id), null) : null;
-    if (persisted && typeof persisted.top === 'number') {
-        const body = element.querySelector('.temp-node-body');
-        if (body && typeof __scheduleCanvasBodyScrollRestore === 'function') {
-            try {
-                __scheduleCanvasBodyScrollRestore(body, {
-                    top: persisted.top || 0,
-                    left: persisted.left || 0
-                }, {
-                    target: element,
-                    fallbackDelays: [10, 50, 100]
-                });
-            } catch (_) { }
-        }
-    }
+    __restoreTempSectionScrollAfterLoad(element, section.id);
 
     // 小数据加载时保留淡入；大数据/刚退出低细节时避免批量 opacity/transform 动画放大闪烁。
     try {
@@ -42218,13 +42293,23 @@ function refreshTempSectionTreeInPlace(section, options = {}) {
 
     const isUnloaded = (treeContainer.dataset && treeContainer.dataset.contentUnloaded === 'true') ||
         (CanvasState.unloadedTempSectionTrees && CanvasState.unloadedTempSectionTrees.has(section.id));
+    // 区块休眠（dormant-content）和视口单卡低细节（low-detail-active）都会隐藏树内容，
+    // 即使 section.dormant/CanvasState.lowDetailActive 为 false 也不应被远端补丁强行重建空壳。
+    const isVisuallyHiddenShell = !!(
+        element.classList && (
+            element.classList.contains('dormant-content') ||
+            element.classList.contains('low-detail-active')
+        )
+    );
     const shouldKeepUnloaded = !element.classList.contains('canvas-info-lightbox-card') && !!(
         section.dormant ||
         CanvasState.lowDetailActive ||
+        isVisuallyHiddenShell ||
         (isUnloaded && !(options && options.forceBuildTree))
     );
 
     if (shouldKeepUnloaded) {
+        if (!isUnloaded) __flushPendingTempSectionScroll(element);
         try { treeContainer.innerHTML = ''; } catch (_) { }
         try { treeContainer.style.display = 'none'; } catch (_) { }
         try { treeContainer.dataset.contentHidden = 'true'; } catch (_) { }
@@ -42234,15 +42319,24 @@ function refreshTempSectionTreeInPlace(section, options = {}) {
         return true;
     }
 
+    try { __cancelDeferredLodContentUnload(section.id); } catch (_) { }
+
     const existingLoadedCounts = scanExpandedFolderCounts(treeContainer);
-    try { treeContainer.innerHTML = ''; } catch (_) { }
-    try { treeContainer.appendChild(__buildTempSectionTreeFragment(section, treeContainer, { existingLoadedCounts })); } catch (_) { }
+    const fragment = __buildTempSectionTreeFragment(section, treeContainer, { existingLoadedCounts });
+    treeContainer.replaceChildren(fragment);
     try { treeContainer.style.display = ''; } catch (_) { }
     try { treeContainer.style.height = ''; } catch (_) { }
     try { treeContainer.dataset.contentHidden = 'false'; } catch (_) { }
     try { treeContainer.dataset.contentUnloaded = 'false'; } catch (_) { }
     try { if (CanvasState.unloadedTempSectionTrees) CanvasState.unloadedTempSectionTrees.delete(section.id); } catch (_) { }
     try { element.classList.remove('temp-tree-unloaded'); } catch (_) { }
+    try {
+        const skeleton = element.querySelector('.temp-tree-skeleton');
+        if (skeleton) skeleton.remove();
+    } catch (_) { }
+
+    // 栏目补丁也能直接重建空壳，绕过正常的懒加载唤醒流程。
+    if (isUnloaded) __restoreTempSectionScrollAfterLoad(element, section.id);
 
     try { setupTempSectionTreeInteractions(treeContainer, section); } catch (_) { }
     try { if (typeof attachTreeEvents === 'function') attachTreeEvents(treeContainer); } catch (_) { }
@@ -48029,7 +48123,8 @@ function __applyPersistedScrollPayloadToBody(body, payload, options = {}) {
             const guardMs = Number.isFinite(options && options.guardMs)
                 ? Math.max(0, Number(options.guardMs))
                 : 220;
-            body.dataset.scrollPersistBlockUntil = String(Date.now() + guardMs);
+            const prevGuardUntil = parseInt(body.dataset.scrollPersistBlockUntil || '0', 10) || 0;
+            body.dataset.scrollPersistBlockUntil = String(Math.max(prevGuardUntil, Date.now() + guardMs));
         } catch (_) { }
     }
     if (shouldSetTop) body.scrollTop = nextTop;
