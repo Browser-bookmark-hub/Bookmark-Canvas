@@ -12,6 +12,19 @@ const canonicalSrc = fs.readFileSync(path.join(historyRoot, 'tracking/canonical_
 const clientSrc = fs.readFileSync(path.join(historyRoot, 'tracking/time_tracking_client.js'), 'utf8');
 const manageSrc = fs.readFileSync(path.join(historyRoot, 'canvas_info_manage.js'), 'utf8');
 
+function assertIdentity(record, ...ids) {
+  assert.equal('bookmarkIds' in record, false);
+  if (ids.length === 1) {
+    assert.equal(Object.keys(record)[0], 'id');
+    assert.equal(record.id, ids[0]);
+  } else if (ids.length) {
+    assert.equal(Object.keys(record)[0], 'bookmarks');
+    assert.deepEqual(record.bookmarks, ids.map(id => ({ id })));
+  } else {
+    assert.equal('bookmarks' in record, false);
+  }
+}
+
 test('Info & Tracking modal renders origin banner, live sessions, multi-mode rankings, exports, and collapsible unified sections', async () => {
   const dom = new JSDOM('<!doctype html><body><span id="settingsInfoManageText"></span></body>', {
     url: pathToFileURL(path.join(historyRoot, 'history.html')).href,
@@ -257,6 +270,22 @@ test('Info & Tracking modal renders origin banner, live sessions, multi-mode ran
     assert.equal(visitLedgerReads, 1, 'reopening reuses the unchanged visit ledger summary');
     const ledgerExports = maintenanceSectionInit.querySelectorAll('.info-manage-ledger-heading .is-export');
     assert.equal(ledgerExports.length, 2);
+    const getTree = window.chrome.bookmarks.getTree;
+    let scans = 0;
+    window.chrome.bookmarks.getTree = async () => {
+      scans++;
+      const tree = await getTree();
+      tree[0].children.push({ id: '13', url: 'https://github.com/a#readme' });
+      return tree;
+    };
+    window.CanvasProtocolBridge = { readPermanentMainContentFromBcs: async () => ({
+      identityMap: [{ id: '11', syncId: 'syncId_a' }, { id: '13', syncId: 'syncId_b' }, { id: '12', syncId: 'syncId_docs' }]
+    }) };
+    window.CanvasModule.CanvasState = { tempSections: [{ id: 'tmp', items: [
+      { type: 'bookmark', id: 'tempId_a', url: 'https://github.com/a/' },
+      { type: 'bookmark', id: 'tempId_a', url: 'https://github.com/a' }
+    ] }] };
+    storageListeners.forEach(fn => fn({ 'bcs:canvas': {} }, 'local'));
     const snapshot = {
       archiveItems: [['github.com/a', 2, 123, 'github.com', 'Repo']],
       dayBuckets: [[1, [['github.com/a', 1, 456], ['orphan.example', 2, 789]]], [2, [['github.com/a', 3, 999]]]],
@@ -268,6 +297,8 @@ test('Info & Tracking modal renders origin banner, live sessions, multi-mode ran
     const original = structuredClone(snapshot);
     window.SearchIndexDb.getBookmarkVisitStats = async () => snapshot;
     window.SearchIndexDb.readVisitLedgerForExport = async () => ({ meta: { savedAt: 1 }, record: snapshot });
+    const ids = ['syncId_a', 'syncId_b', 'tempId_a'];
+    const bookmarks = ids.map(id => ({ id }));
     async function exportLedger(index, ledger) {
       const before = downloads.length;
       ledgerExports[index].click();
@@ -283,6 +314,7 @@ test('Info & Tracking modal renders origin banner, live sessions, multi-mode ran
       assert.equal(result.sectionMeta.scope.ledger, ledger);
       assert.ok(result.sectionMeta.exportInfo.includes('Each record covers one canonical URL'));
       assert.deepEqual(Object.keys(result.stores), [ledger]);
+      assert.doesNotMatch(downloads.at(-1).content, /bookmarkIds/);
       return result.stores[ledger];
     }
     const db = window.SearchIndexDb;
@@ -306,17 +338,28 @@ test('Info & Tracking modal renders origin banner, live sessions, multi-mode ran
     const visits = await exportLedger(0, 'visitStats');
     assert.ok(downloads.at(-1).content.length < JSON.stringify(JSON.parse(downloads.at(-1).content), null, 2).length);
     assert.deepEqual(visits.recordMeta, snapshot.meta);
+    assertIdentity(visits.records[0], ...ids);
+    assertIdentity(visits.records[3], 'syncId_docs');
     assert.deepEqual(visits.records, [
-      { canonicalUrl: 'github.com/a', knownTarget: true,
+      { bookmarks, canonicalUrl: 'github.com/a', knownTarget: true,
         archive: { visitCount: 2, lastVisitTime: 123, domain: 'github.com', title: 'Repo' },
         recentDays: { 1: [1, 456], 2: [3, 999] }, variants: snapshot.variants[0][1], titleAliases: snapshot.titleAliases[0][1] },
       { canonicalUrl: 'orphan.example', recentDays: { 1: [2, 789] }, missingSinceMs: 1000 },
       { canonicalUrl: 'known.example', knownTarget: true },
-      { canonicalUrl: 'docs.example/b', knownTarget: true }
+      { id: 'syncId_docs', canonicalUrl: 'docs.example/b', knownTarget: true }
     ]);
     assert.deepEqual(snapshot, original);
     const time = await exportLedger(1, 'timeTracking');
-    assert.deepEqual(time.records, await window.SearchIndexDb.getAllTimeTrackingRecords());
+    assertIdentity(time.records[0], ...ids);
+    assert.deepEqual(time.records, [{ bookmarks, ...(await window.SearchIndexDb.getAllTimeTrackingRecords())[0] }]);
+    assert.equal(scans, 1, 'both exports reuse the catalog until it changes');
+    delete window.CanvasProtocolBridge;
+    const unmapped = await exportLedger(1, 'timeTracking');
+    assertIdentity(unmapped.records[0], 'tempId_a');
+    assert.equal(unmapped.records[0].identityStatus, 'partial');
+    window.chrome.bookmarks.getTree = getTree;
+    delete window.CanvasModule.CanvasState;
+    storageListeners.forEach(fn => fn({ 'bcs:canvas': {} }, 'local'));
     downloads.length = 0;
     maintenanceSectionInit.querySelector('summary').click();
     await new Promise(r => setTimeout(r, 20));
@@ -558,10 +601,10 @@ test('Info & Tracking modal renders origin banner, live sessions, multi-mode ran
     assert.match(downloads[2].content, /"Alpha Repo"/);
     const csvLines = downloads[2].content.replace(/^\uFEFF/, '').split('\r\n');
     assert.match(csvLines[0], /^"#","名称"/);
-    assert.match(csvLines[0], /"导出时间"$/);
+    assert.match(csvLines[0], /"导出时间","对象类型","原始ID","关联状态"$/);
     assert.doesNotMatch(downloads[2].content, /阅读说明|来源：Bookmark Canvas/);
     const columnCounts = csvLines.map(line => (line.match(/"(?:[^"]|"")*"(?:,|$)/g) || []).length);
-    assert.ok(columnCounts.every(count => count === 10));
+    assert.ok(columnCounts.every(count => count === 13));
 
     modal.querySelector('[data-range="7"]').click();
     await new Promise(r => setTimeout(r, 20));
@@ -593,6 +636,15 @@ test('Info & Tracking modal renders origin banner, live sessions, multi-mode ran
     resolveSlow({ urlMap: new Map([['github.com/a', { visitCount: 987 }]]) });
     await new Promise(r => setTimeout(r, 10));
     assert.equal(trigger.disabled, false);
+    let resolveLiveRefresh;
+    window.HistoryStatsService.ensureVisitWindow = () => new Promise(resolve => { resolveLiveRefresh = resolve; });
+    const liveTick = tick();
+    await new Promise(r => setTimeout(r, 10));
+    assert.equal(trigger.disabled, false, 'background live refresh keeps export triggers enabled');
+    assert.equal(modal.querySelector('[data-role="live-export-btn"]').disabled, false);
+    resolveLiveRefresh({ urlMap: new Map([['github.com/a', { visitCount: 3 }]]) });
+    await liveTick;
+    window.HistoryStatsService.ensureVisitWindow = originalWindow;
     trigger.click();
     [...modal.querySelectorAll('.info-manage-export-drawer .info-manage-chip-btn')].find(b => b.textContent.includes('JSON · 字段')).click();
     await new Promise(r => setTimeout(r, 20));
@@ -666,7 +718,90 @@ test('Info & Tracking modal renders origin banner, live sessions, multi-mode ran
     toTempBtn.click();
     await new Promise(r => setTimeout(r, 20));
     assert.ok(createdTempCard && createdTempCard.items.length === 2, 'creates temporary card on canvas');
+    assert.equal(createdTempCard.items[0].id, undefined, 'canvas temp card does not inherit external bookmark IDs');
+    assert.equal(createdTempCard.items[0].bookmarks, undefined);
     assert.equal(createdTempCard.items[0].noteColor, 'gray');
+
+    // Ranking & live JSON exports resolve stable bookmark/folder IDs (including English Temporary/ bcs:canvas fallback)
+    window.chrome.bookmarks.getTree = async () => [{
+      id: '0',
+      children: [{
+        id: '10',
+        title: '研发目录',
+        children: [
+          { id: '11', title: 'Alpha Repo', url: 'https://github.com/a' },
+          { id: '12', title: 'Beta Docs', url: 'https://docs.example/b' },
+          { id: '13', title: 'Alpha Copy', url: 'https://github.com/a#readme' }
+        ]
+      }]
+    }];
+    window.CanvasProtocolBridge = { readPermanentMainContentFromBcs: async () => ({
+      identityMap: [
+        { id: '10', syncId: 'syncId_folder_10' },
+        { id: '11', syncId: 'syncId_a' },
+        { id: '12', syncId: 'syncId_docs' },
+        { id: '13', syncId: 'syncId_b' }
+      ]
+    }) };
+    storage['bcs:canvas'] = JSON.stringify({
+      nodes: [{ id: 'temp-sec-en', type: 'file', file: 'Temporary/Special temporary/en-card.json' }]
+    });
+    storage['bcs:section:temp-sec-en'] = JSON.stringify({
+      title: 'English Temp Card',
+      items: [{ type: 'bookmark', id: 'tempId_en_a', title: 'Alpha Temp', url: 'https://github.com/a/' }]
+    });
+    storageListeners.forEach(fn => fn({ 'bcs:canvas': {} }, 'local'));
+    await window.CanvasInfoManage.open();
+    modal.querySelector('[data-role="ranking-export-btn"]').click();
+    [...modal.querySelectorAll('.info-manage-export-drawer .info-manage-chip-btn')].find(b => b.textContent.includes('JSON · 字段')).click();
+    await new Promise(r => setTimeout(r, 20));
+    const rankedWithIds = JSON.parse(downloads.at(-1).content);
+    assert.ok(Object.keys(rankedWithIds).indexOf('sectionMeta') < Object.keys(rankedWithIds).indexOf('items'));
+    assert.match(rankedWithIds.sectionMeta.exportInfo, /bookmarks\[\]\.id/);
+    assertIdentity(rankedWithIds.items[0], 'syncId_a', 'syncId_b', 'tempId_en_a');
+    assertIdentity(rankedWithIds.items[1], 'syncId_docs');
+
+    modal.querySelector('[data-entity="folder"]').click();
+    await new Promise(r => setTimeout(r, 20));
+    modal.querySelector('[data-role="ranking-export-btn"]').click();
+    [...modal.querySelectorAll('.info-manage-export-drawer .info-manage-chip-btn')].find(b => b.textContent.includes('JSON · 字段')).click();
+    await new Promise(r => setTimeout(r, 20));
+    const folderRankedWithIds = JSON.parse(downloads.at(-1).content);
+    const permFolderItem = folderRankedWithIds.items.find(it => it.title === '研发目录');
+    const tempFolderItem = folderRankedWithIds.items.find(it => it.title === 'English Temp Card');
+    assert.equal(permFolderItem.id, 'syncId_folder_10');
+    assert.equal(permFolderItem.objectType, undefined);
+    assert.deepEqual(permFolderItem.children.map(child => child.id), ['syncId_a', 'syncId_docs', 'syncId_b']);
+    assert.equal(tempFolderItem.sourceSectionId, 'temp-sec-en');
+    assert.equal(tempFolderItem.id, 'temp-sec-en');
+    assert.equal(tempFolderItem.objectType, 'section');
+
+    modal.querySelector('[data-entity="domain"]').click();
+    await new Promise(r => setTimeout(r, 20));
+    modal.querySelector('[data-role="ranking-export-btn"]').click();
+    [...modal.querySelectorAll('.info-manage-export-drawer .info-manage-chip-btn')].find(b => b.textContent.includes('JSON · 字段')).click();
+    await new Promise(r => setTimeout(r, 20));
+    const domainRankedWithIds = JSON.parse(downloads.at(-1).content);
+    const ghDomain = domainRankedWithIds.items.find(it => it.title === 'github.com');
+    const docsDomain = domainRankedWithIds.items.find(it => it.title === 'docs.example');
+    assert.equal(ghDomain.id, undefined);
+    assertIdentity(ghDomain.children[0], 'syncId_a', 'syncId_b', 'tempId_en_a');
+    assertIdentity(docsDomain.children[0], 'syncId_docs');
+
+    modal.querySelector('[data-role="live-export-btn"]').click();
+    [...modal.querySelectorAll('.info-manage-export-drawer .info-manage-chip-btn')].find(b => b.textContent.includes('JSON · 字段')).click();
+    await new Promise(r => setTimeout(r, 20));
+    const liveWithIds = JSON.parse(downloads.at(-1).content);
+    assertIdentity(liveWithIds.items[0], 'syncId_a', 'syncId_b', 'tempId_en_a');
+
+    // Restore original fixtures for remaining assertions
+    delete storage['bcs:canvas'];
+    delete storage['bcs:section:temp-sec-en'];
+    delete window.CanvasProtocolBridge;
+    window.chrome.bookmarks.getTree = getTree;
+    storageListeners.forEach(fn => fn({ 'bcs:canvas': {} }, 'local'));
+    modal.querySelector('[data-entity="bookmark"]').click();
+    await new Promise(r => setTimeout(r, 20));
 
     // Settings live inside tracking, and the state help uses a separate dialog.
     await window.CanvasInfoManage.open();
@@ -999,6 +1134,7 @@ test('time tracking ledger export computes recentDays bounds without overflowing
       getBookmarkVisitMeta: async () => ({ savedAt: Date.now() }),
       getAllTimeTrackingRecords: async () => largeRecords
     };
+    window.CanvasProtocolBridge = { readPermanentMainContentFromBcs: async () => ({ tree: { id: '0', children: [] }, identityMap: [] }) };
 
     vm.runInContext(fs.readFileSync(path.join(historyRoot, 'canvas_export_info.js'), 'utf8'), ctx);
     vm.runInContext(manageSrc.replace(/import\('\.\/tracking\/time_tracking_core\.js'\)/g, 'Promise.resolve(window.__trackingCoreMock)'), ctx);
@@ -1017,6 +1153,101 @@ test('time tracking ledger export computes recentDays bounds without overflowing
     const parsed = JSON.parse(downloads[0].content);
     assert.deepEqual(parsed.sectionMeta.ranges.recentDays, { start: 20000, end: 20095, unit: 'local-day-number' });
     assert.equal(parsed.stores.timeTracking.records.length, 1500);
+  } finally {
+    dom.window.close();
+  }
+});
+
+test('batchExportJSON translates permanent syncIds, preserves tempIds, strips internal markers, and deduplicates parent/child', async () => {
+  const ctxMenuSrc = fs.readFileSync(path.join(historyRoot, 'bookmark_tree_context_menu.js'), 'utf8');
+  const start = ctxMenuSrc.indexOf('async function batchExportJSON()');
+  const end = ctxMenuSrc.indexOf('\n// 合并为新文件夹', start);
+  assert.ok(start >= 0 && end > start);
+  const serializeStart = ctxMenuSrc.indexOf('function serializeBookmarkNode(node)');
+  const serializeEnd = ctxMenuSrc.indexOf('\nfunction markClipboardPayloadSource(', serializeStart);
+  assert.ok(serializeStart >= 0 && serializeEnd > serializeStart);
+
+  const dom = new JSDOM('<!doctype html><body></body>', { url: 'https://canvas.test/', runScripts: 'outside-only' });
+  const { window } = dom;
+  try {
+    const ctx = dom.getInternalVMContext();
+    let capturedJson = null;
+    const alerts = [];
+    const permTree = {
+      id: '0',
+      children: [{
+        id: '1',
+        title: 'Bookmarks bar',
+        children: [{
+          id: '10',
+          title: 'Perm Folder',
+          children: [{ id: '11', title: 'Perm Child', url: 'https://example.com/p1' }]
+        }]
+      }]
+    };
+    let identityPayload = {
+      tree: permTree,
+      identityMap: [
+        { id: '10', syncId: 'syncId_20261220_hash_pf01' },
+        { id: '11', syncId: 'syncId_20261220_hash_pc01' }
+      ]
+    };
+    const tempItemsByKey = new Map([
+      ['sec-1::tempId_folder_1', { id: 'tempId_folder_1', type: 'folder', title: 'Temp Folder', url: '', children: [
+        { id: 'tempId_child_1', type: 'bookmark', title: 'Temp Child', url: 'https://example.com/t1', note: 'hi', noteColor: 'blue', tags: [{ color: 'green', text: 'dev' }], children: [] }
+      ] }],
+      ['sec-1::tempId_child_1', { id: 'tempId_child_1', type: 'bookmark', title: 'Temp Child', url: 'https://example.com/t1', note: 'hi', noteColor: 'blue', tags: [{ color: 'green', text: 'dev' }], children: [] }]
+    ]);
+
+    Object.assign(ctx, {
+      currentLang: 'zh_CN',
+      chrome: { bookmarks: {}, downloads: { download: (_opts, cb) => cb && cb(1) }, runtime: {} },
+      Blob: function MockBlob(parts) { capturedJson = parts.join(''); },
+      URL: { createObjectURL: () => 'blob:mock', revokeObjectURL: () => {} },
+      alert: (msg) => alerts.push(msg),
+      formatTimestampForTitle: () => '2026-12-20',
+      getTreeExportDownloadFolder: () => 'exports',
+      __ctxEnsurePermanentMetadataLoaded: async () => {},
+      __ctxNormalizeNote: (n) => String(n || '').trim(),
+      __ctxNormalizeNoteColor: (c) => c || 'orange',
+      // Select BOTH folder AND its child for both permanent and temporary trees
+      getSelectedPermanentNodeIds: () => ['10', '11'],
+      getSelectedTempNodes: () => [
+        { sectionId: 'sec-1', id: 'tempId_folder_1' },
+        { sectionId: 'sec-1', id: 'tempId_child_1' }
+      ],
+      getTempManager: () => ({ findItem: (secId, id) => { const item = tempItemsByKey.get(`${secId}::${id}`); return item ? { item } : null; } })
+    });
+    window.CanvasProtocolBridge = {
+      readPermanentMainContentFromBcs: async (opts) => {
+        assert.equal(opts.requireStoredIdentityMap, true);
+        assert.equal(opts.skipIdentityMapHeal, true);
+        return identityPayload;
+      }
+    };
+
+    vm.runInContext(ctxMenuSrc.slice(serializeStart, serializeEnd), ctx);
+    vm.runInContext(ctxMenuSrc.slice(start, end), ctx);
+
+    await ctx.batchExportJSON();
+    assert.ok(capturedJson, 'batchExportJSON wrote JSON');
+    const parsed = JSON.parse(capturedJson);
+    assert.equal(parsed.items.length, 2, 'deduplicates selected children already inside selected folders');
+    assert.equal(parsed.items[0].id, 'syncId_20261220_hash_pf01');
+    assert.equal(parsed.items[0].__canvasPayloadSource, undefined);
+    assert.equal(parsed.items[0].children[0].id, 'syncId_20261220_hash_pc01');
+    assert.equal(parsed.items[0].children[0].__canvasPayloadSource, undefined);
+    assert.equal(parsed.items[1].id, 'tempId_folder_1');
+    assert.equal(parsed.items[1].children[0].id, 'tempId_child_1');
+    assert.equal(parsed.items[1].children[0].url, 'https://example.com/t1');
+
+    // When identityMap is unavailable, permanent batch export must fail instead of leaking Chrome IDs
+    capturedJson = null;
+    identityPayload = null;
+    alerts.length = 0;
+    await ctx.batchExportJSON();
+    assert.equal(capturedJson, null);
+    assert.match(alerts[0], /同步 ID 暂不可用/);
   } finally {
     dom.window.close();
   }

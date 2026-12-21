@@ -5442,7 +5442,9 @@ function unwrapSearchItemsForTempPayload(items, options = {}) {
         // 3. tag 或 note 存在任何差异的，Key 不同，作为独立变体分别保留导出
         const contentKey = getBookmarkItemContentKey(norm);
         const variantKey = getBookmarkItemTagNoteVariantKey(norm);
-        const fullKey = `${contentKey}::${variantKey}`;
+        const fullKey = options.preserveIds && norm.id
+            ? JSON.stringify([norm.source, String(norm.id)])
+            : `${contentKey}::${variantKey}`;
 
         if (seenContentVariants.has(fullKey)) return;
         seenContentVariants.add(fullKey);
@@ -5796,6 +5798,7 @@ async function collectBookmarkExportTargetContext(targetCountOverride = null, op
             ? targetCountOverride
             : getSearchExportScopeCount();
         const isTargetCount = typeof targetCount === 'number' && targetCount > 0;
+        if (isTargetCount) exportSnapshot.limit = targetCount;
 
         if (isTableView) {
             const currentActiveRows = (canvasSearchTabulatorInstance && typeof canvasSearchTabulatorInstance.getData === 'function')
@@ -5821,6 +5824,9 @@ async function collectBookmarkExportTargetContext(targetCountOverride = null, op
     const tempItems = [];
     const metaSourceMap = new WeakMap();
     const coveredBookmarkKeys = new Set();
+    const preserveIds = !!options?.preserveIds;
+    const coveredKey = (node, fallback) => preserveIds && node.id
+        ? JSON.stringify([node.__canvasPayloadSource || node.source || 'temporary', String(node.id)]) : fallback;
 
     const bindMetaSource = (target, metaEntry) => {
         if (target && metaEntry && typeof target === 'object') {
@@ -5862,7 +5868,7 @@ async function collectBookmarkExportTargetContext(targetCountOverride = null, op
                 } else {
                     const cKey = (typeof getBookmarkItemContentKey === 'function') ? getBookmarkItemContentKey(c) : (c.url || c.id);
                     const vKey = (typeof getBookmarkItemTagNoteVariantKey === 'function') ? getBookmarkItemTagNoteVariantKey(c) : '';
-                    coveredBookmarkKeys.add(`${cKey}::${vKey}`);
+                    coveredBookmarkKeys.add(coveredKey(c, `${cKey}::${vKey}`));
                 }
             }
         };
@@ -5874,7 +5880,7 @@ async function collectBookmarkExportTargetContext(targetCountOverride = null, op
             const norm = entry.rawItem || entry;
             const isDomainGroup = norm.type === 'domain-group' || entry.type === 'domain-group';
             if (isDomainGroup && typeof buildDomainGroupFolderPayload === 'function') {
-                const domainPayload = await buildDomainGroupFolderPayload(entry, isZh);
+                const domainPayload = await buildDomainGroupFolderPayload(entry, isZh, preserveIds);
                 if (domainPayload) {
                     domainPayloadByIndex.set(idx, domainPayload);
                     markCovered(domainPayload.children);
@@ -5895,14 +5901,14 @@ async function collectBookmarkExportTargetContext(targetCountOverride = null, op
             const isDomainGroup = entry.type === 'domain-group' || (entry.rawItem && entry.rawItem.type === 'domain-group');
             if (isDomainGroup) continue;
             const unwrapped = (typeof unwrapSearchItemsForTempPayload === 'function')
-                ? unwrapSearchItemsForTempPayload([entry], { preserveExplicitSelection: true })
+                ? unwrapSearchItemsForTempPayload([entry], { preserveIds, preserveExplicitSelection: true })
                 : [entry];
             for (const u of unwrapped) {
                 if (!u) continue;
                 const cKey = (typeof getBookmarkItemContentKey === 'function') ? getBookmarkItemContentKey(u) : (u.url || u.id);
                 const vKey = (typeof getBookmarkItemTagNoteVariantKey === 'function') ? getBookmarkItemTagNoteVariantKey(u) : '';
                 const fullKey = `${cKey}::${vKey}`;
-                if (coveredBookmarkKeys.has(fullKey)) continue;
+                if (coveredBookmarkKeys.has(coveredKey(u, fullKey))) continue;
                 bindMetaSource(u, entry);
                 tempItems.push(u);
             }
@@ -5911,7 +5917,7 @@ async function collectBookmarkExportTargetContext(targetCountOverride = null, op
         for (const row of visualRows) {
             const raw = row.rawItem || row;
             const payload = (typeof buildDomainGroupFolderPayload === 'function')
-                ? await buildDomainGroupFolderPayload(raw, isZh)
+                ? await buildDomainGroupFolderPayload(raw, isZh, preserveIds)
                 : null;
             if (payload) {
                 bindMetaSource(payload, row);
@@ -5956,7 +5962,7 @@ async function collectBookmarkExportTargetContext(targetCountOverride = null, op
             }
         });
         const unwrapped = (typeof unwrapSearchItemsForTempPayload === 'function')
-            ? unwrapSearchItemsForTempPayload(rawList, { preserveExplicitSelection: (filter === 'folder' || isTableView) })
+            ? unwrapSearchItemsForTempPayload(rawList, { preserveIds, preserveExplicitSelection: (filter === 'folder' || isTableView) })
             : rawList;
         unwrapped.forEach((u) => {
             if (!u) return;
@@ -6482,7 +6488,7 @@ function extractSearchItemMetadataSnapshot(entry, fallbackEntry = null, options 
     };
 }
 
-function getActiveTableExportDataColumns() {
+function getActiveTableExportDataColumns(format = 'md') {
     if (!canvasSearchTabulatorInstance || typeof canvasSearchTabulatorInstance.getColumns !== 'function') return [];
     const isZh = (typeof currentLang !== 'undefined' ? currentLang : 'zh_CN') === 'zh_CN';
     const rawCols = (canvasSearchTabulatorInstance.getColumns() || [])
@@ -6494,6 +6500,7 @@ function getActiveTableExportDataColumns() {
         })
         .filter((c) => c.field && c.field !== 'index' && c.field !== 'actions' && c.field !== 'usageTrend');
     if (!rawCols.length) return [];
+    if (format === 'csv') rawCols.push({ field: 'originalId', title: isZh ? '原始ID' : 'Original ID' });
     return [{ field: 'itemType', title: isZh ? '类型' : 'Type' }, ...rawCols];
 }
 
@@ -6703,7 +6710,7 @@ function formatTableRowCellCsvText(rowData, field, isZh, options = {}) {
 function buildSearchTableCsv(visualRows, isZh, options = {}) {
     const exportSnapshot = options.exportSnapshot || getSearchExportSnapshot();
     const scopeLabel = getSearchExportScopeLabel(exportSnapshot, isZh);
-    const allCols = getActiveTableExportDataColumns();
+    const allCols = getActiveTableExportDataColumns('csv');
     const excluded = getSearchExportTableExcludedColsSet(null, 'csv');
     let baseCols = allCols.filter(c => !excluded.has(c.field));
     if (!baseCols.length) baseCols = allCols;
@@ -6736,13 +6743,23 @@ function buildSearchTableCsv(visualRows, isZh, options = {}) {
         wakeCount: exportSnapshot.wakeCountRange && exportSnapshot.wakeCountLabel,
         activeTime: exportSnapshot.activeTimeRange && exportSnapshot.activeTimeLabel
     };
-    const headerCells = cols.map(c => metricTitles[c.field] || c.title);
+    const dataCols = cols.filter(c => c.field !== 'originalId');
+    const showIds = baseCols.some(c => c.field === 'originalId');
+    const headerCells = dataCols.map(c => metricTitles[c.field] || c.title);
     if (scopeLabel) headerCells.push(isZh ? '搜索范围' : 'Search Scope');
+    if (showIds) headerCells.push(isZh ? '原始ID' : 'Original ID');
     const headerLine = headerCells.map(escapeCsvCellText).join(',');
     const bodyLines = rows.map((row) => {
         const metaSnapshot = needsMeta ? extractSearchItemMetadataSnapshot(row, null, { exportSnapshot, fieldsSet: metaFieldsSet }) : null;
-        const cells = cols.map(c => formatTableRowCellCsvText(row, c.field, isZh, { metaSnapshot, exportSnapshot }));
+        const cells = dataCols.map(c => formatTableRowCellCsvText(row, c.field, isZh, { metaSnapshot, exportSnapshot }));
         if (scopeLabel) cells.push(scopeLabel);
+        if (showIds) {
+            const raw = row.rawItem || row;
+            const refs = (row.type === 'domain-group' || raw.type === 'domain-group') ? [] : raw.targetItems?.length ? raw.targetItems : row.targetItems?.length ? row.targetItems : [raw];
+            const identity = window.CanvasExportInfo.resolveIdentity(refs, options.syncIds || new Map());
+            if (identity.identityStatus) options.onMissingId?.();
+            cells.push(window.CanvasExportInfo.identityText(identity));
+        }
         return cells.map(escapeCsvCellText).join(',');
     });
     return [headerLine, ...bodyLines].join('\r\n');
@@ -6883,36 +6900,58 @@ function buildSearchGridMarkdownList(visualRows, isZh, options = {}) {
     return lines.join('\n');
 }
 
-function attachSearchMetaToJsonPayloadItem(payload, metaEntry, includeSearchMeta, jsonFieldsSet, exportSnapshot = getSearchExportSnapshot()) {
+function attachSearchMetaToJsonPayloadItem(payload, metaEntry, includeSearchMeta, jsonFieldsSet, exportSnapshot = getSearchExportSnapshot(), instance = metaEntry) {
     if (!payload || !includeSearchMeta) return;
     // Nested payloads can contain older export snapshots. They must not bypass
     // this export's field selection or be mistaken for the current ranges.
     const withoutOldMeta = item => {
         if (!item || typeof item !== 'object') return item;
         const { searchMeta, ...copy } = item;
+        if (!jsonFieldsSet?.has('dateAdded')) delete copy.dateAdded;
         if (Array.isArray(copy.children)) copy.children = copy.children.map(withoutOldMeta);
         return copy;
     };
     delete payload.searchMeta;
+    if (!jsonFieldsSet?.has('dateAdded')) delete payload.dateAdded;
     if (Array.isArray(payload.children)) payload.children = payload.children.map(withoutOldMeta);
     if (!metaEntry || !jsonFieldsSet || !jsonFieldsSet.size) return;
-    const snap = extractSearchItemMetadataSnapshot(metaEntry, null, { exportSnapshot, fieldsSet: jsonFieldsSet });
-    if (jsonFieldsSet.has('dateAdded') && snap.dateAdded > 0) {
-        payload.dateAdded = snap.dateAdded;
-    }
+    // Only measurements come from the display row. The row can combine
+    // bookmarks with different paths, creation times and source sections.
+    const snap = extractSearchItemMetadataSnapshot(metaEntry, null, { exportSnapshot,
+        fieldsSet: new Set([...jsonFieldsSet].filter(key => !['locations', 'path', 'dateAdded'].includes(key))) });
     const searchMeta = {};
-    if (jsonFieldsSet.has('locations') && snap.locations.length) {
-        searchMeta.locations = snap.locations;
-    }
+    // The search index attaches the section and named path to its wrapper.
+    // The underlying browser node alone has neither.
+    const location = instance.source && instance.rawItem ? { ...instance, rawItem: undefined } : instance;
     if (jsonFieldsSet.has('locations')) {
-        const locationDetails = extractSearchItemLocationDetails(metaEntry, exportSnapshot);
-        if (locationDetails.length) searchMeta.locationDetails = locationDetails;
+        const details = extractSearchItemLocationDetails(location, exportSnapshot);
+        if (details.length) {
+            searchMeta.locations = [...new Set(details.map(detail => detail.text))];
+            searchMeta.locationDetails = details;
+        }
     }
-    if (jsonFieldsSet.has('path') && snap.path) {
-        searchMeta.path = snap.path;
+    if (jsonFieldsSet.has('path')) {
+        const path = extractSearchItemPathSummary(location);
+        if (path) searchMeta.path = path;
     }
-    if (jsonFieldsSet.has('dateAdded') && snap.dateAddedText) {
-        searchMeta.dateAdded = snap.dateAddedText;
+    if (jsonFieldsSet.has('dateAdded')) {
+        const domain = instance.type === 'domain-group' || instance.rawItem?.type === 'domain-group';
+        const created = typeof getBookmarkItemCreationTime === 'function' ? getBookmarkItemCreationTime(instance) : null;
+        const ownTime = Number((!domain && created?.timestamp) || instance.dateAdded || instance.rawItem?.dateAdded || 0);
+        const fallback = !ownTime && !created?.isDateOnly && typeof getItemOrFolderTimestamp === 'function'
+            ? getItemOrFolderTimestamp(instance) : 0;
+        const timestamp = ownTime || fallback;
+        // Domain rows show the latest addition. A child's date cannot establish its folder's creation.
+        const fromChildren = !domain && fallback > 0 && payload.type === 'folder';
+        if (created?.isDateOnly || fromChildren) delete payload.dateAdded;
+        else if (timestamp > 0) payload.dateAdded = timestamp;
+        const isZh = typeof currentLang === 'undefined' || currentLang === 'zh_CN';
+        let text = (domain && fallback ? '' : created?.text) || instance.dateAddedText;
+        if (!text && timestamp > 0 && !created?.isDateOnly && typeof formatCanvasLastVisitTime === 'function') {
+            text = formatCanvasLastVisitTime(timestamp, { isZh });
+        }
+        if (text && fromChildren) text = (isZh ? '子项最近添加于 ' : 'Latest item added on ') + text;
+        if (text) searchMeta.dateAdded = text;
     }
     if (jsonFieldsSet.has('lastVisitTime') && snap.lastVisitTime > 0) {
         searchMeta.lastVisitTime = snap.lastVisitTime;
@@ -6941,30 +6980,28 @@ async function buildSearchExportJsonProtocol(context) {
     const resolveMetaSource = (item) => (metaSourceMap && item && metaSourceMap.get(item)) || item;
 
     const tempApi = (window.CanvasModule && window.CanvasModule.temp) ? window.CanvasModule.temp : null;
-    const getPermanentTreeRoot = async () => {
-        try {
-            const bridge = window.CanvasProtocolBridge;
-            if (bridge && typeof bridge.readPermanentTreeSnapshotFromBcs === 'function') {
-                const tree = await bridge.readPermanentTreeSnapshotFromBcs({ assumeCleanWhenMissingState: true });
-                if (Array.isArray(tree) && tree[0]) return tree[0];
-            }
-        } catch (_) { }
-        try {
-            if (typeof cachedCurrentTree !== 'undefined' && Array.isArray(cachedCurrentTree)) return cachedCurrentTree[0] || null;
-        } catch (_) { }
-        try {
-            if (typeof window !== 'undefined' && Array.isArray(window.cachedCurrentTree)) return window.cachedCurrentTree[0] || null;
-        } catch (_) { }
-        return null;
-    };
-
-    const needsPermanentLookup = tempItems.some(item => item && item.source === 'permanent');
+    // Domain groups can contain both temporary and permanent bookmarks.
+    const containsPermanent = item => item?.source === 'permanent'
+        || item?.__canvasPayloadSource === 'permanent'
+        || (Array.isArray(item?.children) && item.children.some(containsPermanent));
+    const syncIds = new Map();
+    const missingIdentity = () => new Error(isZh
+        ? '永久书签的同步 ID 暂不可用，请刷新书签树后重试。'
+        : 'Permanent bookmark sync IDs are unavailable. Refresh the bookmark tree and retry.');
     let permanentNodeMap = null;
     let resolvePermanentNodeTags = null;
     let resolvePermanentNodeNotes = null;
 
-    if (needsPermanentLookup) {
-        permanentNodeMap = await buildPermanentNodeMap(await getPermanentTreeRoot());
+    if (tempItems.some(containsPermanent)) {
+        // Read the tree and persisted identities from the same BCS generation.
+        const content = await window.CanvasProtocolBridge?.readPermanentMainContentFromBcs?.({
+            requireStoredIdentityMap: true, skipIdentityMapHeal: true
+        });
+        if (!content?.tree || !Array.isArray(content.identityMap)) throw missingIdentity();
+        for (const entry of content.identityMap) {
+            if (entry?.id != null && entry.syncId) syncIds.set(String(entry.id), String(entry.syncId));
+        }
+        permanentNodeMap = await buildPermanentNodeMap(content.tree);
         try {
             if (window.TagSystem && typeof window.TagSystem.ensurePermTagsLoaded === 'function') {
                 await window.TagSystem.ensurePermTagsLoaded();
@@ -6979,7 +7016,36 @@ async function buildSearchExportJsonProtocol(context) {
         resolvePermanentNodeNotes = (chromeId) => readPermanentNodeNoteMetaCachedForPayload(chromeId);
     }
 
-    const payloadItems = [];
+    // Tags, notes and filters use Chrome IDs. Translate only the final JSON tree.
+    const nestedIds = new Set();
+    const exportNode = (node, permanent = false) => {
+        const { __canvasPayloadSource, sectionId, parentId, ...copy } = node;
+        const fromPermanent = permanent || __canvasPayloadSource === 'permanent' || node.source === 'permanent';
+        if (fromPermanent) {
+            const id = syncIds.get(String(node.id));
+            if (!id) throw missingIdentity();
+            copy.id = id;
+        }
+        if (Array.isArray(node.children)) {
+            copy.children = node.children.map(child => {
+                const result = exportNode(child, fromPermanent);
+                if (result.id) nestedIds.add(result.id);
+                return result;
+            });
+        }
+        return copy;
+    };
+
+    const metrics = includeSearchMeta ? window.CanvasExportInfo.createMetricRegistry() : null;
+    const attachDetails = (payload, item) => {
+        const source = resolveMetaSource(item);
+        const instance = (item.source || item.id) ? item : source;
+        attachSearchMetaToJsonPayloadItem(payload, source, includeSearchMeta, jsonFieldsSet, exportSnapshot, instance);
+        if (!payload.searchMeta || !metrics) return;
+        if (payload.url) metrics.add(payload.searchMeta, window.HistoryStatsService?.normalizeHistoryUrl?.(payload.url), exportSnapshot);
+        else metrics.add(payload.searchMeta, null, exportSnapshot, source);
+    };
+    const results = [];
     for (let i = 0; i < tempItems.length; i += 1) {
         const item = tempItems[i];
         if (!item) continue;
@@ -6989,6 +7055,7 @@ async function buildSearchExportJsonProtocol(context) {
                 ? window.CanvasSearchFilters.prunePayload(item, { ...item, source: item.source || 'temporary' }, filterSnapshot)
                 : item;
             const folderCopy = {
+                ...(item.id && item.source ? { id: String(item.id) } : {}),
                 title: sourceFolder.title,
                 url: '',
                 type: 'folder',
@@ -6999,8 +7066,8 @@ async function buildSearchExportJsonProtocol(context) {
                 folderCopy.note = sourceFolder.note;
                 folderCopy.noteColor = sourceFolder.noteColor || NOTE_COLOR_DEFAULT;
             }
-            attachSearchMetaToJsonPayloadItem(folderCopy, resolveMetaSource(item), includeSearchMeta, jsonFieldsSet, exportSnapshot);
-            payloadItems.push(folderCopy);
+            attachDetails(folderCopy, item);
+            results.push(exportNode(folderCopy, item.source === 'permanent'));
             continue;
         }
 
@@ -7014,9 +7081,8 @@ async function buildSearchExportJsonProtocol(context) {
                 filterSnapshot
             });
             if (built) {
-                delete built.__canvasPayloadSource;
-                attachSearchMetaToJsonPayloadItem(built, resolveMetaSource(item), includeSearchMeta, jsonFieldsSet, exportSnapshot);
-                payloadItems.push(built);
+                attachDetails(built, item);
+                results.push(exportNode(built, true));
                 continue;
             }
         }
@@ -7024,20 +7090,19 @@ async function buildSearchExportJsonProtocol(context) {
         if (item.nodeType === 'folder') {
             let folderPayloads = null;
             if (item.source === 'temporary' && item.sectionId && tempApi && typeof tempApi.extractPayload === 'function') {
-                try { folderPayloads = tempApi.extractPayload(item.sectionId, [item.id]); } catch (_) { }
+                try { folderPayloads = tempApi.extractPayload(item.sectionId, [item.id], { preserveIds: true }); } catch (_) { }
             }
             if (folderPayloads && folderPayloads.length) {
                 folderPayloads.forEach((fp) => {
                     if (window.CanvasSearchFilters) fp = window.CanvasSearchFilters.prunePayload(fp, item, filterSnapshot);
                     if (!fp) return;
-                    fp = { ...fp };
-                    delete fp.__canvasPayloadSource;
-                    attachSearchMetaToJsonPayloadItem(fp, resolveMetaSource(item), includeSearchMeta, jsonFieldsSet, exportSnapshot);
-                    payloadItems.push(fp);
+                    fp = { ...fp, id: String(item.id) };
+                    attachDetails(fp, item);
+                    results.push(exportNode(fp));
                 });
             } else {
                 const fallbackPayload = {
-                    ...(item.source === 'permanent' && item.id ? { id: String(item.id) } : {}),
+                    ...(item.id ? { id: String(item.id) } : {}),
                     title: item.title || (isZh ? '文件夹' : 'Folder'),
                     url: '',
                     type: 'folder',
@@ -7056,14 +7121,13 @@ async function buildSearchExportJsonProtocol(context) {
                         ? fallbackNoteMeta
                         : (item.source === 'permanent' && item.id ? readPermanentNodeNoteMetaCachedForPayload(item.id) : null)
                 );
-                attachSearchMetaToJsonPayloadItem(fallbackPayload, resolveMetaSource(item), includeSearchMeta, jsonFieldsSet, exportSnapshot);
-                payloadItems.push(fallbackPayload);
+                attachDetails(fallbackPayload, item);
+                results.push(exportNode(fallbackPayload, item.source === 'permanent'));
             }
         } else {
             const bmPayload = buildSearchBookmarkPayload(item, isZh);
-            delete bmPayload.__canvasPayloadSource;
-            attachSearchMetaToJsonPayloadItem(bmPayload, resolveMetaSource(item), includeSearchMeta, jsonFieldsSet, exportSnapshot);
-            payloadItems.push(bmPayload);
+            attachDetails(bmPayload, item);
+            results.push(exportNode(bmPayload, item.source === 'permanent'));
         }
 
         if ((i + 1) % TEMP_SECTION_BUILD_YIELD_EVERY === 0) {
@@ -7071,12 +7135,36 @@ async function buildSearchExportJsonProtocol(context) {
         }
     }
 
+    // A folder and one of its descendants may both match. Research requires a
+    // unique ID per section. Keep the tree position and the direct hit's details.
+    const directHits = new Map(results.filter(item => nestedIds.has(item.id)).map(item => [item.id, item]));
+    const seen = new Set();
+    const keepNode = node => {
+        if (node.id) {
+            if (seen.has(node.id)) return false;
+            seen.add(node.id);
+            const hit = directHits.get(node.id);
+            if (hit?.searchMeta) node.searchMeta = hit.searchMeta;
+            if (hit?.dateAdded) node.dateAdded = hit.dateAdded;
+            else if (hit && includeSearchMeta) delete node.dateAdded;
+            if (hit?.tags) node.tags = hit.tags;
+            if (hit?.note) {
+                node.note = hit.note;
+                node.noteColor = hit.noteColor;
+            }
+        }
+        if (node.children?.length) node.children = node.children.filter(keepNode);
+        return true;
+    };
+    const payloadItems = results.filter(item => !nestedIds.has(item.id) && keepNode(item));
+
     const guide = [];
     if (includeSearchMeta) {
         guide.push(window.CanvasExportInfo.source(isZh));
+        if (metrics.shared) guide.push(window.CanvasExportInfo.sharedMetricGuide(isZh));
         guide.push(isZh
-            ? '这是搜索结果快照。items 是导出的书签树；title、type、url、tags、note、noteColor、children 表示节点的名称、类型、网址、标签、备注、备注颜色和子项。顶层 searchMeta（如有）记录搜索词和搜索范围。'
-            : 'This is a search results snapshot. items is the exported bookmark tree; title, type, url, tags, note, noteColor and children describe each item. Top-level searchMeta, when present, records the query and search scope.');
+            ? '这是搜索结果快照。items 是导出的书签树；title、type、url、tags、note、noteColor、children 表示节点的名称、类型、网址、标签、备注、备注颜色和子项。顶层 searchMeta 记录搜索词、搜索范围、筛选条件与导出选择。'
+            : 'This is a search results snapshot. items is the exported bookmark tree; title, type, url, tags, note, noteColor and children describe each item. Top-level searchMeta records the query, search scope, filters and selection.');
         guide.push(isZh ? 'capturedAt 是 UTC 导出时间；exportInfo 是本说明。' : 'capturedAt is the UTC export time; exportInfo is this guide.');
         if (jsonFieldsSet.size) {
             guide.push(isZh ? '节点的 searchMeta（如有）包含所选搜索详情。字段可能因数据不可用而缺省，缺省不代表数值为零。' : 'An item’s searchMeta, when present, contains selected search details. Fields may be omitted when data is unavailable; omission does not mean zero.');
@@ -7085,7 +7173,7 @@ async function buildSearchExportJsonProtocol(context) {
         }
         if (jsonFieldsSet.has('locations')) guide.push(isZh ? 'locations 是位置名称；locationDetails 包含来源、栏目或副本 ID、显示文字及 directoryPinned 置顶状态。' : 'locations contains location names; locationDetails contains the source, section or copy ID, display text and directoryPinned status.');
         if (jsonFieldsSet.has('path')) guide.push(isZh ? 'path 是路径摘要。' : 'path is a path summary.');
-        if (jsonFieldsSet.has('dateAdded')) guide.push(isZh ? '节点的 dateAdded 是创建时间的 Unix 毫秒时间戳；searchMeta.dateAdded 是便于阅读的创建时间文字。' : 'An item’s dateAdded is its creation time as a Unix timestamp in milliseconds; searchMeta.dateAdded is readable creation-time text.');
+        if (jsonFieldsSet.has('dateAdded')) guide.push(isZh ? '节点的 dateAdded 是创建时间的 Unix 毫秒时间戳；searchMeta.dateAdded 是便于阅读的创建时间文字。只有日期时仅保留文字。' : 'An item’s dateAdded is its creation time as a Unix timestamp in milliseconds; searchMeta.dateAdded is readable creation-time text. Date-only values retain just the text.');
         if (jsonFieldsSet.has('lastVisitTime')) guide.push(isZh ? 'lastVisitTime 是最近访问的 Unix 毫秒时间戳，lastVisitTimeText 是显示文字。' : 'lastVisitTime is the latest visit as a Unix timestamp in milliseconds; lastVisitTimeText is its display text.');
         guide.push(...window.CanvasExportInfo.metricGuide(isZh, jsonFieldsSet));
         if (['visitCount', 'wakeCount', 'activeTime', 'lastVisitTime'].some(key => jsonFieldsSet.has(key))) {
@@ -7121,7 +7209,21 @@ async function buildSearchExportJsonProtocol(context) {
         for (const [field, range] of [['visitCount', 'visitCountRange'], ['wakeCount', 'wakeCountRange'], ['activeTime', 'activeTimeRange']]) {
             if (jsonFieldsSet.has(field)) ranges[range] = exportSnapshot[range] || null;
         }
-        const searchMeta = exportSnapshot.scope ? { query: context.query || '', scope: exportSnapshot.scope } : undefined;
+        const filterKeys = ['onlyPinned', 'created', 'visited', 'counted', 'wakes', 'activeTime', 'contentOldest', 'contentNewest', 'sort', 'dir'];
+        const state = filterSnapshot?.state;
+        const filters = state && Object.fromEntries(filterKeys.map(key => [key, state[key]]));
+        if (context.isTableView && state?.tableSorters?.length) {
+            filters.tableSorters = state.tableSorters.map(({ column, dir }) => ({ column, dir }));
+        }
+        const searchMeta = {
+            query: context.query || '',
+            ...(exportSnapshot.scope ? { scope: exportSnapshot.scope } : {}),
+            view: context.isTableView ? 'table' : 'grid',
+            selection: context.isSel ? 'selected' : exportSnapshot.limit ? 'top' : 'all',
+            ...(exportSnapshot.limit ? { limit: exportSnapshot.limit } : {}),
+            objectType: context.filter || 'all',
+            ...(filters ? { filters } : {})
+        };
         protocol = window.CanvasExportInfo.addToProtocol(protocol, { guide: guide.join('\n'), capturedAt: new Date().toISOString(), ranges, searchMeta, scope: exportSnapshot.scope });
     }
     return protocol;
@@ -7400,7 +7502,7 @@ async function handleSearchExportAction(actionType) {
         const needTempItems = actionType === 'create-special'
             || actionType === 'copy-json'
             || actionType === 'export-json';
-        const context = await collectBookmarkExportTargetContext(null, { needTempItems });
+        const context = await collectBookmarkExportTargetContext(null, { needTempItems, preserveIds: actionType.endsWith('-json') });
         if (!context) return;
         context.exportSnapshot ||= getSearchExportSnapshot();
         const exportIncludesStats = actionType !== 'create-special'
@@ -7565,7 +7667,13 @@ async function handleSearchExportAction(actionType) {
         }
 
         if (actionType === 'copy-csv' || actionType === 'export-csv') {
-            const csvText = buildSearchTableCsv(context.visualRows, isZh, { exportSnapshot: context.exportSnapshot });
+            const syncIds = getSearchExportTableExcludedColsSet(null, 'csv').has('originalId')
+                ? null : await window.CanvasExportInfo.readExportIds();
+            let missingId = false;
+            const csvText = buildSearchTableCsv(context.visualRows, isZh, {
+                exportSnapshot: context.exportSnapshot, syncIds, onMissingId: () => { missingId = true; }
+            });
+            if (missingId) showCanvasToastSafe(isZh ? '部分原始 ID 暂不可用。' : 'Some original IDs are unavailable.', 'warning', 3000);
             if (!csvText.trim()) {
                 showCanvasToastSafe(isZh ? '没有可导出的 CSV 内容' : 'No CSV content', 'warning', 1800);
                 return;
@@ -7885,7 +7993,7 @@ function getOrCreateSearchExportConfigPopover() {
                     e.stopPropagation();
                     const field = tableColBtn.getAttribute('data-table-col');
                     const colFormat = currentExportConfigPopoverType === 'csv' ? 'csv' : 'md';
-                    const allCols = getActiveTableExportDataColumns();
+                    const allCols = getActiveTableExportDataColumns(colFormat);
                     const excluded = getSearchExportTableExcludedColsSet(null, colFormat);
                     const includedCount = allCols.filter(c => !excluded.has(c.field)).length;
                     if (!excluded.has(field)) {
@@ -7965,14 +8073,14 @@ function renderSearchExportConfigPopoverBody() {
                         return `<button type="button" data-json-field="${escapeHtml(f.key)}" class="canvas-export-field-pill${on ? ' is-selected' : ''}">${on ? '✓ ' : ''}${escapeHtml(isZh ? f.zh : f.en)}</button>`;
                     }).join('')}
                 </div>
-                <div class="canvas-export-config-hint">${escapeHtml(isZh ? '勾选需要导出的搜索详情。额外字段和说明供分析使用；作为书签 JSON 导入时，会恢复书签树、标签和备注，但不会保留这些额外字段，也不会恢复本机统计账本。' : 'Select the search details to export. Extra fields and explanations are for analysis. Bookmark JSON import restores the bookmark tree, tags and notes, but does not retain these extra fields or restore the local statistics ledger.')}</div>
+                <div class="canvas-export-config-hint">${escapeHtml(isZh ? '勾选需要导出的搜索详情。每份收藏保留自己的路径和创建时间，共享统计只计一次。额外字段和说明供分析使用；作为书签 JSON 导入时，会恢复书签树、标签和备注，但不会保留这些额外字段，也不会恢复本机统计账本。' : 'Select the search details to export. Paths and creation dates belong to each bookmark. Count shared measurements once. Extra fields and explanations are for analysis. Bookmark JSON import restores the bookmark tree, tags and notes, but does not retain these extra fields or restore the local statistics ledger.')}</div>
             ` : `
                 <div class="canvas-export-config-hint">${escapeHtml(isZh ? '仅输出标准画布字段（标题、网址、标签、笔记、目录树），与特殊临时栏目导出的精简 JSON 一致。' : 'Outputs standard Canvas fields only (title, url, tags, note, children).')}</div>
             `}
         `;
     } else if (isTableView && currentExportConfigPopoverType === 'csv') {
         titleText = isZh ? 'CSV 表格 · 导出列选择' : 'CSV Table · Columns';
-        const cols = getActiveTableExportDataColumns();
+        const cols = getActiveTableExportDataColumns('csv');
         const excluded = getSearchExportTableExcludedColsSet(null, 'csv');
         const selectedCount = cols.filter(c => !excluded.has(c.field)).length;
         const csvScopeNote = isZh
@@ -9286,6 +9394,8 @@ function openSearchUsageTrend(item, trigger) {
     const domain = item.type === 'domain-group';
     const lang = getCurrentLangSafe();
     window.CanvasInfoMetrics.openTrends({
+        origin: { entry: 'search', query: searchUiState.query || '', scope: getSearchExportSnapshot().scope },
+        identityRefs: domain ? [] : item.targetItems?.length ? item.targetItems : [item.source ? item : item.rawItem || item],
         title: item.title || item.domain || (folder ? (lang === 'zh_CN' ? '未命名文件夹' : 'Unnamed folder') : item.url),
         url: folder || domain ? '' : item.url,
         lang,
@@ -22946,7 +23056,7 @@ function countTotalBookmarksInPayload(items) {
     return count;
 }
 
-async function buildDomainGroupFolderPayload(item, isZh) {
+async function buildDomainGroupFolderPayload(item, isZh, preserveIds = false) {
     if (!item) return null;
     const norm = item.rawItem || item;
     const domainKey = String(norm.domain || norm.title || item.domain || item.title || '').trim().toLowerCase();
@@ -22992,7 +23102,7 @@ async function buildDomainGroupFolderPayload(item, isZh) {
         if (!normBm) continue;
         const cKey = (typeof getBookmarkItemContentKey === 'function') ? getBookmarkItemContentKey(normBm) : (normBm.url || normBm.id);
         const vKey = (typeof getBookmarkItemTagNoteVariantKey === 'function') ? getBookmarkItemTagNoteVariantKey(normBm) : '';
-        const fullKey = `${cKey}::${vKey}`;
+        const fullKey = preserveIds && normBm.id ? JSON.stringify([normBm.source, String(normBm.id)]) : `${cKey}::${vKey}`;
         if (seenFullKeys.has(fullKey)) continue;
         seenFullKeys.add(fullKey);
         dedupedList.push(normBm);

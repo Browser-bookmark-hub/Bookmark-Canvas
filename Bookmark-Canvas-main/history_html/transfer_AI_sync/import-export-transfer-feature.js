@@ -3159,6 +3159,16 @@ async function importJsonBookmarks(json, importFileName = '', options = {}) {
         throw new Error(isEn ? 'This copy requires its primary permanent file. Import the complete package instead.' : '这个副本文件不含书签树，请连同永久栏目主文件一起导入完整包。');
     }
 
+    if (data && typeof data === 'object' && !Array.isArray(data) && data.type === 'bookmark-canvas-ledger-snapshot') {
+        const reason = isEn
+            ? 'This file is a read-only ledger snapshot and cannot be imported onto the canvas.'
+            : '这是只读统计账本快照，不能导入画布。';
+        if (!(options && options.suppressToast)) {
+            showCanvasToast(reason, 'error');
+        }
+        return { ok: false, count: 0, section: null, reason };
+    }
+
     // Automatically unpack wrapped bookmark API response wrappers / custom envelopes
     const unpackEnvelope = (obj) => {
         if (!obj || typeof obj !== 'object' || Array.isArray(obj)) {

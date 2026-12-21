@@ -203,11 +203,11 @@ test('scoped Markdown and CSV include scope while global output keeps its existi
     const { context, row } = harness;
     context.searchUiState.areaSearchScope = { kind: 'folder-cluster', id: 'folder-pinned', source: 'directory' };
     assert.match(context.buildSearchGridMarkdownList([row], true), /搜索范围: 置顶/);
-    assert.match(context.buildSearchTableCsv([row], false), /Search Scope\r\n.*Pinned$/);
+    assert.match(context.buildSearchTableCsv([row], false), /Search Scope,Original ID\r\n.*Pinned,$/);
     context.searchUiState.areaSearchScope.label = '范围,"甲"\n乙';
     const csv = context.buildSearchTableCsv([row], true);
-    assert.match(csv, /搜索范围\r\n/);
-    assert.match(csv, /"范围,""甲"" 乙"$/);
+    assert.match(csv, /搜索范围,原始ID\r\n/);
+    assert.match(csv, /"范围,""甲"" 乙",$/);
     assert.equal(csv.split('\r\n').length, 2);
     context.searchUiState.areaSearchScope = null;
     context.getActiveFullscreenSearchScopeForFiltering = () => ({ kind: 'temp', id: 'first', label: '栏目一' });
@@ -267,6 +267,15 @@ test('rich JSON adds structured locations and local scope, native JSON and field
     assert.match(rich.sectionMeta.exportInfo, /locationDetails/);
     assert.doesNotMatch(rich.sectionMeta.exportInfo, /wakeCount|visitCount|activeTimeMs|dateAdded|path/);
     context.jsonFields = new Set(['locations', 'path', 'dateAdded', 'lastVisitTime', 'visitCount', 'wakeCount', 'activeTime']);
+    const a = { ...row, id: 'tempId_A' }, b = { ...row, id: 'tempId_B' };
+    const singleMapped = await context.buildSearchExportJsonProtocol({ ...harness.protocolContext(),
+      tempItems: [a], metaSourceMap: new WeakMap([[a, row]]) });
+    assert.equal(singleMapped.items[0].searchMeta.metricRecordIndex, undefined);
+    assert.doesNotMatch(singleMapped.sectionMeta.exportInfo, /metricRecordIndex/);
+    const expanded = await context.buildSearchExportJsonProtocol({ ...harness.protocolContext(),
+      tempItems: [a, b], metaSourceMap: new WeakMap([[a, row], [b, row]]) });
+    assert.deepEqual(Array.from(expanded.items, item => item.searchMeta.metricRecordIndex), [0, 0]);
+    assert.match(expanded.sectionMeta.exportInfo, /metricRecordIndex/);
     const allFields = await context.buildSearchExportJsonProtocol(harness.protocolContext());
     assert.ok(allFields.sectionMeta);
     for (const field of ['locationDetails', 'directoryPinned', 'path', 'dateAdded', 'lastVisitTime', 'visitCount', 'wakeCount', 'activeTimeMs', 'visitCountRange', 'wakeCountRange', 'activeTimeRange']) {
@@ -541,5 +550,96 @@ test('plain and CSV visit exports preserve window zero and leave missing history
       assert.equal(h.context.formatTableRowCellPlainText(row, 'visitCount', true), text);
       assert.equal(h.context.formatTableRowCellCsvText(row, 'visitCount', true), text === '-' ? '' : text);
     }
+  } finally { h.close(); }
+});
+
+test('rich and native JSON use sync IDs, preserve temporary subtrees and keep clipboard copies independent', async () => {
+  const h = createHarness();
+  try {
+    const c = h.context;
+    for (const name of ['buildPermanentNodeMap', 'buildPayloadFromPermanentNode', 'buildSearchBookmarkPayload',
+      'normalizeTagsForPayload', 'normalizeNoteMetaForPayload', 'applyNoteMetaToBookmarkPayload',
+      'readPermanentNodeTagsCachedForPayload', 'readPermanentNodeNoteMetaCachedForPayload']) {
+      vm.runInContext(extract(searchSource, name), c);
+    }
+    for (const name of ['serializeTempItemForClipboard', 'extractTempItemsPayload']) {
+      vm.runInContext(extract(canvasSource, name), c);
+    }
+    const perm = { id: '11', title: 'P', children: [{ id: '12', title: 'P1', url: 'https://p.test/' }] };
+    const temp = { id: 'tempId_F', type: 'folder', title: 'T', children: [
+      { id: 'tempId_B', type: 'bookmark', title: 'T1', url: 'https://t.test/' }
+    ] };
+    Object.assign(c, {
+      normalizeNoteForSearch: () => '', normalizeNoteColorForSearch: () => 'yellow',
+      __normalizeTempItemNoteInput: () => '', findTempItemEntry: () => ({ item: temp })
+    });
+    h.window.CanvasModule.temp = { extractPayload: c.extractTempItemsPayload };
+    const ids = [perm, perm.children[0]].map(({ id }) => ({ id, syncId: 'syncId_' + id }));
+    h.window.CanvasProtocolBridge = {
+      readPermanentMainContentFromBcs: async options => {
+        assert.equal(options.requireStoredIdentityMap, true);
+        assert.equal(options.skipIdentityMapHeal, true);
+        return { tree: { id: '0', children: [perm] }, identityMap: ids };
+      }
+    };
+    const folders = [{ id: '11', source: 'permanent', nodeType: 'folder' },
+      { id: temp.id, sectionId: 'first', source: 'temporary', nodeType: 'folder' }];
+    const group = { type: 'folder', title: 'domain', children: [
+      c.buildSearchBookmarkPayload({ ...perm.children[0], source: 'permanent' }, true),
+      c.buildSearchBookmarkPayload({ ...temp.children[0], source: 'temporary' }, true)
+    ] };
+    const run = tempItems => c.buildSearchExportJsonProtocol({ ...h.protocolContext(), tempItems });
+    for (c.jsonMode of ['rich', 'native']) {
+      const result = await run(folders);
+      const [p, t] = result.items;
+      assert.deepEqual([p.id, p.children[0].id, t.id, t.children[0].id],
+        ['syncId_11', 'syncId_12', 'tempId_F', 'tempId_B']);
+      assert.doesNotMatch(JSON.stringify(result), /__canvasPayloadSource/);
+      const direct = await run([{ ...perm.children[0], source: 'permanent', nodeType: 'bookmark' }]);
+      assert.equal(direct.items[0].id, 'syncId_12');
+      const overlap = await run([
+        { ...perm.children[0], source: 'permanent', nodeType: 'bookmark' },
+        ...folders,
+        { ...temp.children[0], source: 'temporary', nodeType: 'bookmark', sectionId: 'first' }
+      ]);
+      assert.equal(overlap.items.length, 2);
+      assert.deepEqual(Array.from(overlap.items, item => item.children[0].id), ['syncId_12', 'tempId_B']);
+      assert.deepEqual(overlap.items[0].children[0].searchMeta, direct.items[0].searchMeta);
+      const grouped = (await run([group])).items[0];
+      assert.equal(grouped.id, undefined);
+      assert.deepEqual(Array.from(grouped.children, node => node.id), ['syncId_12', 'tempId_B']);
+    }
+    assert.equal(group.children[0].id, '12');
+    c.jsonMode = 'rich';
+    const shared = [perm.children[0], temp.children[0]].map((item, index) => ({ ...item,
+      source: index ? 'temporary' : 'permanent', nodeType: 'bookmark' }));
+    const combined = await c.buildSearchExportJsonProtocol({ ...h.protocolContext(), tempItems: shared,
+      metaSourceMap: new WeakMap(shared.map(item => [item, h.row])) });
+    assert.deepEqual(Array.from(combined.items, item => item.searchMeta.metricRecordIndex), [0, 0]);
+    const copied = c.extractTempItemsPayload('first', [temp.id])[0];
+    assert.equal(copied.id, undefined);
+    assert.equal(copied.children[0].id, undefined);
+    ids.pop();
+    await assert.rejects(run(folders), /同步 ID/);
+  } finally { h.close(); }
+});
+
+test('CSV retains all original IDs on a merged search row and supports hiding the column', () => {
+  const h = createHarness();
+  try {
+    const merged = { ...h.row, targetItems: [
+      { source: 'permanent', id: '22' }, { source: 'temporary', id: 'tempId_demo' }
+    ] };
+    const opts = { syncIds: new Map([['22', 'syncId_demo']]) };
+    const csv = h.context.buildSearchTableCsv([merged], true, opts);
+    assert.match(csv, /syncId_demo \| tempId_demo$/);
+    let missingDomainId = false;
+    const domainCsv = h.context.buildSearchTableCsv([{ ...h.row, type: 'domain-group', rawItem: { title: 'example.com' } }], true, {
+      ...opts, onMissingId: () => { missingDomainId = true; }
+    });
+    assert.equal(missingDomainId, false);
+    assert.match(domainCsv, /,$/);
+    h.context.getSearchExportTableExcludedColsSet = () => new Set(['originalId']);
+    assert.doesNotMatch(h.context.buildSearchTableCsv([merged], true, opts), /原始ID|syncId_demo/);
   } finally { h.close(); }
 });

@@ -16,6 +16,17 @@ function extract(source, name) {
   return source.slice(start, end + 2);
 }
 
+function installProtocolBridge(f) {
+  const context = f.dom.getInternalVMContext();
+  const sourcesStart = canvasSource.indexOf('const SPECIAL_TEMP_SOURCE_SET =');
+  vm.runInContext([
+    canvasSource.slice(sourcesStart, canvasSource.indexOf('\n', sourcesStart)),
+    extract(canvasSource, '__cloneCanvasProtocolJson'),
+    extract(canvasSource, '__normalizePositiveInt'),
+    storageSource
+  ].join('\n'), context);
+}
+
 function fixture() {
   const dom = new JSDOM('<!doctype html><div class="temp-canvas-node canvas-info-lightbox-card" data-section-id="s"><div class="bookmark-tree"><div class="tree-node"><div class="tree-item" data-node-id="folder" data-node-type="folder">Folder</div><div class="tree-children expanded"><div class="tree-node"><div class="tree-item" data-node-id="one" data-node-type="bookmark" data-node-url="https://one.example/">One</div></div></div></div></div></div>', { url: 'https://example.test/', runScripts: 'outside-only', pretendToBeVisual: true });
   const { window } = dom;
@@ -83,7 +94,13 @@ test('information exports include collapsed descendants, hierarchy and statistic
     f.folder.children[0].note = 'Previously orange';
     f.folder.children[0].noteColor = 'orange';
     f.folder.children.push({ id: 'empty', type: 'folder', title: 'Empty', children: [] });
-    f.window.getTempSection = () => ({ items: [f.folder], descriptionMd: 'Original\ndescription' });
+    const original = {
+      id: 's', label: 'A-1', title: 'Research', tempKind: 'special', source: 'search-result',
+      descriptionMd: 'Original\ndescription', lineageScope: 'current', items: [f.folder],
+      sectionMeta: { capturedAt: 'old', scope: { kind: 'rect' }, lineageScope: 'old' }
+    };
+    for (const item of [f.folder, ...f.folder.children]) item.sectionId = original.id;
+    f.window.getTempSection = () => original;
     const overlay = f.window.document.createElement('div');
     overlay.className = 'canvas-info-lightbox-overlay';
     overlay.innerHTML = '<div class="canvas-mermaid-lightbox-header"><button data-action="help"></button><button data-action="zoom-in"></button><button class="btn-close"></button></div>';
@@ -91,7 +108,8 @@ test('information exports include collapsed descendants, hierarchy and statistic
     overlay.appendChild(f.card);
     const downloads = [];
     f.window.downloadSearchExportTextFile = async (content, name) => { downloads.push({ content, name }); return true; };
-    f.window.CanvasProtocolBridge = { buildTempSectionJsonProtocol: section => ({ format: 'bookmark-canvas-section', schemaVersion: 2, sectionType: 'temporary', ...section }) };
+    installProtocolBridge(f);
+    const plain = f.window.CanvasProtocolBridge.buildTempSectionJsonProtocol(original);
     const cleanup = f.window.CanvasInfoMetrics.attach(f.card);
     assert.deepEqual([...overlay.querySelector('.canvas-mermaid-lightbox-header').children].map(el => el.dataset.action || 'close'), ['help', 'zoom-in', 'close']);
     const exportControl = f.card.querySelector('.canvas-info-export');
@@ -110,6 +128,7 @@ test('information exports include collapsed descendants, hierarchy and statistic
     assert.equal(helpDialog.querySelector('h1').textContent, 'JSON 导出说明');
     assert.deepEqual([...helpDialog.querySelectorAll('dt')].map(el => el.textContent), ['访问次数', '唤醒次数', '综合时长']);
     assert.deepEqual([...helpDialog.querySelectorAll('dd')].map(el => el.textContent), Array(3).fill('近30天'));
+    assert.match(helpDialog.textContent, /书签 ID/);
     assert.match(helpDialog.textContent, /导入时不会保留/);
     helpDialog.querySelector('.info-manage-close-btn').click();
     assert.equal(f.window.document.querySelector('.canvas-export-help-dialog'), null);
@@ -122,7 +141,16 @@ test('information exports include collapsed descendants, hierarchy and statistic
     await waitFrame();
     const json = JSON.parse(downloads[0].content);
     assert.equal(json.sectionType, 'temporary');
+    for (const key of ['id', 'label', 'title', 'tempKind', 'source', 'lineageScope']) {
+      assert.equal(json[key], original[key], key);
+      assert.equal(json[key], plain[key], key);
+    }
+    assert.deepEqual(json.sectionMeta.scope, original.sectionMeta.scope);
     assert.ok(Object.keys(json).indexOf('sectionMeta') < Object.keys(json).indexOf('items'), 'sectionMeta precedes items in temp info JSON');
+    assert.notEqual(json.sectionMeta.capturedAt, 'old');
+    assert.equal(original.sectionMeta.capturedAt, 'old');
+    assert.deepEqual([json.items[0], ...json.items[0].children].map(item => [item.id, item.sectionId]),
+      [['folder', 's'], ['one', 's'], ['empty', 's']]);
     assert.equal(json.items[0].children.length, 2);
     assert.equal(json.items[0].note, 'Original note');
     assert.equal(json.items[0].noteColor, 'red');
@@ -148,16 +176,19 @@ test('information exports include collapsed descendants, hierarchy and statistic
     assert.equal(json.items[0].searchMeta.activeTimeMs, undefined);
     assert.equal(json.items[0].searchMeta.wakeCount, undefined);
     assert.equal(json.items[0].children[0].searchMeta.visitCount, 4);
-    assert.match(downloads[1].content, /"2","1","1","1","bookmark"/);
-    assert.match(downloads[1].content, /"3","1","2","1","folder","Empty"/);
+    assert.match(downloads[1].content, /^"1","1","bookmark"/m);
+    assert.match(downloads[1].content, /^"2","1","folder","Empty"/m);
     assert.match(downloads[1].content, /访问次数（近30天）/);
     assert.doesNotMatch(downloads[1].content, /阅读说明|来源：Bookmark Canvas/);
     const csvLines = downloads[1].content.replace(/^\uFEFF/, '').split('\r\n');
-    assert.match(csvLines[0], /^"节点ID","父节点ID"/);
-    assert.match(csvLines[0], /"导出时间"$/);
+    assert.match(csvLines[0], /^"同级顺序","层级"/);
+    assert.doesNotMatch(csvLines[0], /节点ID|父节点ID/);
+    assert.match(csvLines[0], /"导出时间","原始ID"$/);
+    assert.match(csvLines[1], /"folder"$/);
+    assert.match(csvLines[2], /"one"$/);
     assert.doesNotMatch(csvLines[0], /统计时间范围/);
     const columnCounts = csvLines.map(line => (line.match(/"(?:[^"]|"")*"(?:,|$)/g) || []).length);
-    assert.ok(columnCounts.every(count => count === 16));
+    assert.ok(columnCounts.every(count => count === 15));
     cleanup();
     assert.equal(overlay.querySelectorAll('.canvas-info-export-btn').length, 0);
   } finally { f.dom.window.close(); }
@@ -174,17 +205,14 @@ test('permanent-copy information export reads its complete protocol and descript
     overlay.innerHTML = '<div class="canvas-mermaid-lightbox-header"><button class="btn-close"></button></div>';
     f.card.parentElement.appendChild(overlay);
     overlay.appendChild(f.card);
-    const context = f.dom.getInternalVMContext();
-    const sourcesStart = canvasSource.indexOf('const SPECIAL_TEMP_SOURCE_SET =');
-    vm.runInContext([
-      canvasSource.slice(sourcesStart, canvasSource.indexOf('\n', sourcesStart)),
-      extract(canvasSource, '__cloneCanvasProtocolJson'),
-      extract(canvasSource, '__normalizePositiveInt'),
-      storageSource
-    ].join('\n'), context);
-    f.window.CanvasProtocolBridge.readPermanentMainContentFromBcs = async () => ({ identityMap: [
-      { id: 'folder', syncId: 'sync-folder' }, { id: 'one', syncId: 'sync-bookmark' }
-    ] });
+    installProtocolBridge(f);
+    let readOptions = null;
+    f.window.CanvasProtocolBridge.readPermanentMainContentFromBcs = async options => {
+      readOptions = options;
+      return { identityMap: [
+        { id: 'folder', syncId: 'sync-folder' }, { id: 'one', syncId: 'sync-bookmark' }
+      ] };
+    };
     f.window.getCachedCurrentTreeIndex = () => new Map([['folder', f.folder], ['one', f.folder.children[0]]]);
     let target;
     const downloads = [];
@@ -207,6 +235,7 @@ test('permanent-copy information export reads its complete protocol and descript
     f.card.querySelectorAll('.canvas-info-export-btn')[1].click();
     await waitFrame();
     const exported = JSON.parse(downloads[0].content);
+    assert.equal(readOptions?.skipIdentityMapHeal, true, 'permanent info export reads BCS strictly read-only');
     assert.ok(Object.keys(exported).indexOf('sectionMeta') < Object.keys(exported).indexOf('items'), 'sectionMeta precedes items in permanent info JSON');
     assert.equal(target.type, 'permanent-copy');
     assert.equal(target.copyId, 'copy-1');

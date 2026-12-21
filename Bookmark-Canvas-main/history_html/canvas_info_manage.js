@@ -288,14 +288,42 @@
         return accountingMod;
     }
 
+    // One URL can represent several distinct bookmarks. Never choose a
+    // representative ID for a shared statistic or put an array in node.id.
+    async function createExportBookmarkLookup() {
+        const [catalog, syncIds] = await Promise.all([
+            cachedCatalog || loadBookmarkCatalog(), root.CanvasExportInfo.readExportIds()
+        ]);
+        let incomplete = catalog.incomplete;
+        const resolve = refs => {
+            const identity = root.CanvasExportInfo.resolveIdentity(refs, syncIds);
+            if (identity.identityStatus) incomplete = true;
+            return identity;
+        };
+        const forUrl = url => {
+            const first = catalog.byCanonical.get(url);
+            if (!first) return catalog.incomplete ? { identityStatus: 'unavailable' } : {};
+            const identity = resolve(first.otherRefs ? [first, ...first.otherRefs] : [first]);
+            if (catalog.incomplete && !identity.identityStatus) identity.identityStatus = 'partial';
+            return identity;
+        };
+        const forFolder = row => ({ ...resolve([row]), ...(row.sectionId ? { sourceSectionId: row.sectionId } : {}) });
+        const forRow = row => row.kind === 'domain' ? {} : row.kind === 'folder' ? forFolder(row) : forUrl(row.canonicalUrl);
+        return { forUrl, forFolder, forRow, resolve, get incomplete() { return incomplete; } };
+    }
+
+    function warnIncompleteIds() {
+        root.showCanvasToastSafe?.(t('已导出，部分原始 ID 暂不可用。', 'Exported with some original IDs unavailable.'), 'warning', 3200);
+    }
+
     // Transpose the persisted day buckets only for export. Include URLs that
     // occur solely in a recent day or in the reconciliation data.
-    function visitLedgerRecords(snapshot) {
+    function visitLedgerRecords(snapshot, identityForUrl) {
         const records = new Map();
         function recordFor(canonicalUrl) {
             let record = records.get(canonicalUrl);
             if (!record) {
-                record = { canonicalUrl };
+                record = { ...identityForUrl(canonicalUrl), canonicalUrl };
                 records.set(canonicalUrl, record);
             }
             return record;
@@ -386,6 +414,8 @@
             throw new Error(t('账本导出功能不可用。', 'Ledger export is unavailable.'));
         }
         let source;
+        const lookup = await createExportBookmarkLookup();
+        const identityForUrl = lookup.forUrl;
         if (isVisit) {
             source = await db.readVisitLedgerForExport();
             validateVisitLedger(source);
@@ -398,10 +428,10 @@
             ? { visitStats: {
                 meta: source.meta || null,
                 recordMeta: source.record?.meta || null,
-                records: visitLedgerRecords(source.record)
+                records: visitLedgerRecords(source.record, identityForUrl)
             } }
             : { timeTracking: {
-                records: source.records
+                records: source.records.map(row => ({ ...identityForUrl(row.canonicalUrl), ...row }))
             } };
         // Track bounds in one pass; spreading thousands of URLs x days into Math.min overflows V8's stack.
         let minRecentDay = Infinity;
@@ -430,6 +460,7 @@
             capturedAt,
             timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'local',
             dayBasis: 'local-calendar-day',
+            ...(lookup.incomplete ? { identityStatus: 'partial' } : {}),
             ...(isVisit ? {
                 manualResetAt: source.meta?.manualResetAt ?? source.record?.meta?.manualResetAt ?? null,
                 lastSyncTime: source.record?.meta?.lastSyncTime ?? null
@@ -474,7 +505,7 @@
         if (typeof downloader !== 'function') throw new Error(t('下载功能不可用。', 'Download unavailable.'));
         const ok = await downloader(text, filename, 'application/json;charset=utf-8');
         if (ok === false) throw new Error(t('账本导出已取消或失败。', 'Ledger export was cancelled or failed.'));
-        return true;
+        return lookup.incomplete;
     }
 
     function parseCanonical(rawUrl) {
@@ -655,8 +686,9 @@
 
     async function loadBookmarkCatalog() {
         const revision = catalogRevision;
+        let incomplete = false;
         const browser = api();
-        const tree = browser?.bookmarks?.getTree ? await browser.bookmarks.getTree().catch(() => []) : [];
+        const tree = browser?.bookmarks?.getTree ? await browser.bookmarks.getTree().catch(() => { incomplete = true; return []; }) : [];
         const byCanonical = new Map();
         const folders = [];
         const canonicalToFolders = new Map();
@@ -698,6 +730,7 @@
                             });
                         } else {
                             existing.count += 1;
+                            if (item.id) (existing.otherRefs ||= []).push({ id: String(item.id), source: 'permanent' });
                             if (!existing.title && item.title) existing.title = item.title;
                         }
                     }
@@ -755,6 +788,7 @@
                                 });
                             } else {
                                 existing.count += 1;
+                                if (it.id) (existing.otherRefs ||= []).push({ id: String(it.id), source: 'temporary' });
                             }
                         }
                     }
@@ -787,15 +821,15 @@
                     }
                 }
             } else if (browser?.storage?.local?.get) {
-                const rawCanvas = (await browser.storage.local.get('bcs:canvas').catch(() => ({})))['bcs:canvas'];
+                const rawCanvas = (await browser.storage.local.get('bcs:canvas').catch(() => { incomplete = true; return {}; }))['bcs:canvas'];
                 const parsedCanvas = typeof rawCanvas === 'string' ? JSON.parse(rawCanvas) : rawCanvas;
                 const tempNodes = (parsedCanvas?.nodes || []).filter((n) => n?.id && n.type === 'file' && /(^|\/)(Temporary|Temporary Sections|临时栏目)\/.*\.json$/i.test(n.file || ''));
                 if (tempNodes.length) {
                     const keys = tempNodes.map((n) => `bcs:section:${n.id}`);
-                    const shards = await browser.storage.local.get(keys).catch(() => ({}));
+                    const shards = await browser.storage.local.get(keys);
                     for (const n of tempNodes) {
                         const rawShard = shards[`bcs:section:${n.id}`];
-                        if (!rawShard) continue;
+                        if (!rawShard) { incomplete = true; continue; }
                         const shard = typeof rawShard === 'string' ? JSON.parse(rawShard) : rawShard;
                         const secTitle = shard?.title || shard?.label || t('临时栏目', 'Temp section');
                         const leaves = [];
@@ -819,11 +853,11 @@
                     }
                 }
             }
-        } catch (_) { }
+        } catch (_) { incomplete = true; }
 
-        const catalog = { byCanonical, folders, canonicalToFolders };
+        const catalog = { byCanonical, folders, canonicalToFolders, incomplete };
         // A move may arrive while getTree() is in flight. Never cache the old tree.
-        if (revision !== catalogRevision) return catalog;
+        if (revision !== catalogRevision || incomplete) return { ...catalog, incomplete: true };
         cachedCatalog = catalog;
         baseRankingCache = null;
         return cachedCatalog;
@@ -845,8 +879,8 @@
             .forEach(btn => { btn.disabled = !snapshot; });
     }
 
-    async function computeLiveAndRankingData() {
-        setRankingExport(null);
+    async function computeLiveAndRankingData(options = {}) {
+        if (!options.preserveExport) setRankingExport(null);
         return calculateRanking(rankingRenderSeq, { ...rankingState }, overview);
     }
 
@@ -878,6 +912,7 @@
             const tabs = Array.isArray(session.tabs) ? session.tabs : [];
             const primaryTab = tabs.find((tb) => tb.active) || tabs[0] || null;
             liveRows.push({
+                hasTrackingData: true,
                 canonicalUrl: url,
                 title: meta?.title || url,
                 url: meta?.url || `https://${url}`,
@@ -921,23 +956,20 @@
         // Daily buckets are summarized only when the snapshot/range/local day changes.
         const pendingKeys = Object.keys(overview.pending || {});
         const pendingSummaries = new Map();
-        const putSummary = (map, url, record) => {
-            const value = core.summarize(record, bounds, nowTs);
-            if (value.compositeMs > 0 || value.pureActiveMs > 0 || value.wakeCount > 0) map.set(url, value);
-            else map.delete(url);
-        };
+        // A saved or pending record can legitimately sum to zero in this
+        // window. Filter by the primary metric only after aggregation.
         try {
             core.summarize(null, bounds, nowTs);
             const nextKey = JSON.stringify([bounds, core.localDay(nowTs)]);
             if (summaryKey !== nextKey) {
                 savedSummaries = new Map();
-                for (const [url, record] of savedRecords) putSummary(savedSummaries, url, record);
+                for (const [url, record] of savedRecords) savedSummaries.set(url, core.summarize(record, bounds, nowTs));
                 summaryKey = nextKey;
                 baseRankingCache = null;
             }
             for (const url of pendingKeys) {
                 const value = core.summarize(mergedRecord(url), bounds, nowTs);
-                if (value.compositeMs > 0 || value.pureActiveMs > 0 || value.wakeCount > 0) pendingSummaries.set(url, value);
+                pendingSummaries.set(url, value);
             }
         } catch (err) {
             if (err?.message === 'time-window-out-of-range') {
@@ -1000,6 +1032,7 @@
                             domain: resolveDomain(url, meta, vm),
                             copyCount: meta?.count || 0,
                             unbookmarked: !meta,
+                            hasTrackingData: !!tm,
                             compositeMs: tm?.compositeMs || 0,
                             pureActiveMs: tm?.pureActiveMs || 0,
                             wakeCount: tm?.wakeCount || 0,
@@ -1015,6 +1048,7 @@
                     const pm = pendingSummaries.get(url);
                     const row = pm ? {
                         ...baseRow,
+                        hasTrackingData: true,
                         compositeMs: pm.compositeMs,
                         pureActiveMs: pm.pureActiveMs,
                         wakeCount: pm.wakeCount,
@@ -1037,6 +1071,7 @@
                         domain: resolveDomain(url, meta, vm),
                         copyCount: meta?.count || 0,
                         unbookmarked: !meta,
+                        hasTrackingData: true,
                         compositeMs: pm.compositeMs || 0,
                         pureActiveMs: pm.pureActiveMs || 0,
                         wakeCount: pm.wakeCount || 0,
@@ -1051,12 +1086,14 @@
                     const folderList = [];
                     for (const folder of catalog.folders) {
                         const canonicalUrls = folderCanonicalUrlsOf(folder);
+                        let hasTrackingData = false;
                         let compositeMs = 0, pureActiveMs = 0, wakeCount = 0, visitCount = 0, lastActiveTime = 0, lastVisitTime = 0;
                         for (let i = 0; i < canonicalUrls.length; i++) {
                             const cUrl = canonicalUrls[i];
                             const tm = savedSummaries.get(cUrl);
                             const vm = visitMap?.get(cUrl);
                             if (tm) {
+                                hasTrackingData = true;
                                 compositeMs += tm.compositeMs || 0;
                                 pureActiveMs += tm.pureActiveMs || 0;
                                 wakeCount += tm.wakeCount || 0;
@@ -1078,6 +1115,7 @@
                             path: folder.path,
                             bookmarkCount: canonicalUrls.length,
                             leaves: folder.leaves,
+                            hasTrackingData,
                             compositeMs,
                             pureActiveMs,
                             wakeCount,
@@ -1096,7 +1134,6 @@
                     const dPure = (pm.pureActiveMs || 0) - (prev?.pureActiveMs || 0);
                     const dWake = (pm.wakeCount || 0) - (prev?.wakeCount || 0);
                     const nextActive = pm.lastActiveTime || 0;
-                    if (!dComp && !dPure && !dWake && !nextActive) continue;
                     const affected = urlToFolders ? (urlToFolders.get(cUrl) || []) : catalog.folders.reduce((acc, f, idx) => {
                         if (folderCanonicalUrlsOf(f).includes(cUrl)) acc.push(idx);
                         return acc;
@@ -1117,6 +1154,7 @@
                     const delta = folderDeltas.get(i);
                     const row = delta ? {
                         ...baseRow,
+                        hasTrackingData: true,
                         compositeMs: baseRow.compositeMs + delta.dComp,
                         pureActiveMs: baseRow.pureActiveMs + delta.dPure,
                         wakeCount: baseRow.wakeCount + delta.dWake,
@@ -1125,6 +1163,9 @@
                     if (getPrimaryValue(row) > 0) rows.push(row);
                 }
             } else if (rankingState.entity === 'domain') {
+                // A saved record alone says nothing about activity in this window.
+                const inWindow = (time, visits) => time?.compositeMs > 0 || time?.pureActiveMs > 0
+                    || time?.wakeCount > 0 || visits?.visitCount > 0;
                 if (!baseRankingCache.domainMap) {
                     const domainGroups = new Map();
                     const candidateUrls = new Set([...savedSummaries.keys()]);
@@ -1132,8 +1173,10 @@
                         for (const url of visitMap.keys()) candidateUrls.add(url);
                     }
                     for (const url of candidateUrls) {
-                        const meta = catalog.byCanonical.get(url);
                         const vm = visitMap?.get(url);
+                        const tm = savedSummaries.get(url);
+                        if (!inWindow(tm, vm)) continue;
+                        const meta = catalog.byCanonical.get(url);
                         const domain = resolveDomain(url, meta, vm);
                         if (!domain) continue;
                         let grp = domainGroups.get(domain);
@@ -1145,6 +1188,7 @@
                                 url: `https://${domain}`,
                                 path: '',
                                 bookmarkCount: 0,
+                                hasTrackingData: false,
                                 sampleBookmarks: [],
                                 otherUrls: [],
                                 compositeMs: 0,
@@ -1156,7 +1200,7 @@
                             };
                             domainGroups.set(domain, grp);
                         }
-                        const tm = savedSummaries.get(url);
+                        if (tm) grp.hasTrackingData = true;
                         grp.bookmarkCount += 1;
                         if (meta) grp.sampleBookmarks.push(meta);
                         else grp.otherUrls.push(url);
@@ -1172,12 +1216,13 @@
                 const domainDeltas = new Map();
                 const baseDomains = baseRankingCache.domainMap;
                 for (const [url, pm] of pendingSummaries) {
-                    const meta = catalog.byCanonical.get(url);
                     const vm = visitMap?.get(url);
+                    if (!inWindow(pm, vm)) continue;
+                    const meta = catalog.byCanonical.get(url);
                     const domain = resolveDomain(url, meta, vm);
                     if (!domain) continue;
                     const prev = savedSummaries.get(url);
-                    const alreadyInBase = savedSummaries.has(url) || (visitMap instanceof Map && visitMap.has(url));
+                    const alreadyInBase = inWindow(prev, vm);
                     let entry = domainDeltas.get(domain);
                     if (!entry) {
                         entry = { dComp: 0, dPure: 0, dWake: 0, lastActiveTime: 0, extraCount: 0, extraSamples: [], otherUrls: [] };
@@ -1200,6 +1245,7 @@
                         bookmarkCount: baseGrp.bookmarkCount + delta.extraCount,
                         sampleBookmarks: delta.extraSamples.length ? [...baseGrp.sampleBookmarks, ...delta.extraSamples] : baseGrp.sampleBookmarks,
                         otherUrls: delta.otherUrls.length ? [...baseGrp.otherUrls, ...delta.otherUrls] : baseGrp.otherUrls,
+                        hasTrackingData: true,
                         compositeMs: baseGrp.compositeMs + delta.dComp,
                         pureActiveMs: baseGrp.pureActiveMs + delta.dPure,
                         wakeCount: baseGrp.wakeCount + delta.dWake,
@@ -1218,6 +1264,7 @@
                         bookmarkCount: delta.extraCount,
                         sampleBookmarks: delta.extraSamples,
                         otherUrls: delta.otherUrls,
+                        hasTrackingData: true,
                         compositeMs: delta.dComp,
                         pureActiveMs: delta.dPure,
                         wakeCount: delta.dWake,
@@ -1250,7 +1297,7 @@
 
         cachedLiveRows = liveRows;
         cachedRankingRows = rows;
-        setRankingExport({ liveRows, rows, rankingState, bounds, nowTs, visitMap, savedRecords, pending: overview.pending });
+        setRankingExport({ liveRows, rows, rankingState, bounds, nowTs, visitMap });
         return { liveRows, rankingRows: rows, rangeOutOfBoundsNote };
     }
 
@@ -1277,13 +1324,18 @@
         return t('书签', 'Bookmarks');
     }
 
+    function trackingDuration(row, compact = false) {
+        if (!row.hasTrackingData) return '';
+        return row.compositeMs > 0 ? formatDuration(row.compositeMs, compact) : t('0秒', '0s');
+    }
+
     function buildRowMetricSummary(row, rank, period = '') {
         const rankLabel = period
             ? (isZh() ? `#${rank}（${period}）` : `#${rank} (${period})`)
             : `#${rank}`;
         const parts = [rankLabel];
-        if (row.compositeMs > 0) parts.push(`${t('综合时长', 'Composite')}: ${formatDuration(row.compositeMs)}`);
-        if (row.wakeCount > 0) parts.push(`${t('唤醒', 'Wakes')}: ${row.wakeCount}`);
+        if (row.hasTrackingData) parts.push(`${t('综合时长', 'Composite')}: ${trackingDuration(row)}`);
+        if (row.hasTrackingData) parts.push(`${t('唤醒', 'Wakes')}: ${row.wakeCount}`);
         if (row.visitCount > 0) parts.push(`${t('访问', 'Visits')}: ${row.visitCount}`);
         return parts.join(', ');
     }
@@ -1315,9 +1367,7 @@
 
     async function executeExport(kind, format, limitInput) {
         if (!rankingExport) return;
-        const { liveRows, rows: rankingRows, rankingState, bounds, nowTs, visitMap, savedRecords, pending } = rankingExport;
-        const hasTime = row => kind === 'live' || row.kind !== 'bookmark'
-            || savedRecords.has(row.canonicalUrl) || pending?.[row.canonicalUrl];
+        const { liveRows, rows: rankingRows, rankingState, bounds, nowTs, visitMap } = rankingExport;
         const sourceRows = kind === 'live' ? liveRows : rankingRows;
         const hasVisits = row => visitMap && (row.kind === 'folder' || row.kind === 'domain' || visitMap.has(row.canonicalUrl));
         if (!sourceRows.length) {
@@ -1354,22 +1404,27 @@
             ? t('本轮追踪', 'Current sessions')
             : getRangeLabel(rankingState.range);
 
+        const identityLookup = format === 'canvas-temp' ? null : await createExportBookmarkLookup();
         const buildCsv = () => {
             const metricHeader = label => isZh()
                 ? `${label}（${exportPeriod}）`
                 : `${label} (${exportPeriod})`;
             const cols = ['#', t('名称', 'Title'), metricHeader(t('综合时长', 'Composite')), metricHeader(t('综合毫秒', 'CompositeMs')), metricHeader(t('唤醒次数', 'Wakes')), kind === 'live' ? metricHeader(t('活跃率%', 'ActiveRatio%')) : metricHeader(t('访问次数', 'Visits')), t('网址或路径', 'URL_or_Path'), t('范围', 'Scope'), t('排序', 'Sort'), t('导出时间', 'Exported')];
+            cols.push(t('对象类型', 'Object Type'), t('原始ID', 'Original ID'), t('关联状态', 'Identity Status'));
             const csvCell = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
             const lines = [cols.map(csvCell).join(',')];
             rows.forEach((r, idx) => {
+                const identity = identityLookup.forRow(r);
                 lines.push([
                     idx + 1,
                     r.title || '',
-                    hasTime(r) ? formatDuration(r.compositeMs) : '',
-                    hasTime(r) ? Math.round(r.compositeMs || 0) : '',
-                    hasTime(r) ? r.wakeCount || 0 : '',
+                    trackingDuration(r),
+                    r.hasTrackingData ? Math.round(r.compositeMs || 0) : '',
+                    r.hasTrackingData ? r.wakeCount || 0 : '',
                     kind === 'live' ? (r.activeRatio || 0) : (hasVisits(r) ? r.visitCount : ''),
-                    r.url || r.path || r.canonicalUrl || '', scopeDesc, sortDesc, nowStr
+                    r.url || r.path || r.canonicalUrl || '', scopeDesc, sortDesc, nowStr,
+                    r.sectionId && r.kind === 'folder' ? 'section' : r.kind || 'bookmark',
+                    root.CanvasExportInfo.identityText(identity), identity.identityStatus || ''
                 ].map(csvCell).join(','));
             });
             return lines.join('\r\n');
@@ -1381,64 +1436,85 @@
             wakeCountRange: timeBounds, activeTimeRange: timeBounds,
             ...(kind === 'ranking' ? { visitCountRange: timeBounds } : {})
         };
-        const buildBookmarkPayloadItems = () => rows.map((r, idx) => {
-            const noteText = (format === 'json-note' || format === 'canvas-temp') ? buildRowMetricSummary(r, idx + 1, exportPeriod) : '';
-            const structuredMeta = format.startsWith('json-') ? {
-                rank: idx + 1,
-                ...(hasTime(r) ? {
-                    ...(format === 'json-note' ? { compositeMs: Math.round(r.compositeMs || 0) } : {}),
-                    activeTimeMs: Math.round(r.compositeMs || 0),
-                    activeTimeText: formatDuration(r.compositeMs),
-                    pureActiveMs: Math.round(r.pureActiveMs || 0),
-                    wakeCount: r.wakeCount || 0,
-                } : {}),
-                ...(kind === 'live' ? { state: r.state, activeRatio: r.activeRatio || 0, startedAt: r.startedAt }
-                    : (hasVisits(r) ? { visitCount: r.visitCount || 0 } : {})),
-                ...(r.kind === 'folder' || r.kind === 'domain' ? { bookmarkCount: r.bookmarkCount || 0 } : {})
-            } : null;
-            const legacyMeta = format === 'canvas-temp' && noteText && r.kind !== 'folder' && r.kind !== 'domain' ? {
-                rank: idx + 1,
-                compositeMs: Math.round(r.compositeMs || 0),
-                activeTimeMs: Math.round(r.compositeMs || 0),
-                activeTimeText: formatDuration(r.compositeMs),
-                wakeCount: r.wakeCount || 0,
-                visitCount: r.visitCount || 0
-            } : null;
-            const extra = { ...(noteText ? { note: noteText, noteColor: 'gray' } : {}), ...((structuredMeta || legacyMeta) ? { searchMeta: structuredMeta || legacyMeta } : {}) };
-            if (r.kind === 'folder') {
-                return {
-                    type: 'folder',
-                    title: r.title || t('文件夹', 'Folder'),
-                    url: '',
-                    ...extra,
-                    children: (r.leaves || []).map((leaf) => ({
-                        type: 'bookmark',
-                        title: leaf.title || leaf.url || '',
-                        url: leaf.url || ''
-                    }))
-                };
-            }
-            if (r.kind === 'domain') {
-                return {
-                    type: 'folder',
-                    title: r.title,
-                    url: '',
-                    ...extra,
-                    children: (r.sampleBookmarks || []).map((bm) => ({
-                        type: 'bookmark',
-                        title: bm.title || bm.url || '',
-                        url: bm.url || ''
-                    }))
-                };
-            }
-            const item = {
-                type: 'bookmark',
-                title: r.title || r.url || r.canonicalUrl,
-                url: r.url || `https://${r.canonicalUrl}`,
-                ...extra
+        const buildBookmarkPayloadItems = () => {
+            const usedIds = new Set();
+            const takeIdentity = (identity) => {
+                if (!identity || !identity.id) return identity || {};
+                if (usedIds.has(identity.id)) {
+                    const { id, ...rest } = identity;
+                    return { ...rest, sourceItemId: id };
+                }
+                usedIds.add(identity.id);
+                return identity;
             };
-            return item;
-        });
+            return rows.map((r, idx) => {
+                const noteText = (format === 'json-note' || format === 'canvas-temp') ? buildRowMetricSummary(r, idx + 1, exportPeriod) : '';
+                const structuredMeta = format.startsWith('json-') ? {
+                    rank: idx + 1,
+                    ...(r.hasTrackingData ? {
+                        ...(format === 'json-note' ? { compositeMs: Math.round(r.compositeMs || 0) } : {}),
+                        activeTimeMs: Math.round(r.compositeMs || 0),
+                        activeTimeText: trackingDuration(r),
+                        pureActiveMs: Math.round(r.pureActiveMs || 0),
+                        wakeCount: r.wakeCount || 0,
+                    } : {}),
+                    ...(kind === 'live' ? { state: r.state, activeRatio: r.activeRatio || 0, startedAt: r.startedAt }
+                        : (hasVisits(r) ? { visitCount: r.visitCount || 0 } : {})),
+                    ...(r.kind === 'folder' || r.kind === 'domain' ? { bookmarkCount: r.bookmarkCount || 0 } : {})
+                } : null;
+                const legacyMeta = format === 'canvas-temp' && noteText && r.kind !== 'folder' && r.kind !== 'domain' ? {
+                    rank: idx + 1,
+                    compositeMs: Math.round(r.compositeMs || 0),
+                    activeTimeMs: Math.round(r.compositeMs || 0),
+                    activeTimeText: trackingDuration(r),
+                    wakeCount: r.wakeCount || 0,
+                    visitCount: r.visitCount || 0
+                } : null;
+                const extra = { ...(noteText ? { note: noteText, noteColor: 'gray' } : {}), ...((structuredMeta || legacyMeta) ? { searchMeta: structuredMeta || legacyMeta } : {}) };
+                if (r.kind === 'folder') {
+                    // Repeated descendants refer to the first occurrence without duplicating a node ID.
+                    const folderIdentity = identityLookup ? takeIdentity(identityLookup.forFolder(r)) : {};
+                    return {
+                        ...folderIdentity,
+                        ...(folderIdentity.sourceSectionId ? { objectType: 'section' } : {}),
+                        type: 'folder',
+                        title: r.title || t('文件夹', 'Folder'),
+                        url: '',
+                        ...extra,
+                        children: (r.leaves || []).map((leaf) => ({
+                            ...(identityLookup ? takeIdentity(identityLookup.resolve([{ id: leaf.id, source: r.source }])) : {}),
+                            type: 'bookmark',
+                            title: leaf.title || leaf.url || '',
+                            url: leaf.url || ''
+                        }))
+                    };
+                }
+                if (r.kind === 'domain') {
+                    return {
+                        ...(identityLookup ? { objectType: 'domain' } : {}),
+                        type: 'folder',
+                        title: r.title,
+                        url: '',
+                        ...extra,
+                        children: (r.sampleBookmarks || []).map((bm) => ({
+                            ...(identityLookup ? takeIdentity(identityLookup.forUrl(bm.canonicalUrl)) : {}),
+                            type: 'bookmark',
+                            title: bm.title || bm.url || '',
+                            url: bm.url || ''
+                        }))
+                    };
+                }
+                const bookmarkIdentity = identityLookup ? takeIdentity(identityLookup.forUrl(r.canonicalUrl)) : {};
+                const item = {
+                    ...bookmarkIdentity,
+                    type: 'bookmark',
+                    title: r.title || r.url || r.canonicalUrl,
+                    url: r.url || `https://${r.canonicalUrl}`,
+                    ...extra
+                };
+                return item;
+            });
+        };
 
         const stamp = formatExportTimestamp();
         const filePrefix = kind === 'live' ? 'bookmark-canvas-live-tracking' : 'bookmark-canvas-ranking';
@@ -1446,6 +1522,7 @@
         if (format === 'csv') {
             const ok = await downloadFileCompat(`\uFEFF${buildCsv()}`, `${filePrefix}-${stamp}.csv`, 'text/csv;charset=utf-8');
             setStatus(ok === false ? t('导出已取消或失败', 'Export cancelled or failed') : t(`已导出 CSV（${rows.length} 项）`, `Exported CSV (${rows.length} items)`), ok === false);
+            if (ok !== false && identityLookup.incomplete) warnIncompleteIds();
             exportMenuTarget = null;
             renderExportPopover();
             return;
@@ -1470,8 +1547,9 @@
                 if (!metricFields.has('visitCount')) delete metricRanges.visitCountRange;
                 const exportGuide = [
                     sourceLine,
-                    t('items 是导出的书签树；各结果项的 searchMeta 保存统计快照，子书签不一定附带统计。', 'items is the exported bookmark tree; searchMeta holds statistics for each result, while nested bookmarks do not necessarily have statistics.'),
+                    t('items 是导出的书签树；各结果项的 searchMeta 保存统计快照，子书签不一定附带统计。条目的 id 或 bookmarks[].id（如有）对应画布中的书签或文件夹身份；同一网址关联多个书签时列出全部关联，统计值只计一次。', 'items is the exported bookmark tree; searchMeta holds statistics for each result, while nested bookmarks do not necessarily have statistics. An item’s id or bookmarks[].id, when present, identifies the matching bookmark or folder in Canvas; when several bookmarks share a URL, all linked IDs are listed and metrics count once.'),
                     `${t('范围', 'Scope')}: ${scopeDesc} · ${t('排序', 'Sort')}: ${sortDesc}`,
+                    t('无追踪记录时省略时长和唤醒次数。分组中只要有一项有追踪记录，就保留所选期间的合计，包括零。', 'Time and wakes are omitted without tracking records. Groups with any tracked member retain period totals, including zero.'),
                     t('rank 是导出顺序；capturedAt 是 UTC 快照时间；pureActiveMs 是纯活跃时长，单位毫秒。', 'rank is the export order; capturedAt is the UTC snapshot time; pureActiveMs is pure active time in milliseconds.'),
                     ...root.CanvasExportInfo.metricGuide(t(true, false), metricFields, kind === 'live'),
                     kind === 'live'
@@ -1479,14 +1557,16 @@
                         : t('bookmarkCount（如有）是该文件夹或域名组统计的去重网址数。', 'bookmarkCount, when present, is the number of unique URLs counted for the folder or domain.'),
                     t('统计是导出时的本地快照，不会自动更新；导入不会保留额外字段或恢复原统计账本。', 'Statistics are local snapshots that do not update automatically; importing does not retain extra fields or restore the original statistics ledger.')
                 ].join('\n');
+                if (identityLookup.incomplete) protocol.sectionMeta = { ...protocol.sectionMeta, identityStatus: 'partial' };
                 protocol = root.CanvasExportInfo.addToProtocol(protocol, { guide: exportGuide, capturedAt, ranges: metricRanges,
-                    scope: kind === 'live' ? { kind: 'current-session' } : {
+                    scope: kind === 'live' ? { kind: 'current-session', selection: limitInput === 'all' ? 'all' : 'top', limit: maxCount } : {
                         kind: 'ranking', entity: rankingState.entity, metric: rankingState.metric,
-                        query: rankingState.query, limit: maxCount
+                        query: rankingState.query, selection: limitInput === 'all' ? 'all' : 'top', limit: maxCount
                     } });
             }
             const ok = await downloadFileCompat(JSON.stringify(protocol, null, 2), `${filePrefix}-${stamp}.json`, 'application/json;charset=utf-8');
             setStatus(ok === false ? t('导出已取消或失败', 'Export cancelled or failed') : t(`已导出 JSON（可直接拖入画布，共 ${rows.length} 项）`, `Exported JSON (${rows.length} items, draggable onto canvas)`), ok === false);
+            if (ok !== false && identityLookup.incomplete) warnIncompleteIds();
             exportMenuTarget = null;
             renderExportPopover();
             return;
@@ -1694,7 +1774,7 @@
 
     async function renderRankingSection(panel, options = {}) {
         const seq = ++rankingRenderSeq;
-        const { liveRows, rankingRows, rangeOutOfBoundsNote } = await computeLiveAndRankingData();
+        const { liveRows, rankingRows, rangeOutOfBoundsNote } = await computeLiveAndRankingData({ preserveExport: options.liveOnly === true });
         if (seq !== rankingRenderSeq || !panel.isConnected) return;
         if (options.liveOnly) {
             const kpiHost = panel.querySelector('[data-role="kpi-strip"]');
@@ -1960,7 +2040,9 @@
             const item = live ? parent.closest('.info-manage-live-row') : parent;
             const list = item.parentElement;
             root.CanvasInfoMetrics.openTrends({
+                origin: { entry: live ? 'current-session' : 'ranking', sectionId: row.sectionId || undefined },
                 title: row.title,
+                getIdentity: async () => (await createExportBookmarkLookup()).forRow(row),
                 getReturnTarget() {
                     // Rankings can refresh while the dialog is open. Follow the item, not its rank.
                     if (item.isConnected || live) return item;
@@ -2124,10 +2206,10 @@
                     ? `${row.visitCount}${isZh() ? '次' : ''}`
                     : formatDuration(row.compositeMs, true);
             const subParts = [];
-            if (rankingState.metric !== 'wakes' && row.wakeCount > 0) subParts.push(`${t('唤醒', 'W')} ${row.wakeCount}`);
+            if (rankingState.metric !== 'wakes' && row.hasTrackingData) subParts.push(`${t('唤醒', 'W')} ${row.wakeCount}`);
             if (rankingState.metric !== 'visits' && row.visitCount > 0) subParts.push(`${t('访问', 'V')} ${row.visitCount}`);
-            if ((rankingState.metric === 'wakes' || rankingState.metric === 'visits') && row.compositeMs > 0) {
-                subParts.push(formatDuration(row.compositeMs, true));
+            if ((rankingState.metric === 'wakes' || rankingState.metric === 'visits') && row.hasTrackingData) {
+                subParts.push(trackingDuration(row, true));
             }
             const barPct = Math.max(3, Math.min(100, Math.round((primaryOf(row) / maxVal) * 100)));
             return { primaryText, subText: subParts.join(' · '), barPct };
@@ -2402,6 +2484,7 @@
                     t('访问统计与时间追踪两本账相互独立，分别校准或清理，互不影响。', 'Visit stats and time tracking are independent ledgers; recalibrating or clearing one does not affect the other.'),
                     t('任何按钮均不会删除浏览器书签或原生历史记录；删除书签后重新添加同一网址可继续原时间累计。', 'None of these controls delete bookmarks or browser history; re-adding a deleted URL resumes its saved time totals.'),
                     t('所有统计仅保存在本机 IndexedDB 中，不进入画布备份包或 GitHub 同步。', 'All totals stay in local IndexedDB and are excluded from canvas backups and GitHub sync.'),
+                    t('分享前请检查文件。账本可能包含历史网址及其变体、标题、逐日活动和原始书签 ID。', 'Review before sharing. Ledgers may include historical URLs and their variants, titles, daily activity and original bookmark IDs.'),
                     t('导出账本是只读快照，仅用于审计和分析，不会自动写回或跨浏览器合并。', 'Ledger exports are read-only snapshots for audit and analysis. They are never written back or merged across browsers automatically.'),
                     t('数据量为已保存数据行的 UTF-8 JSON 字节数估算，不包含结构和元数据开销，不代表磁盘占用或可释放空间；访问账本不包含浏览器原生历史。', 'Sizes estimate UTF-8 JSON bytes of saved data rows, excluding structure and metadata. They are not disk usage or reclaimable space; visit data excludes browser history.'),
                     t('访问数据量仅包括访问次数和逐日统计；辅助数据包括用于书签核对的网址名单、网址变体和待清理标记，即使访问记录为零也可能保留或重建。', 'Visit data includes counts and daily statistics. Auxiliary data includes bookmark reference URLs, URL variants, and cleanup markers; it may remain or be rebuilt even when there are no visits.')
@@ -2420,8 +2503,8 @@
             const exportBtn = button('', parent, async () => {
                 exportBtn.disabled = true;
                 try {
-                    await exportLedgerSnapshot(kind);
-                    root.showCanvasToastSafe?.(t('只读账本快照已导出。', 'Read-only ledger snapshot exported.'), 'success', 2400);
+                    if (await exportLedgerSnapshot(kind)) warnIncompleteIds();
+                    else root.showCanvasToastSafe?.(t('只读账本快照已导出。', 'Read-only ledger snapshot exported.'), 'success', 2400);
                 } catch (error) {
                     root.showCanvasToastSafe?.(error?.message || t('账本导出失败。', 'Ledger export failed.'), 'warning', 3000);
                 } finally { exportBtn.disabled = false; }

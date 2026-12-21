@@ -39,15 +39,24 @@ export async function readBookmarkDays(url, loadFolder, signal) {
         if (folder) return { rows: [], count: 0 };
         throw new Error('Invalid bookmark URL');
     }
-    let partialVisits = false;
-    const onPartial = () => { partialVisits = true; };
-    const [visits, tracking] = await Promise.allSettled([
-        folder ? service.getFolderVisitDays(leaves, undefined, signal, onPartial)
-            : service.getSingleUrlVisitDays(url, undefined, signal, onPartial),
-        window.TimeTrackingClient.readDays([...urls], signal)
-    ]);
+    const availability = { visits: 'complete', tracking: 'complete' };
+    const onPartial = () => { availability.visits = 'partial'; };
+    async function readVisits() {
+        const days = await (folder ? service.getFolderVisitDays(leaves, undefined, signal, onPartial)
+            : service.getSingleUrlVisitDays(url, undefined, signal, onPartial));
+        if (typeof days?.get !== 'function') throw new Error('Visit history unavailable');
+        return days;
+    }
+    async function readTracking() {
+        const result = await window.TimeTrackingClient.readDays([...urls], signal);
+        if (!Array.isArray(result?.records)) throw new Error('Tracking unavailable');
+        return result;
+    }
+    const [visits, tracking] = await Promise.allSettled([readVisits(), readTracking()]);
     signal?.throwIfAborted();
+    if (visits.status === 'rejected') availability.visits = 'unavailable';
+    if (tracking.status === 'rejected') availability.tracking = 'unavailable';
     if (visits.status === 'rejected' && tracking.status === 'rejected') throw visits.reason;
     const rows = bookmarkDays(localDay(tracking.value?.now ?? Date.now()), visits.value, tracking.value, urls);
-    return { rows, count: urls.size, partialVisits };
+    return { rows, count: urls.size, availability, partialVisits: availability.visits !== 'complete' };
 }

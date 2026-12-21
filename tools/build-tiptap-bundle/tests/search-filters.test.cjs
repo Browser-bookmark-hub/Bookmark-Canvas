@@ -1387,14 +1387,29 @@ test('unwrapping and exporting temporary and permanent folders prunes excluded c
     h.api.state().created = { preset: 'custom', start: '2026-12-05', end: '2026-12-05' };
     h.api.begin('', 'filter');
     const filterSnapshot = h.api.snapshot();
+    const same = ['a', 'b'].map(id => ({ source: 'temporary', id, title: 'Same', url: 'https://same.test/' }));
+    const merged = [{ type: 'bookmark-group', targetItems: same }];
+    assert.equal(h.context.unwrapSearchItemsForTempPayload(merged).length, 1);
+    const expanded = h.context.unwrapSearchItemsForTempPayload(merged, { preserveIds: true });
+    assert.deepEqual(Array.from(expanded, item => item.id), ['a', 'b']);
     const unwrapped = h.context.unwrapSearchItemsForTempPayload([tempTableRow, permTableRow], { preserveExplicitSelection: true });
     assert.equal(unwrapped.length, 2);
 
+    h.window.CanvasProtocolBridge = {
+      readPermanentMainContentFromBcs: async () => ({
+        tree: h.context.cachedCurrentTree[0],
+        identityMap: ['perm-folder-1', 'p-keep', 'p-drop'].map(id => ({ id, syncId: 'syncId_' + id }))
+      })
+    };
     const exported = await h.context.buildSearchExportJsonProtocol({ isZh: true, tempItems: unwrapped, metaSourceMap: new WeakMap(), title: 'Export', filterSnapshot });
     const exportedItems = exported.items || exported.bookmarks || [];
     assert.equal(exportedItems.length, 2);
     assert.equal(exportedItems[0].type, 'folder');
     assert.deepEqual(Array.from(exportedItems[0].children, c => c.title), ['Keep Temp']);
+    assert.equal(exportedItems[0].id, 'temp-folder-1');
+    assert.equal(exportedItems[0].children[0].id, 't-keep');
+    assert.equal(exportedItems[1].id, 'syncId_perm-folder-1');
+    assert.equal(exportedItems[1].children[0].id, 'syncId_p-keep');
     assert.equal(exportedItems[1].type, 'folder');
     assert.deepEqual(Array.from(exportedItems[1].children, c => c.title), ['Keep Perm']);
 

@@ -6429,13 +6429,15 @@ function findTempItemEntry(sectionId, itemId) {
     return null;
 }
 
-function serializeTempItemForClipboard(item) {
+function serializeTempItemForClipboard(item, preserveIds = false) {
     if (!item) return null;
     const out = {
         title: item.title,
         url: item.url || '',
         type: item.type
     };
+    // JSON search exports reference existing nodes. Clipboard copies get new IDs on insertion.
+    if (preserveIds && item.id) out.id = String(item.id);
     const note = __normalizeTempItemNoteInput(item.note);
     if (note) {
         out.note = note;
@@ -6444,7 +6446,7 @@ function serializeTempItemForClipboard(item) {
     if (Array.isArray(item.tags) && item.tags.length) {
         out.tags = item.tags.map((t) => (t && typeof t === 'object') ? { color: t.color, text: t.text } : null).filter(Boolean);
     }
-    out.children = (item.children || []).map(child => serializeTempItemForClipboard(child));
+    out.children = (item.children || []).map(child => serializeTempItemForClipboard(child, preserveIds));
     return out;
 }
 
@@ -7308,13 +7310,13 @@ function ensureTempSectionRendered(sectionId) {
     patchTempSectionShellInPlace(section, { updateDescription: false });
 }
 
-function extractTempItemsPayload(sectionId, itemIds) {
+function extractTempItemsPayload(sectionId, itemIds, options = {}) {
     const ids = Array.isArray(itemIds) ? itemIds : [itemIds];
     const payload = [];
     ids.forEach(id => {
         const entry = findTempItemEntry(sectionId, id);
         if (entry) {
-            payload.push(serializeTempItemForClipboard(entry.item));
+            payload.push(serializeTempItemForClipboard(entry.item, options?.preserveIds === true));
         }
     });
     return payload;

@@ -868,6 +868,10 @@
             return { temporary, nodes: nodes || savedTreeIndex || new Map() };
         }
 
+        const overviewOrigin = () => card.classList.contains('temp-canvas-node')
+            ? { entry: 'information-overview', source: 'temporary', sectionId: card.dataset.sectionId || card.id }
+            : { entry: 'information-overview', source: 'permanent', copyId: card.dataset.permanentSectionCopyId || null };
+
         // Read the underlying section, not the rendered rows: collapsed or lazy
         // branches are not necessarily present in the information-view DOM.
         async function exportOverview(format) {
@@ -876,25 +880,33 @@
             }
             const { index: exportIndex, capturedAt, labels: rangeLabels, ranges: metricRanges } = metricsSnapshot;
             const temporary = card.classList.contains('temp-canvas-node');
-            let items, title, description = '';
+            let items, protocol, title, description;
             const chromeIds = new Map();
             if (temporary) {
                 const sectionId = card.dataset.sectionId || card.id;
                 const section = typeof getTempSection === 'function' ? getTempSection(sectionId) : null;
                 if (!section) throw new Error(isEn ? 'Section not found.' : '未找到当前栏目。');
-                items = structuredClone(section.items || []);
-                title = section.title || section.label || labels.tree;
-                description = section.descriptionMd || '';
+                // Start with the same section as the context-menu JSON export.
+                // Keep runtime layout/state out of the download even without the bridge.
+                if (format === 'json') {
+                    protocol = root.CanvasProtocolBridge?.buildTempSectionJsonProtocol?.(section) || {
+                        format: 'bookmark-canvas-section', schemaVersion: 2, sectionType: 'temporary',
+                        id: section.id || sectionId, label: section.label, title: section.title || section.label || labels.tree,
+                        tempKind: section.tempKind, source: section.source, descriptionMd: section.descriptionMd || '',
+                        isSnapshot: section.isSnapshot, lineageScope: section.lineageScope, sectionMeta: section.sectionMeta
+                    };
+                }
+                items = protocol?.items || section.items || [];
             } else {
                 if (typeof __buildPermanentObjectJsonPayload !== 'function' || typeof __parseMarkdownAuto !== 'function') {
                     throw new Error(isEn ? 'Bookmark export is unavailable.' : '书签导出功能不可用。');
                 }
                 const copyId = card.dataset.permanentSectionCopyId || '';
-                const payload = await __buildPermanentObjectJsonPayload({ type: copyId ? 'permanent-copy' : 'permanent', copyId });
+                const content = await root.CanvasProtocolBridge?.readPermanentMainContentFromBcs?.({ requireStoredIdentityMap: true, skipIdentityMapHeal: true });
+                const payload = await __buildPermanentObjectJsonPayload({ type: copyId ? 'permanent-copy' : 'permanent', copyId }, content);
                 items = __parseMarkdownAuto(JSON.stringify(payload));
                 title = card.querySelector('.permanent-section-title')?.textContent?.trim() || labels.tree;
                 description = payload.descriptionMd || '';
-                const content = await root.CanvasProtocolBridge?.readPermanentMainContentFromBcs?.();
                 for (const entry of content?.identityMap || []) {
                     if (entry.syncId && entry.id) chromeIds.set(String(entry.syncId), String(entry.id));
                 }
@@ -905,53 +917,74 @@
                 ? 'Structure: items is the bookmark tree. Each item has a title, type and optional URL, tags, note and children; searchMeta contains that item’s statistics.'
                 : '结构：items 是书签树。每个节点的 title、type、url、tags、note、children 分别是名称、类型、网址、标签、备注和子项；searchMeta 是该节点的统计。';
             const sourceLine = root.CanvasExportInfo.source(!isEn);
-            const csvRows = [];
-            let nextId = 0;
-            const visit = (list, parentId, path, depth) => list.map((item, index) => {
-                const id = String(++nextId);
-                const name = String(item.title || item.name || item.url || '');
-                const folder = !item.url && item.type !== 'bookmark';
-                const itemId = String(item.id || '');
-                const raw = indexes.nodes.get(temporary ? itemId : chromeIds.get(itemId) || itemId) || item;
-                const stats = service.getBookmarkStatsFromIndex(raw, exportIndex);
-                const created = typeof getBookmarkItemCreationTime === 'function'
-                    ? getBookmarkItemCreationTime({ id: raw.id, source: temporary ? 'temporary' : 'permanent', rawItem: raw }) : null;
-                const snapshot = {
-                    dateAdded: Number(created?.timestamp || raw.dateAdded) || 0,
-                    lastVisitTime: Number(stats?.lastVisitTime) || 0,
-                    visitCount: Number(stats?.visitCount) || 0,
-                    wakeCount: stats?.hasTrackingData === false ? undefined : stats?.wakeCount,
-                    activeTimeMs: stats?.hasTrackingData === false ? undefined : stats?.activeTimeMs
-                };
-                const itemPath = [...path, name];
-                csvRows.push([id, parentId, index + 1, depth, folder ? 'folder' : 'bookmark', name, item.url || '', itemPath.join(' / '), item.note || '', JSON.stringify(item.tags || []), snapshot.dateAdded ? new Date(snapshot.dateAdded).toISOString() : '', snapshot.lastVisitTime ? new Date(snapshot.lastVisitTime).toISOString() : '', snapshot.visitCount, snapshot.wakeCount, snapshot.activeTimeMs, capturedAt]);
-                const existingMeta = { ...item.searchMeta };
-                ['dateAdded', 'visitCountRange', 'wakeCountRange', 'activeTimeRange', 'ranges', 'capturedAt'].forEach(key => delete existingMeta[key]);
-                const { dateAdded, ...statistics } = snapshot;
-                const createdText = String(created?.text || '').trim();
-                return { ...item, ...(dateAdded ? { dateAdded } : {}), searchMeta: {
-                    ...existingMeta, ...statistics,
-                    ...(createdText ? { dateAdded: createdText } : {})
-                }, children: folder ? visit(item.children || [], id, itemPath, depth + 1) : [] };
-            });
-            const capturedItems = visit(items, '', [], 0);
-            const section = { title, tempKind: 'regular', source: 'information-overview', isSnapshot: true, descriptionMd: description, items: capturedItems };
-            const protocol = root.CanvasProtocolBridge?.buildTempSectionJsonProtocol?.(section);
+            const metrics = format === 'json' ? root.CanvasExportInfo.createMetricRegistry() : null;
+            const csvRows = format === 'csv' ? [] : null;
+            const visit = (list, path, depth) => {
+                const output = csvRows ? null : [];
+                list.forEach((item, index) => {
+                    const name = String(item.title || item.name || item.url || '');
+                    const folder = !item.url && item.type !== 'bookmark';
+                    const itemId = String(item.id || '');
+                    const raw = indexes.nodes.get(temporary ? itemId : chromeIds.get(itemId) || itemId) || item;
+                    const canonical = metrics && !folder ? service.normalizeHistoryUrl?.(raw.url || item.url) : undefined;
+                    const stats = service.getBookmarkStatsFromIndex(raw, exportIndex, canonical);
+                    const created = typeof getBookmarkItemCreationTime === 'function'
+                        ? getBookmarkItemCreationTime({ id: raw.id, source: temporary ? 'temporary' : 'permanent', rawItem: raw }) : null;
+                    const snapshot = {
+                        dateAdded: created?.isDateOnly ? 0 : Number(created?.timestamp || raw.dateAdded) || 0,
+                        lastVisitTime: Number(stats?.lastVisitTime) || 0,
+                        visitCount: Number(stats?.visitCount) || 0,
+                        wakeCount: stats?.hasTrackingData === false ? undefined : stats?.wakeCount,
+                        activeTimeMs: stats?.hasTrackingData === false ? undefined : stats?.activeTimeMs
+                    };
+                    const createdText = String(created?.text || '').trim();
+                    if (csvRows) {
+                        const itemPath = [...path, name];
+                        csvRows.push([index + 1, depth, folder ? 'folder' : 'bookmark', name, item.url || '', itemPath.join(' / '),
+                            item.note || '', JSON.stringify(item.tags || []), snapshot.dateAdded ? new Date(snapshot.dateAdded).toISOString() : createdText,
+                            snapshot.lastVisitTime ? new Date(snapshot.lastVisitTime).toISOString() : '', snapshot.visitCount,
+                            snapshot.wakeCount, snapshot.activeTimeMs, capturedAt, itemId]);
+                        if (folder) visit(item.children || [], itemPath, depth + 1);
+                        return;
+                    }
+                    const { dateAdded, ...searchMeta } = snapshot;
+                    for (const key of ['locations', 'locationDetails', 'path']) {
+                        if (item.searchMeta?.[key] != null) searchMeta[key] = item.searchMeta[key];
+                    }
+                    if (createdText) searchMeta.dateAdded = createdText;
+                    if (canonical) metrics.add(searchMeta, canonical, metricRanges);
+                    output.push({ ...item, dateAdded: dateAdded || undefined, searchMeta,
+                        children: folder ? visit(item.children || [], null, depth + 1) : [] });
+                });
+                return output;
+            };
+            const capturedItems = visit(items, [], 0);
+            if (format === 'json') {
+                if (temporary) {
+                    protocol = { ...protocol, items: capturedItems };
+                } else {
+                    const section = { title, tempKind: 'regular', source: 'information-overview', isSnapshot: true, descriptionMd: description, items: capturedItems };
+                    protocol = root.CanvasProtocolBridge?.buildTempSectionJsonProtocol?.(section)
+                        || { format: 'bookmark-canvas-section', schemaVersion: 2, sectionType: 'temporary', ...section };
+                }
+                protocol.sectionMeta = { ...protocol.sectionMeta, origin: overviewOrigin() };
+            }
             const rangeSuffix = key => {
                 const text = rangeLabels[key];
                 return isEn ? ` (${text})` : `（${text}）`;
             };
             const headers = isEn
-                ? ['Node ID','Parent ID','Order','Depth','Type','Title','URL','Path','Note','Tags','Created','Last visited',`Visits${rangeSuffix('counted')}`,`Wakes${rangeSuffix('wakes')}`,`Composite ms${rangeSuffix('activeTime')}`,'Exported']
-                : ['节点ID','父节点ID','同级顺序','层级','类型','名称','网址','路径','备注','标签','创建时间','最近访问',`访问次数${rangeSuffix('counted')}`,`唤醒次数${rangeSuffix('wakes')}`,`综合毫秒${rangeSuffix('activeTime')}`,'导出时间'];
+                ? ['Order','Depth','Type','Title','URL','Path','Note','Tags','Created','Last visited',`Visits${rangeSuffix('counted')}`,`Wakes${rangeSuffix('wakes')}`,`Composite ms${rangeSuffix('activeTime')}`,'Exported','Original ID']
+                : ['同级顺序','层级','类型','名称','网址','路径','备注','标签','创建时间','最近访问',`访问次数${rangeSuffix('counted')}`,`唤醒次数${rangeSuffix('wakes')}`,`综合毫秒${rangeSuffix('activeTime')}`,'导出时间','原始ID'];
             const csvCell = value => `"${String(value ?? '').replace(/"/g, '""')}"`;
             const jsonGuide = [sourceLine, structureGuide,
+                ...(metrics?.shared ? [root.CanvasExportInfo.sharedMetricGuide(!isEn)] : []),
                 ...root.CanvasExportInfo.metricGuide(!isEn, new Set(['visitCount', 'wakeCount', 'activeTime'])),
                 isEn ? 'Folder visit, wake and composite-time statistics aggregate unique descendant URLs. The metrics can use different periods. dateAdded is the creation time as a Unix timestamp in milliseconds; searchMeta.dateAdded is readable text. lastVisitTime is the latest visit in Unix milliseconds, or the latest among a folder’s descendants (0 means no record). Creation may have only date precision.' : '文件夹的访问次数、唤醒次数和综合时长汇总所有后代书签，同一网址只计算一次。各指标的统计范围可不同。dateAdded 是创建时间的 Unix 毫秒时间戳，searchMeta.dateAdded 是便于阅读的文字；lastVisitTime 是最近访问的 Unix 毫秒时间戳，文件夹取后代网址中最近一次，0 表示无记录。创建时间可能只有日期精度。',
                 isEn ? 'capturedAt is the UTC snapshot time. Statistics are local snapshots, may be affected by tracking pauses or clearing, and do not update automatically; bookmark JSON import does not retain extra analysis fields or restore the statistics ledger.' : 'capturedAt 是 UTC 快照时间。统计来自本机已有记录，会受追踪暂停或数据清理影响，不会自动更新；书签 JSON 导入不会保留用于分析的额外字段，也不会恢复统计账本。'
             ].join('\n');
             const content = format === 'json'
-                ? JSON.stringify(root.CanvasExportInfo.addToProtocol(protocol || { format: 'bookmark-canvas-section', schemaVersion: 2, sectionType: 'temporary', ...section }, { guide: jsonGuide, capturedAt, ranges: metricRanges }), null, 2)
+                ? JSON.stringify(root.CanvasExportInfo.addToProtocol(protocol, { guide: jsonGuide, capturedAt, ranges: metricRanges }), null, 2)
                 : '\uFEFF' + [headers, ...csvRows].map(row => row.map(csvCell).join(',')).join('\r\n');
             const filename = `bookmark-canvas-information-${Date.now()}.${format}`;
             if (typeof root.downloadSearchExportTextFile !== 'function') throw new Error(isEn ? 'Download unavailable.' : '下载功能不可用。');
@@ -980,8 +1013,8 @@
             content.appendChild(ranges);
             add(content, 'h2', isEn ? 'For analysis' : '用于分析');
             add(content, 'p', isEn
-                ? 'Each folder counts a URL once. Composite time is a weighted estimate.'
-                : '每个文件夹内的相同网址只统计一次。综合时长是加权估算值。');
+                ? 'Use the original JSON to match bookmark IDs to a sync package. Each folder counts a URL once. Bookmarks sharing a measurement have the same metricRecordIndex. Composite time is a weighted estimate.'
+                : '可用文件中的书签 ID 关联原同步包。每个文件夹内的相同网址只统计一次。共享统计的书签会标上相同的 metricRecordIndex。综合时长是加权估算值。');
             add(content, 'h2', isEn ? 'Importing into Canvas' : '导回画布');
             add(content, 'p', isEn
                 ? 'Import creates a temporary section with the bookmark tree, tags and notes. It discards the statistics and date ranges and leaves both local ledgers unchanged.'
@@ -1412,6 +1445,8 @@
             const url = folder ? '' : nodeUrl || raw?.url;
             if (!url && !folder) return;
             openTrends({
+                origin: overviewOrigin(),
+                identityRefs: [{ source: temporary ? 'temporary' : 'permanent', id: nodeId }],
                 url, title: nodeTitle || raw?.title || url || labels.tree,
                 favicon: row.querySelector('img.tree-icon')?.src,
                 getReturnTarget: () => row,

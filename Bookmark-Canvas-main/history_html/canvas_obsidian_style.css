@@ -5386,6 +5386,15 @@ html.side-panel-mode .perf-tri-state button {
     box-shadow: none;
 }
 
+.canvas-mermaid-lightbox-btn:focus-visible {
+    outline: 2px solid var(--accent-primary, #1877f2);
+    outline-offset: 2px;
+}
+
+[data-theme="dark"] .canvas-mermaid-lightbox-btn:focus-visible {
+    outline-color: var(--accent-primary, #58a6ff);
+}
+
 .canvas-mermaid-lightbox-btn.btn-close {
     border-color: #ef4444;
     background: linear-gradient(to bottom, #fee2e2, #fecaca);
@@ -5409,7 +5418,8 @@ html.side-panel-mode .perf-tri-state button {
     background: rgba(153, 27, 27, 0.55);
     color: #fca5a5;
 }
-.canvas-mermaid-lightbox-btn.btn-close:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+.canvas-mermaid-lightbox-btn.btn-close:focus-visible { outline: 2px solid #dc2626; outline-offset: 2px; }
+[data-theme="dark"] .canvas-mermaid-lightbox-btn.btn-close:focus-visible { outline-color: #fca5a5; }
 
 .canvas-mermaid-lightbox-zoom-display {
     display: inline-block;

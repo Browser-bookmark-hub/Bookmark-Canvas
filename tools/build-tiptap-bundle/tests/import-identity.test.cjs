@@ -52,6 +52,27 @@ function harness() {
   for (const name of ['parseTempItemIdCreationDateForSearch', 'getBookmarkItemCreationTime']) vm.runInContext(extract(read('search/search.js'), name), c);
   return { c, dom, state, close: () => dom.window.close() };
 }
+test('ledger lookup only accepts persisted sync IDs from the matching tree generation', async () => {
+  const h = harness();
+  try {
+    const storage = {
+      'bcs:perm:main': { generation: 'new', descriptionMd: '', tree: {
+        id: '0', title: '', children: [{ id: '11', title: 'A', url: 'https://example.test' }]
+      } }
+    };
+    h.c.__bcsStorageGet = async () => structuredClone(storage);
+    const readStored = () => h.c.__readPermanentMainContentFromBcs({
+      requireStoredIdentityMap: true, skipIdentityMapHeal: true
+    });
+    assert.equal(await readStored(), null);
+    const mapping = { generation: 'old', identityMap: [{ id: '11', syncId: 'syncId_a' }] };
+    storage['bcs:perm:main-identity-map'] = mapping;
+    assert.equal(await readStored(), null);
+    mapping.generation = 'new';
+    assert.deepEqual(plain((await readStored()).identityMap), mapping.identityMap);
+  } finally { h.close(); }
+});
+
 function assertLocalCreation(c, item) {
   const now = new c.Date();
   const day = `${now.getFullYear()}/${String(now.getMonth() + 1).padStart(2, '0')}/${String(now.getDate()).padStart(2, '0')}`;
@@ -729,7 +750,13 @@ test('standalone copy export keeps its own BCS description, actual slot and full
     const src = read('bookmark_tree_context_menu.js');
     for (const name of ['__getBookmarkTreeObjectPermanentCopySlot', '__buildPermanentObjectJsonPayload']) vm.runInContext(extract(src, name), h.c);
     h.c.CanvasModule = { ensurePermanentSectionCopyDisplayIndexes: () => [{ id: 'copy-c', displayIndex: 2 }] };
-    h.c.CanvasProtocolBridge.ensurePermanentMainContentInBcs = async () => ({ tree: tree(), identityMap: [] });
+    h.c.CanvasProtocolBridge.readPermanentMainContentFromBcs = async options => {
+      assert.equal(options.skipIdentityMapHeal, true);
+      assert.equal(options.requireStoredIdentityMap, true);
+      return null;
+    };
+    await assert.rejects(h.c.__buildPermanentObjectJsonPayload({ type: 'permanent' }), /ID/);
+    h.c.CanvasProtocolBridge.readPermanentMainContentFromBcs = async () => ({ tree: tree(), identityMap: [] });
     h.c.CanvasProtocolBridge.buildPermanentMainSyncPayload = content => ({ ...content, slot: 'A', fileRole: 'primary', descriptionMd: 'Main description' });
     h.c.__bcsStorageGet = async () => ({ 'bcs:perm:copy-copy-c': { descriptionMd: 'Saved copy description' } });
     h.c.localStorage.setItem('bcs:perm:tip-copy-copy-c', 'Old local description');
@@ -742,7 +769,7 @@ test('standalone copy export keeps its own BCS description, actual slot and full
     const module = read('bookmark_canvas_module.js');
     vm.runInContext("const PERMANENT_TIP_TIMESTAMP_KEY_PREFIX = 'canvas-permanent-tip-updated-at:';", h.c);
     for (const name of ['__buildPermanentTipTimestampStorageKey', '__readPermanentTipTimestamp', '__getPermanentViewTipStorageKey', '__readPermanentViewShellRawValue', '__collectPermanentViewDescriptionMarkdown']) vm.runInContext(extract(module, name), h.c);
-    h.c.CanvasProtocolBridge.ensurePermanentMainContentInBcs = async () => ({ tree: tree(), descriptionMd: 'Saved main' });
+    h.c.CanvasProtocolBridge.readPermanentMainContentFromBcs = async () => ({ tree: tree(), identityMap: [], descriptionMd: 'Saved main' });
     for (const target of [{ type: 'permanent' }, { type: 'permanent-copy', copyId: 'copy-c' }]) {
       const key = h.c.__getPermanentViewTipStorageKey(target.copyId);
       h.c.localStorage.setItem(h.c.__buildPermanentTipTimestampStorageKey(key), String(Date.now()));
@@ -1104,6 +1131,35 @@ test('failed imports discard exactly their own sections, wrapper and edges and n
     assert.equal(h.state.mdNodes.length, 0);
     assert.equal(h.state.edges.length, 0);
     assert.deepEqual(messages, []);
+  } finally { h.close(); }
+});
+
+test('read-only ledger snapshots with sectionMeta are rejected instead of creating empty temporary sections', async () => {
+  const h = harness();
+  try {
+    const toasts = [];
+    h.c.showCanvasToast = (text, type) => toasts.push({ text, type });
+    const ledger = JSON.stringify({
+      type: 'bookmark-canvas-ledger-snapshot',
+      schemaVersion: 2,
+      ledger: 'visitStats',
+      readOnly: true,
+      sectionMeta: { capturedAt: '2026-12-21T00:00:00.000Z', ranges: { recentDays: null } },
+      stores: { visitStats: { meta: null, recordMeta: null, records: [] } }
+    });
+    const zhResult = await h.c.importJsonBookmarks(ledger, 'visit-ledger.json', { suppressSave: true });
+    assert.equal(zhResult.ok, false);
+    assert.match(zhResult.reason, /只读统计账本快照/);
+    assert.equal(h.state.tempSections.length, 0);
+    assert.equal(toasts.length, 1);
+    assert.equal(toasts[0].type, 'error');
+
+    h.c.currentLang = 'en';
+    const enResult = await h.c.importJsonBookmarks(ledger, 'visit-ledger.json', { suppressSave: true, suppressToast: true });
+    assert.equal(enResult.ok, false);
+    assert.match(enResult.reason, /read-only ledger snapshot/i);
+    assert.equal(h.state.tempSections.length, 0);
+    assert.equal(toasts.length, 1);
   } finally { h.close(); }
 });
 

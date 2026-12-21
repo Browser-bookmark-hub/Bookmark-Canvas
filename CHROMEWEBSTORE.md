@@ -1,6 +1,6 @@
 # Chrome Web Store Listing — Bookmark Canvas
 
-> 更新于 2026-12-18。源码对应 manifest 1.5.0。以下内容为尚未提交到 Chrome Web Store 的草稿。发布版本号、商店后台配置和截图另行确认。
+> 更新于 2026-12-22。源码对应 manifest 1.5.0。以下内容为尚未提交到 Chrome Web Store 的草稿。发布版本号、商店后台配置和截图另行确认。
 
 ## Store Listing
 
@@ -16,7 +16,9 @@ Import snapshots and shared bookmark files as new local copies. Repeated imports
 
 See local bookmark visit counts, wakes and active time in the information view, bookmark or folder details, and search results. Filter each metric by its own date range. Export an information-view tree as a JSON snapshot or CSV table. Open Settings → Records & Tracking to view live tracked tabs and rankings, export snapshots or create temporary cards, and clear visit or time records independently.
 
-Open Usage trends for a bookmark or folder from the grid's Info panel or the Trends column in search results. Choose a preset or enter a custom date range. Save daily trends as a chart image or a four-column CSV. Both filenames include the bookmark or folder name and dates. Long names wrap in the trends view and saved images. Bookmark charts show the URL and site icon when available. Folder charts show the number of unique URLs in the folder and its subfolders.
+Open Usage trends for a bookmark or folder from the grid's Info panel or the Trends column in search results. Choose a preset or enter a custom date range. Save daily trends as a chart image, CSV or JSON. Filenames include the object name and dates. Long names wrap in the trends view and saved images. Bookmark charts show the URL and site icon when available. Folder charts show the number of unique URLs in the folder and its subfolders.
+
+Download visit statistics and tracked time as two separate read-only ledgers. CSV headers show reporting periods. JSON statistics include snapshot context before the data. When available, original bookmark IDs link exports to the corresponding bookmarks in a sync package. Search and information-view snapshots identify bookmarks that share a measurement while keeping their individual creation dates. Trends mark unavailable history or tracking data. Review URLs, titles, IDs and daily activity before sharing ledger files.
 
 Activity estimates are stored on this device. They are excluded from canvas backups and GitHub sync. Selected statistics may be included in information-view, trend, search and ranking exports. You can stop tracking at any time. Removing browser history or bookmarks does not automatically erase activity totals.
 
@@ -84,6 +86,8 @@ Homepage: https://github.com/Browser-bookmark-hub/Bookmark-Canvas
 
 | Source version | Date | Change | Status |
 | --- | --- | --- | --- |
+| 1.5.0 working tree | 2026-12-22 | Preserve each saved bookmark’s path and creation time in search, identify shared activity, and distinguish missing data from zero activity in rankings and trends. | Draft. Refresh trend warnings and ledger help screenshots. |
+| 1.5.0 working tree | 2026-12-21 | Separate visit and time ledger downloads, label metric periods, include original IDs where available and add daily trend JSON. | Draft |
 | 1.5.0 working tree | 2026-12-18 | Open Usage trends from grid and table search results. Keep search exports unchanged. | Draft |
 | 1.5.0 working tree | 2026-12-18 | Make custom dates in Usage trends more compact and place Apply and Cancel below the dates on the right. | Draft |
 | 1.5.0 working tree | 2026-12-18 | Show site icons and wrap long names in Usage trends and saved charts. Reduce the left margin in the information view and keep rows still when opening charts. Add names, dates and scope to trend images and use matching filenames for daily CSV exports. | Draft |

@@ -250,7 +250,11 @@
 
 用户复制的内容和外部文件只用于定位、关联与分析，禁止直接写入 `.canvas`。先读复制内容的 `description`。锚点（`type: "bookmark-canvas-anchor"`）用 `camera` 和 `visibleRange` 标出视口，置顶工作区（`workspaceType: "pinned"`）用 `nodes` 和 `edges` 标出重点卡片与连线，按节点 ID 回查当前画布。两者的复制时间分别见 `timestamp` 和 `meta.generatedAt`。
 
-收到信息大图、搜索、综合排行、正在追踪或账本的 JSON 导出时，先读文件或栏目的 `sectionMeta`，核对快照时间 `capturedAt`、各指标范围 `ranges`、统计口径 `exportInfo` 和可用的空间引用。从第三方文件、同步包或研究库提取单条数据时也要带上这份上下文，缺失的范围不猜测。
+收到信息大图、搜索、综合排行、正在追踪或账本的 JSON 导出时，先读文件或栏目的 `sectionMeta`，核对快照时间 `capturedAt`、各指标范围 `ranges`、统计口径 `exportInfo` 和可用的空间引用。从第三方文件、同步包或研究库按 `id` 提取单条数据时也要带上这份上下文，缺失的范围不猜测。账本、综合排行与正在追踪导出按 `id` 或 `bookmarks[].id` 关联书签或文件夹。同一网址记录关联多个 ID 时，保留所有关联，统计值只计一次。
+
+趋势 JSON 的逐日数值在 `searchMeta.daily`。查看 `sectionMeta.scope.availability` 的 `visits` 和 `tracking`。complete、partial、unavailable 分别表示本次读取成功、部分成功或不可用，无法证明历史覆盖了整个窗口。`partialVisits` 为真时访问数据不完整。逐日指标为 null 或 CSV 单元格为空时，该数值未知。
+
+在同一来源、版本和栏目内，搜索或信息大图中 `searchMeta.metricRecordIndex` 相同的条目共享一次统计，编号 0 有效。文件夹和域名汇总与书签分开计算。按实例读取路径与创建时间，仅有日期时保留日期精度。排行有追踪记录时保留真实零值，无记录时省略时长与唤醒。重复出现的后代用 `sourceItemId` 指回原条目，`sourceSectionId` 指向原栏目。只按已有 ID 关联。缺失或部分可用时说明局限，不能用标题或网址推定身份。
 
 -----------------------------------------------------------------------------
 

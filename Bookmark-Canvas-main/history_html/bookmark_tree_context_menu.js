@@ -9253,6 +9253,12 @@ async function renderInfoSubmenu(context) {
         contextSubmenu.querySelector('.info-trend-btn').addEventListener('click', (event) => {
             event.stopPropagation();
             window.CanvasInfoMetrics.openTrends({
+                origin: {
+                    entry: 'context-menu', source: data.target.kind, sectionId: data.target.sectionId,
+                    copyId: isTemporary ? undefined : context.permanentCopyId || context.permanentSectionCopyId
+                        || nodeEl?.closest?.('[data-permanent-section-copy-id]')?.dataset.permanentSectionCopyId || null
+                },
+                identityRefs: [{ source: data.target?.kind === 'temporary' ? 'temporary' : 'permanent', id: data.id }],
                 url: data.url, title: data.title, lang, initialDays: usageDays,
                 favicon: treeIconEl?.currentSrc || treeIconEl?.src,
                 loadFolder: data.url ? null : () => data.target.kind === 'temporary'
@@ -18673,22 +18679,61 @@ async function batchExportJSON() {
         const tempNodes = getSelectedTempNodes();
         const manager = (tempNodes.length ? getTempManager() : null);
 
-        // 永久书签（递归导出）
-        for (const nodeId of permanentIds) {
-            const node = await readPermanentNodeForPayload(nodeId);
-            if (node) {
-                payload.items.push(serializeBookmarkNode(node));
+        const nestedIds = new Set();
+        const rawItems = [];
+
+        // 永久书签（从同一代 BCS 读取树与持久化 syncId，递归导出并翻译 ID）
+        if (permanentIds.length) {
+            const missingIdentity = () => new Error(lang === 'zh_CN'
+                ? '永久书签的同步 ID 暂不可用，请刷新书签树后重试。'
+                : 'Permanent bookmark sync IDs are unavailable. Refresh the bookmark tree and retry.');
+            const content = await window.CanvasProtocolBridge?.readPermanentMainContentFromBcs?.({
+                requireStoredIdentityMap: true, skipIdentityMapHeal: true
+            });
+            if (!content?.tree || !Array.isArray(content.identityMap)) throw missingIdentity();
+            const syncIds = new Map();
+            for (const entry of content.identityMap) {
+                if (entry?.id != null && entry.syncId) syncIds.set(String(entry.id), String(entry.syncId));
+            }
+            const permNodeMap = new Map();
+            const indexPermTree = (node) => {
+                if (!node || typeof node !== 'object') return;
+                if (node.id != null) permNodeMap.set(String(node.id), node);
+                if (Array.isArray(node.children)) node.children.forEach(indexPermTree);
+            };
+            indexPermTree(content.tree);
+
+            const exportPermNode = (serialized, isNested = false) => {
+                if (!serialized) return null;
+                const { __canvasPayloadSource, sectionId, parentId, ...copy } = serialized;
+                const syncId = syncIds.get(String(serialized.id));
+                if (!syncId) throw missingIdentity();
+                copy.id = syncId;
+                if (isNested) nestedIds.add(syncId);
+                if (Array.isArray(serialized.children)) {
+                    copy.children = serialized.children.map(child => exportPermNode(child, true)).filter(Boolean);
+                }
+                return copy;
+            };
+
+            for (const nodeId of permanentIds) {
+                const node = permNodeMap.get(String(nodeId));
+                if (!node) throw missingIdentity();
+                const exported = exportPermNode(serializeBookmarkNode(node), false);
+                if (exported) rawItems.push(exported);
             }
         }
 
-        // 临时栏目
-        const serializeTempItem = (item) => {
+        // 临时栏目（保留原 tempId，便于与画布同步包按 ID 对齐）
+        const serializeTempItem = (item, isNested = false) => {
             if (!item) return null;
             const out = {
+                ...(item.id ? { id: String(item.id) } : {}),
                 title: item.title,
-                url: item.url || null,
+                url: item.url || '',
                 type: item.type
             };
+            if (isNested && out.id) nestedIds.add(out.id);
             const note = __ctxNormalizeNote(item.note);
             if (note) {
                 out.note = note;
@@ -18697,16 +18742,31 @@ async function batchExportJSON() {
             if (Array.isArray(item.tags) && item.tags.length) {
                 out.tags = item.tags.map(t => ({ color: t.color, text: t.text }));
             }
-            out.children = (item.children || []).map(serializeTempItem).filter(Boolean);
+            out.children = (item.children || []).map(child => serializeTempItem(child, true)).filter(Boolean);
             return out;
         };
         if (manager && tempNodes.length) {
             for (const node of tempNodes) {
                 const entry = manager.findItem(node.sectionId, node.id);
                 if (!entry || !entry.item) continue;
-                payload.items.push(serializeTempItem(entry.item));
+                const exported = serializeTempItem(entry.item, false);
+                if (exported) rawItems.push(exported);
             }
         }
+
+        // 同时勾选文件夹与其后代时保留树内位置并去重，确保同 section 内 ID 唯一
+        const seenIds = new Set();
+        const keepUnique = (node) => {
+            if (node.id) {
+                if (seenIds.has(node.id)) return false;
+                seenIds.add(node.id);
+            }
+            if (Array.isArray(node.children) && node.children.length) {
+                node.children = node.children.filter(keepUnique);
+            }
+            return true;
+        };
+        payload.items = rawItems.filter(item => !nestedIds.has(item.id) && keepUnique(item));
 
         const json = JSON.stringify(payload, null, 2);
 
@@ -21479,13 +21539,18 @@ function __buildTemporaryObjectJsonPayload(target) {
     return payload;
 }
 
-async function __buildPermanentObjectJsonPayload(target) {
+async function __buildPermanentObjectJsonPayload(target, snapshot) {
     const bridge = (typeof window !== 'undefined') ? window.CanvasProtocolBridge : null;
-    if (!bridge || typeof bridge.ensurePermanentMainContentInBcs !== 'function') {
+    if (!bridge || typeof bridge.readPermanentMainContentFromBcs !== 'function') {
         throw new Error((currentLang || 'zh_CN') === 'zh_CN' ? '永久栏目 JSON 真相源不可用' : 'Permanent JSON source unavailable');
     }
 
-    const permanentContent = await bridge.ensurePermanentMainContentInBcs();
+    const permanentContent = snapshot === undefined
+        ? await bridge.readPermanentMainContentFromBcs({ requireStoredIdentityMap: true, skipIdentityMapHeal: true })
+        : snapshot;
+    if (!permanentContent?.tree || !Array.isArray(permanentContent.identityMap)) {
+        throw new Error((currentLang || 'zh_CN') === 'zh_CN' ? '永久栏目同步 ID 暂不可用，请刷新后重试。' : 'Sync IDs unavailable. Refresh and try again.');
+    }
     const payload = bridge && typeof bridge.buildPermanentMainSyncPayload === 'function'
         ? bridge.buildPermanentMainSyncPayload(permanentContent, { idsAlreadySyncIds: false })
         : null;

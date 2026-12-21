@@ -3088,8 +3088,9 @@
 
     /**
      * 获取单个书签或文件夹的统计（O(1) 查表；热循环中不反复重置空闲定时器）
+     * 导出时可传入同一叶节点的 normalizeHistoryUrl 结果，避免重复解析。
      */
-    function getBookmarkStatsFromIndex(bookmark, index = null) {
+    function getBookmarkStatsFromIndex(bookmark, index = null, normalizedUrl) {
         const map = (index && index.urlMap instanceof Map) ? index.urlMap : (index instanceof Map ? index : internalCache.urlMap);
         if (!bookmark) {
             return { visitCount: 0, lastVisitTime: 0 };
@@ -3113,7 +3114,7 @@
             return { visitCount: 0, lastVisitTime: 0 };
         }
 
-        const canonicalUrl = normalizeHistoryUrl(url);
+        const canonicalUrl = normalizedUrl ?? normalizeHistoryUrl(url);
         const timeMap = index?.timeMap || globalThis.TimeTrackingClient?.get();
         return { visitCount: 0, lastVisitTime: 0, wakeCount: 0, activeTimeMs: 0, compositeMs: 0, pureActiveMs: 0, lastActiveTime: 0,
             ...map?.get(canonicalUrl), ...timeMap?.get(canonicalUrl), hasTrackingData: !!timeMap?.has(canonicalUrl) };

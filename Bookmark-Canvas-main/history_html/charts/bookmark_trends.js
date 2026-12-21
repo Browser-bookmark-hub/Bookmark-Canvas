@@ -340,7 +340,7 @@ export function selectTrendRows(snapshot, selectedRange) {
     return Number.isInteger(days) && days > 0 ? rows.slice(-days) : rows.slice();
 }
 
-export async function openBookmarkTrends({ url, title, favicon, loadFolder, loadDomain, lang, initialDays, initialRange, onClose }, signal) {
+export async function openBookmarkTrends({ url, title, favicon, loadFolder, loadDomain, lang, initialDays, initialRange, onClose, identityRefs = [], getIdentity, origin }, signal) {
     const kind = loadDomain ? 'domain' : loadFolder ? 'folder' : 'bookmark';
     const loadGroup = loadDomain ? async () => ({ children: await loadDomain() }) : loadFolder;
     // Open at the final size, after both the renderer and the snapshot are ready.
@@ -348,6 +348,7 @@ export async function openBookmarkTrends({ url, title, favicon, loadFolder, load
         import('../vendor/echarts.min.js'), readBookmarkDays(url, loadGroup, signal)
     ]);
     if (signal?.aborted) return;
+    const capturedAt = new Date().toISOString();
     const zh = lang === 'zh_CN';
     const t = (cn, en) => zh ? cn : en;
     const dialog = element(document.body, 'dialog', 'usage-trends');
@@ -410,6 +411,7 @@ export async function openBookmarkTrends({ url, title, favicon, loadFolder, load
     const imageExport = exportButton('png', imageExportLabel);
     imageExport.title = t('保存当前趋势图表的 PNG 图片', 'Save the current trend chart as a PNG image');
     const csvExport = exportButton('csv', t('导出 CSV', 'Export CSV'));
+    const jsonExport = exportButton('json', t('导出 JSON', 'Export JSON'));
     const status = element(dialog, 'p', 'usage-trends-status');
     status.setAttribute('role', 'status');
     const scroll = element(dialog, 'div', 'usage-trends-scroll');
@@ -505,7 +507,11 @@ export async function openBookmarkTrends({ url, title, favicon, loadFolder, load
     });
     setRangeButtonState();
 
-    const partialVisitsMessage = t('部分访问记录读取失败，仅显示已读取的次数。', 'Some visits could not be read. Only available visits are shown.');
+    const warning = [
+        data.availability?.visits === 'partial' && t('部分访问记录读取失败，仅显示已读取的次数。', 'Some visits could not be read. Only available visits are shown.'),
+        data.availability?.visits === 'unavailable' && t('访问记录读取失败，访问次数不可用。', 'Visit counts are unavailable because history could not be read.'),
+        data.availability?.tracking === 'unavailable' && t('时间追踪读取失败，唤醒次数与综合时长不可用。', 'Wakes and composite time are unavailable because tracking could not be read.')
+    ].filter(Boolean).join(' ');
     const exportName = () => trendExportName(rows, objectName, kind, zh);
     const selectedRangeLabel = () => {
         if (selectedRange.preset === 'custom') return `${selectedRange.start}${zh ? '至' : ' – '}${selectedRange.end}`;
@@ -513,21 +519,51 @@ export async function openBookmarkTrends({ url, title, favicon, loadFolder, load
         if (selectedRange.preset === '1') return t('今天', 'Today');
         return t(`近${selectedRange.preset}天`, `Last ${selectedRange.preset} days`);
     };
-    async function exportCurrent() {
+    async function exportCurrent(format) {
         if (!rows?.length) return;
         const date = row => localDateValue(row.date);
         const exportRows = rows.map(row => ({ date: date(row), visits: row.visits, wakes: row.wakes, activeTimeMs: row.time }));
         const period = selectedRangeLabel();
-        const headers = trendCsvHeaders(period, zh);
-        const content = '\uFEFF' + [
-            headers,
-            ...exportRows.map(row => [row.date, row.visits, row.wakes, row.activeTimeMs])
-        ].map(row => row.map(csvCell).join(',')).join('\r\n');
-        const filename = exportName() + '.csv';
+        const filename = exportName() + '.' + format;
+        const info = window.CanvasExportInfo;
+        const identity = kind === 'domain' ? {} : getIdentity ? await getIdentity()
+            : info.resolveIdentity(identityRefs, identityRefs.some(ref => ref.source === 'permanent') ? await info.readExportIds() : new Map());
+        if (!dialog.open) return;
+        const objectType = identity.sourceSectionId ? 'section' : kind;
+        let content;
+        if (format === 'json') {
+            // The chart labels local calendar days. Encode the labels at UTC midnight, including across DST.
+            const range = { start: Date.parse(exportRows[0].date), end: Date.parse(exportRows.at(-1).date) + DAY_MS };
+            const item = { ...identity, objectType, type: kind === 'bookmark' ? 'bookmark' : 'folder',
+                title: objectName, url: kind === 'bookmark' ? url : '', searchMeta: { daily: exportRows } };
+            const protocol = info.addToProtocol({
+                format: 'bookmark-canvas-section', schemaVersion: 2, sectionType: 'temporary',
+                id: 'trend-export-' + Date.now(), title: objectName, source: 'usage-trend',
+                ...(identity.identityStatus ? { sectionMeta: { identityStatus: identity.identityStatus } } : {}),
+                items: [item]
+            }, {
+                capturedAt, ranges: { visitCountRange: range, wakeCountRange: range, activeTimeRange: range },
+                scope: { kind: 'usage-trend', objectType, origin, period, uniqueUrls: data.count, partialVisits: data.partialVisits, availability: data.availability },
+                guide: t('searchMeta.daily 为本地逐日访问次数、唤醒次数和综合毫秒。日期含起点，不含终点。多个 ID 共用一份统计。',
+                    'searchMeta.daily lists visits, wakes and weighted milliseconds per local day. Start inclusive, end exclusive. Linked IDs share one series.')
+                    + t(' availability 描述本次读取结果，不保证覆盖整个期间。null 表示不可用。', ' availability describes this read and does not guarantee historical coverage. Null means unavailable.')
+                    + (warning ? ' ' + warning : '')
+            });
+            content = JSON.stringify(protocol, null, 2);
+        } else {
+            const extra = zh ? ['对象类型', '原始ID', '关联状态', '访问数据不完整', '访问读取状态', '追踪读取状态']
+                : ['Object Type', 'Original ID', 'Identity Status', 'Partial Visits', 'Visit Availability', 'Tracking Availability'];
+            const values = [objectType, info.identityText(identity), identity.identityStatus || '', data.partialVisits, data.availability.visits, data.availability.tracking];
+            content = '\uFEFF' + [
+                [...trendCsvHeaders(period, zh), ...extra],
+                ...exportRows.map(row => [row.date, row.visits, row.wakes, row.activeTimeMs, ...values])
+            ].map(row => row.map(csvCell).join(',')).join('\r\n');
+        }
         const downloader = window.downloadSearchExportTextFile;
         if (typeof downloader !== 'function') throw new Error(t('下载功能不可用。', 'Download unavailable.'));
-        const ok = await downloader(content, filename, 'text/csv;charset=utf-8');
+        const ok = await downloader(content, filename, format === 'csv' ? 'text/csv;charset=utf-8' : 'application/json;charset=utf-8');
         if (ok === false) throw new Error(t('导出已取消或失败。', 'Export cancelled or failed.'));
+        if (identity.identityStatus) return window.showCanvasToastSafe?.(t('已导出，部分 ID 暂不可用。', 'Exported with missing IDs.'), 'warning', 3000);
         window.showCanvasToastSafe?.(t('趋势数据已导出。', 'Trend data exported.'), 'success', 2200);
     }
     async function exportImage() {
@@ -542,12 +578,13 @@ export async function openBookmarkTrends({ url, title, favicon, loadFolder, load
                 : loadFolder ? t('文件夹使用趋势', 'Folder trends') : t('书签使用趋势', 'Bookmark trends'),
             name: objectName, kind, icon, period: trendPeriod(imageRows, zh),
             detail: scope ? scope.textContent : url,
-            warning: data.partialVisits ? partialVisitsMessage : ''
+            warning
         });
         const png = await svgBlobToPngBlob(svg).catch(error => {
             console.warn('[Bookmark trends] PNG conversion failed', error);
             return null;
         });
+        if (!dialog.open) return;
         const ok = await window.downloadCanvasExportBlob(png || svg, filename + (png ? '.png' : '.svg'));
         if (!ok) throw new Error(t('图片下载未启动，请重试。', 'The image download could not be started. Please try again.'));
         window.showCanvasToastSafe?.(png
@@ -555,11 +592,12 @@ export async function openBookmarkTrends({ url, title, favicon, loadFolder, load
             : t('无法转换为 PNG，已开始下载 SVG 图表。', 'PNG conversion failed. Downloading the SVG chart.'),
             'success', 2800);
     }
-    csvExport.onclick = async () => {
-        csvExport.disabled = true;
-        try { await exportCurrent(); }
+    csvExport.onclick = jsonExport.onclick = async event => {
+        const button = event.currentTarget;
+        button.disabled = true;
+        try { await exportCurrent(button.dataset.exportFormat); }
         catch (error) { window.showCanvasToastSafe?.(error?.message || t('导出失败。', 'Export failed.'), 'warning', 2800); }
-        finally { csvExport.disabled = false; }
+        finally { button.disabled = false; }
     };
     imageExport.onclick = async () => {
         imageExport.disabled = true;
@@ -589,8 +627,8 @@ export async function openBookmarkTrends({ url, title, favicon, loadFolder, load
         selected = -1;
         chart.dispatchAction({ type: 'hideTip' });
         const empty = rows.every(r => metrics.every(m => r[m.key] === 0));
-        status.hidden = !empty && !data.partialVisits;
-        if (data.partialVisits) status.textContent = partialVisitsMessage;
+        status.hidden = !empty && !warning;
+        if (warning) status.textContent = warning;
         else if (empty) status.textContent = t('这段时间没有使用记录', 'No activity in this period');
         chart.setOption(chartOptions(plot, rows, metrics, zh, format, motion));
     }

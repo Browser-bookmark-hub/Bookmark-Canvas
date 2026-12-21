@@ -2271,6 +2271,8 @@ async function __readPermanentMainContentFromBcs(options = {}) {
         // map as a basis for incremental Chrome mutations.
         const identityMapCoherent = !(mainGeneration || identityMapGeneration)
             || mainGeneration === identityMapGeneration;
+        // Read-only ledger exports must never publish newly minted or stale IDs.
+        if (options?.requireStoredIdentityMap && (!splitIdentityMap || !identityMapCoherent)) return null;
         content.identityMap = Array.isArray(splitIdentityMap)
             ? splitIdentityMap
             : __bootstrapIdentityMapFromTree(content.tree);

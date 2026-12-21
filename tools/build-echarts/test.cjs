@@ -178,7 +178,15 @@ test('bookmark info opens linked daily trends from local history and tracking', 
             recentDays[day - i] = [(i * 19 % 41 + 2) * 60000, (i * 19 % 41 + 2) * 30000, (i * 3 + 1) % 7, now];
         }
         await db.put('time_tracking', { canonicalUrl: 'charts.test/guide', archive: [0,0,0,0], recentDays, updatedAt: now });
-        return bookmark;
+        await CanvasProtocolBridge.syncPermanentMainTreeFromChromeBookmarks({ reason: 'test-fixture', assumeClean: false });
+        const bcs = await CanvasProtocolBridge.readPermanentMainContentFromBcs({ requireStoredIdentityMap: true, skipIdentityMapHeal: true });
+        const syncIds = Object.fromEntries((bcs?.identityMap || []).map(entry => [String(entry.id), String(entry.syncId)]));
+        window.__capturedTrendDownloads = [];
+        window.downloadSearchExportTextFile = async (content, filename) => {
+            window.__capturedTrendDownloads.push({ filename, content });
+            return true;
+        };
+        return { ...bookmark, syncId: syncIds[bookmark.id], parentSyncId: syncIds[bookmark.parentId] };
     });
     await page.waitForFunction(() => document.querySelector('#bookmark-context-submenu'));
     assert.equal(count('echarts.min.js'), 0);
@@ -270,7 +278,7 @@ test('bookmark info opens linked daily trends from local history and tracking', 
             path: path.join(process.env.BCS_SCREENSHOTS, 'custom-' + lang + '.png')
         });
     };
-    assert.deepEqual(await dialog.locator('.usage-trends-export button').allTextContents(), ['保存图片', '导出 CSV']);
+    assert.deepEqual(await dialog.locator('.usage-trends-export button').allTextContents(), ['保存图片', '导出 CSV', '导出 JSON']);
     assert.equal(await dialog.locator('.usage-trends-summary').count(), 0);
     assert.equal(await dialog.locator('.usage-trends-tools > span').count(), 0);
     const plot = dialog.locator('.usage-trends-plot');
@@ -299,11 +307,21 @@ test('bookmark info opens linked daily trends from local history and tracking', 
     await dialog.getByText('近 90 天').click();
     await plot.press('ArrowLeft');
     assert.match(await dialog.locator('.usage-trends-live').textContent(), /综合时长/);
+    await dialog.locator('[data-export-format="json"]').click();
+    await dialog.locator('[data-export-format="csv"]').click();
+    await page.waitForFunction(() => window.__capturedTrendDownloads.length >= 2);
+    const [bmTrendJson, bmTrendCsv] = await page.evaluate(() => window.__capturedTrendDownloads.splice(0));
+    assert.equal(JSON.parse(bmTrendJson.content).items[0].id, item.syncId);
+    assert.ok(bmTrendCsv.content.includes(item.syncId));
     await page.keyboard.press('Escape');
     await checkCard();
     const folder = (await page.evaluate(id => chrome.bookmarks.get(id), item.parentId))[0];
     await open('zh_CN', folder);
     assert.equal(await dialog.locator('select').count(), 0);
+    await dialog.locator('[data-export-format="json"]').click();
+    await page.waitForFunction(() => window.__capturedTrendDownloads.length >= 1);
+    const [folderTrendJson] = await page.evaluate(() => window.__capturedTrendDownloads.splice(0));
+    assert.equal(JSON.parse(folderTrendJson.content).items[0].id, item.parentSyncId);
     if (process.env.BCS_SCREENSHOTS) {
         await page.waitForTimeout(550);
         await dialog.screenshot({ path: path.join(process.env.BCS_SCREENSHOTS, 'folder-trend.png') });
@@ -337,7 +355,7 @@ test('bookmark info opens linked daily trends from local history and tracking', 
     assert.deepEqual(errors, []);
 });
 
-test('trend downloads share actual dates, with a self-contained image and a four-column CSV', async t => {
+test('trend downloads share actual dates, with a self-contained image and CSV and JSON', async t => {
     // Playwright's download interception replaces extension filenames with GUIDs.
     const profile = await fs.mkdtemp(path.join(os.tmpdir(), 'trend-downloads-'));
     const downloadPath = path.join(profile, 'Downloads');
@@ -365,7 +383,7 @@ test('trend downloads share actual dates, with a self-contained image and a four
         assert.ok(Math.abs(top) < 1 && Math.abs(right) < 1 && gap > 0, 'close button offsets ' + offsets);
     };
     const save = async (format, subject = 'bookmark') => {
-        const button = format === 'csv' ? 'csv' : 'png';
+        const button = format === 'svg' ? 'png' : format;
         const previous = await page.evaluate(() => chrome.downloads.search({}));
         await dialog.locator(`[data-export-format="${button}"]`).click();
         let filename;
@@ -389,18 +407,25 @@ test('trend downloads share actual dates, with a self-contained image and a four
             return create.call(URL, blob);
         };
         await openBookmarkTrends({
-            title: '资料 & <示例>', url, lang: 'zh_CN', initialDays: 7,
+            title: '资料 & <示例>', url, identityRefs: [{source:'temporary',id:'tempId_demo'}], lang: 'zh_CN', initialDays: 7,
             favicon: chrome.runtime.getURL('icons/icon48.png')
         });
     });
     const csv = await save('csv');
     const lines = csv.bytes.toString('utf8').replace(/^\uFEFF/, '').split('\r\n');
-    assert.equal(lines[0], '"日期","访问次数（近7天）","唤醒次数（近7天）","综合毫秒（近7天）"');
+    assert.equal(lines[0], '"日期","访问次数（近7天）","唤醒次数（近7天）","综合毫秒（近7天）","对象类型","原始ID","关联状态","访问数据不完整"');
     assert.equal(lines.length, 8);
-    assert.ok(lines.every(line => line.split(',').length === 4));
+    assert.ok(lines.every(line => line.split(',').length === 8));
     const stamp = line => line.slice(1, 11).replaceAll('-', '');
     const base = `书签画布-书签-资料-&-_示例_-${stamp(lines[1])}-${stamp(lines.at(-1))}`;
     assert.equal(csv.filename, base + '.csv');
+    assert.match(lines[1], /"tempId_demo"/);
+    const trend = JSON.parse((await save('json')).bytes.toString('utf8'));
+    assert.equal(trend.items[0].id, 'tempId_demo');
+    assert.equal(trend.sectionMeta.identityStatus, undefined);
+    assert.equal(trend.items[0].searchMeta.daily.length, 7);
+    const { start, end } = trend.sectionMeta.ranges.visitCountRange;
+    assert.equal(end - start, 7 * 86400000);
     const image = await save('png');
     assert.equal(image.filename, base + '.png');
     assert.equal(image.directory, csv.directory);
@@ -434,8 +459,14 @@ test('trend downloads share actual dates, with a self-contained image and a four
     const longName = '浏览器书签整理与使用趋势分析 · ' + 'Research notes and references '.repeat(3) + '📚 完整标题';
     await page.evaluate(async title => {
         const { openBookmarkTrends } = await import('./charts/bookmark_trends.js');
-        await openBookmarkTrends({ title, url: 'https://charts.test/guide?a=1&b=2', lang: 'zh_CN' });
+        await openBookmarkTrends({
+            title, url: 'https://charts.test/guide?a=1&b=2', lang: 'zh_CN',
+            getIdentity: async () => ({ id: 'tempId_demo', identityStatus: 'partial' })
+        });
     }, longName);
+    const partialTrend = JSON.parse((await save('json')).bytes.toString('utf8'));
+    assert.equal(partialTrend.sectionMeta.identityStatus, 'partial');
+    assert.equal(partialTrend.items[0].identityStatus, 'partial');
     const name = dialog.locator('.usage-trends-object-name');
     assert.ok((await name.boundingBox()).width > 420);
     await checkCloseCorner();
@@ -786,7 +817,8 @@ test('left hover action opens nested folder and bookmark trends without leaving 
         assert.match(await dialog.locator('.usage-trends-live').textContent(), /访问次数/);
         if (folder) await dialog.locator('.usage-trends-close').click();
         else await page.keyboard.press('Escape');
-        await dialog.waitFor({ state: 'detached' });
+        // [open] disappears before the close handler restores the row highlight.
+        await page.locator('dialog.usage-trends').waitFor({ state: 'detached' });
         assert.equal(await overview.isVisible(), true);
         assert.ok(await target.evaluate(el => el.classList.contains('is-trend-return')));
         assert.notEqual(await target.locator('.canvas-info-metrics').evaluate(el => getComputedStyle(el).backgroundColor), 'rgba(0, 0, 0, 0)');
@@ -1597,14 +1629,15 @@ test('each ranking metric, period and entity opens the matching daily series', a
                 await chart.locator('.usage-trends-plot svg').waitFor();
                 assert.equal(await chart.locator('.usage-trends-object').getAttribute('data-object-type'), entity, label);
                 assert.equal(await chart.locator('[aria-pressed="true"]').getAttribute('data-preset'), range, label);
-                const data = await chart.evaluate(el => {
+                const data = await chart.evaluate(async el => {
                     window.dailyCsv = null;
                     el.querySelector('[data-export-format="csv"]').click();
+                    for (let i = 0; !window.dailyCsv && i < 100; i++) await new Promise(resolve => setTimeout(resolve, 20));
                     return window.dailyCsv.split('\r\n').slice(1);
                 });
                 assert.equal(data.length, range === 'all' ? 90 : Number(range), label);
-                assert.match(data.at(-1), /,"1","2","60000"$/, label);
-                if (data.length > 7) assert.match(data.at(-8), /,"0","3","30000"$/, label);
+                assert.match(data.at(-1), /,"1","2","60000",/, label);
+                if (data.length > 7) assert.match(data.at(-8), /,"0","3","30000",/, label);
                 await chart.evaluate(el => el.close());
                 await chart.waitFor({ state: 'detached' });
             }

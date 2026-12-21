@@ -25,6 +25,46 @@
             : `In sectionMeta.ranges, ${rangeNames} correspond to the exported metrics; null means the available lifetime total. Local calendar dates are encoded as UTC midnight milliseconds; start is inclusive and end is exclusive.`);
         return lines;
     }
+    // One registry per snapshot. Folder totals can share a display row but
+    // never share a measurement with a descendant, even in a one-URL folder.
+    function createMetricRegistry() {
+        const windows = new Map();
+        let currentRanges, records, nextIndex = 0, shared = false;
+        function add(meta, canonicalUrl, ranges, group) {
+            if (!meta) return;
+            delete meta.metricRecordIndex;
+            if (meta.visitCount == null && meta.lastVisitTime == null && meta.wakeCount == null && meta.activeTimeMs == null) return;
+            // Group objects and canonical strings are distinct Map keys.
+            const key = canonicalUrl || group;
+            if (!key) return;
+            if (!records || currentRanges !== ranges) {
+                currentRanges = ranges;
+                const windowKey = JSON.stringify(['visitCountRange', 'wakeCountRange', 'activeTimeRange'].map(name => {
+                    const range = ranges?.[name];
+                    return range ? [range.start, range.end] : null;
+                }));
+                records = windows.get(windowKey);
+                if (!records) {
+                    records = new Map();
+                    windows.set(windowKey, records);
+                }
+            }
+            const previous = records.get(key);
+            if (!previous) {
+                records.set(key, { index: nextIndex++, meta });
+                return;
+            }
+            shared = true;
+            previous.meta.metricRecordIndex = previous.index;
+            meta.metricRecordIndex = previous.index;
+        }
+        return { add, get shared() { return shared; } };
+    }
+
+    const sharedMetricGuide = isZh => isZh
+        ? '同一快照中 metricRecordIndex 相同的条目共享一条统计，编号 0 有效。文件夹汇总与书签统计分开计算。'
+        : 'Items with the same metricRecordIndex share one measurement in this snapshot. Zero is valid. Count folder totals separately from bookmarks.';
+
     function addToProtocol(protocol, options) {
         const result = {};
         const suppliedMeta = protocol && protocol.sectionMeta && typeof protocol.sectionMeta === 'object'
@@ -102,5 +142,39 @@
         });
         return control;
     }
-    root.CanvasExportInfo = { source, metricGuide, addToProtocol, createHelpButton };
+    async function readExportIds() {
+        const ids = new Map();
+        try {
+            const content = await root.CanvasProtocolBridge?.readPermanentMainContentFromBcs?.({
+                requireStoredIdentityMap: true, skipIdentityMapHeal: true
+            });
+            for (const entry of content?.identityMap || []) {
+                const id = String(entry?.id || '').trim();
+                const syncId = String(entry?.syncId || '').trim();
+                if (id && syncId) ids.set(id, syncId);
+            }
+        } catch (_) { /* A metric export can still carry temporary IDs. */ }
+        return ids;
+    }
+
+    function resolveIdentity(refs, syncIds) {
+        const ids = new Set();
+        let missing = false;
+        for (const ref of refs) {
+            const raw = String(ref?.id || '').trim();
+            const id = ref?.source === 'permanent' ? syncIds.get(raw) : ref?.source === 'temporary' ? raw : '';
+            if (id) ids.add(id);
+            else missing = true;
+        }
+        const identity = ids.size > 1 ? { bookmarks: Array.from(ids, id => ({ id })) }
+            : ids.size ? { id: ids.values().next().value } : {};
+        if (missing) identity.identityStatus = ids.size ? 'partial' : 'unavailable';
+        return identity;
+    }
+
+    function identityText(identity) {
+        return identity.id || identity.bookmarks?.map(entry => entry.id).join(' | ') || '';
+    }
+
+    root.CanvasExportInfo = { createMetricRegistry, sharedMetricGuide, readExportIds, resolveIdentity, identityText, source, metricGuide, addToProtocol, createHelpButton };
 })(window);
