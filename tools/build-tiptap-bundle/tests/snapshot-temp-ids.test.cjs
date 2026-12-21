@@ -27,7 +27,7 @@ function harness() {
     __normalizeCanvasRichHtml: x => x, __coerceDescriptionSourceToHtml: x => x,
     permanentBookmarkDateCache: new Map(),
   });
-  vm.runInContext(['__formatTodayYYYYMMDD', '__makeBcsIdToken', '__mintBcsId', '__generateTempId', '__adaptChromeTreeToCanvasItems', '__buildRuntimeTempSectionFromProtocol'].map(n => extract(source, n)).join('\n'), c);
+  vm.runInContext(['__formatTodayYYYYMMDD', '__makeBcsIdToken', '__mintBcsId', '__generateTempId', '__adaptChromeTreeToCanvasItems', '__supplementalSectionMeta', '__buildRuntimeTempSectionFromProtocol'].map(n => extract(source, n)).join('\n'), c);
   vm.runInContext(['parseTempItemIdCreationDateForSearch', 'getBookmarkItemCreationTime'].map(n => extract(search, n)).join('\n'), c);
   return c;
 }

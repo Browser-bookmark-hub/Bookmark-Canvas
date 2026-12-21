@@ -249,6 +249,7 @@
         const highlights = loadHighlights();
         const palette = Object.fromEntries(highlightKeys.map(key => [key, numberPalette(key, highlights[key].tiers)]));
         let windowIndex = null;
+        let metricsSnapshot = null;
         let windowStatus = 'pending';
         let windowRevision = 0;
         const metricUnavailable = { counted: false, wakes: false, activeTime: false };
@@ -372,6 +373,11 @@
                 if (closed || revision !== windowRevision) return;
                 for (const key of metricKeys) metricUnavailable[key] = false;
                 windowIndex = result;
+                metricsSnapshot = {
+                    index: result, capturedAt: new Date().toISOString(),
+                    labels: Object.fromEntries(metricKeys.map(key => [key, rangeText(key)])),
+                    ranges: { visitCountRange: options.counted, wakeCountRange: options.wakes, activeTimeRange: options.activeTime }
+                };
                 windowStatus = 'ready';
                 status = 'ready';
             } catch (_) {
@@ -865,9 +871,10 @@
         // Read the underlying section, not the rendered rows: collapsed or lazy
         // branches are not necessarily present in the information-view DOM.
         async function exportOverview(format) {
-            if (status !== 'ready' || windowStatus !== 'ready' || Object.values(metricUnavailable).some(Boolean)) {
+            if (!metricsSnapshot || status !== 'ready' || windowStatus !== 'ready' || Object.values(metricUnavailable).some(Boolean)) {
                 throw new Error(isEn ? 'Statistics are loading or unavailable.' : '统计数据仍在加载或所选时间范围不可用。');
             }
+            const { index: exportIndex, capturedAt, labels: rangeLabels, ranges: metricRanges } = metricsSnapshot;
             const temporary = card.classList.contains('temp-canvas-node');
             let items, title, description = '';
             const chromeIds = new Map();
@@ -894,19 +901,6 @@
             }
             if (!Array.isArray(items)) throw new Error(isEn ? 'Bookmark tree unavailable.' : '书签树不可用。');
             const indexes = getIndexes();
-            const capturedAt = new Date().toISOString();
-            const ranges = JSON.parse(JSON.stringify(timeSettings));
-            const toMetricRange = setting => {
-                const bounds = timeRange(setting);
-                if (!bounds) return null;
-                const dayLabel = value => { const date = new Date(value); return Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()); };
-                return { start: dayLabel(bounds.start), end: dayLabel(bounds.end) };
-            };
-            const metricRanges = {
-                visitCountRange: toMetricRange(timeSettings.counted),
-                wakeCountRange: toMetricRange(timeSettings.wakes),
-                activeTimeRange: toMetricRange(timeSettings.activeTime)
-            };
             const structureGuide = isEn
                 ? 'Structure: items is the bookmark tree. Each item has a title, type and optional URL, tags, note and children; searchMeta contains that item’s statistics.'
                 : '结构：items 是书签树。每个节点的 title、type、url、tags、note、children 分别是名称、类型、网址、标签、备注和子项；searchMeta 是该节点的统计。';
@@ -919,18 +913,18 @@
                 const folder = !item.url && item.type !== 'bookmark';
                 const itemId = String(item.id || '');
                 const raw = indexes.nodes.get(temporary ? itemId : chromeIds.get(itemId) || itemId) || item;
-                const stats = service.getBookmarkStatsFromIndex(raw, windowIndex);
+                const stats = service.getBookmarkStatsFromIndex(raw, exportIndex);
                 const created = typeof getBookmarkItemCreationTime === 'function'
                     ? getBookmarkItemCreationTime({ id: raw.id, source: temporary ? 'temporary' : 'permanent', rawItem: raw }) : null;
                 const snapshot = {
                     dateAdded: Number(created?.timestamp || raw.dateAdded) || 0,
                     lastVisitTime: Number(stats?.lastVisitTime) || 0,
                     visitCount: Number(stats?.visitCount) || 0,
-                    wakeCount: Number(stats?.wakeCount) || 0,
-                    activeTimeMs: Number(stats?.activeTimeMs) || 0
+                    wakeCount: stats?.hasTrackingData === false ? undefined : stats?.wakeCount,
+                    activeTimeMs: stats?.hasTrackingData === false ? undefined : stats?.activeTimeMs
                 };
                 const itemPath = [...path, name];
-                csvRows.push([id, parentId, index + 1, depth, folder ? 'folder' : 'bookmark', name, item.url || '', itemPath.join(' / '), item.note || '', JSON.stringify(item.tags || []), snapshot.dateAdded ? new Date(snapshot.dateAdded).toISOString() : '', snapshot.lastVisitTime ? new Date(snapshot.lastVisitTime).toISOString() : '', snapshot.visitCount, snapshot.wakeCount, snapshot.activeTimeMs, capturedAt, JSON.stringify(ranges)]);
+                csvRows.push([id, parentId, index + 1, depth, folder ? 'folder' : 'bookmark', name, item.url || '', itemPath.join(' / '), item.note || '', JSON.stringify(item.tags || []), snapshot.dateAdded ? new Date(snapshot.dateAdded).toISOString() : '', snapshot.lastVisitTime ? new Date(snapshot.lastVisitTime).toISOString() : '', snapshot.visitCount, snapshot.wakeCount, snapshot.activeTimeMs, capturedAt]);
                 const existingMeta = { ...item.searchMeta };
                 ['dateAdded', 'visitCountRange', 'wakeCountRange', 'activeTimeRange', 'ranges', 'capturedAt'].forEach(key => delete existingMeta[key]);
                 const { dateAdded, ...statistics } = snapshot;
@@ -943,9 +937,13 @@
             const capturedItems = visit(items, '', [], 0);
             const section = { title, tempKind: 'regular', source: 'information-overview', isSnapshot: true, descriptionMd: description, items: capturedItems };
             const protocol = root.CanvasProtocolBridge?.buildTempSectionJsonProtocol?.(section);
+            const rangeSuffix = key => {
+                const text = rangeLabels[key];
+                return isEn ? ` (${text})` : `（${text}）`;
+            };
             const headers = isEn
-                ? ['Node ID','Parent ID','Order','Depth','Type','Title','URL','Path','Note','Tags','Created','Last visited','Visits','Wakes','Composite ms','Exported','Time ranges']
-                : ['节点ID','父节点ID','同级顺序','层级','类型','名称','网址','路径','备注','标签','创建时间','最近访问','访问次数','唤醒次数','综合毫秒','导出时间','统计时间范围'];
+                ? ['Node ID','Parent ID','Order','Depth','Type','Title','URL','Path','Note','Tags','Created','Last visited',`Visits${rangeSuffix('counted')}`,`Wakes${rangeSuffix('wakes')}`,`Composite ms${rangeSuffix('activeTime')}`,'Exported']
+                : ['节点ID','父节点ID','同级顺序','层级','类型','名称','网址','路径','备注','标签','创建时间','最近访问',`访问次数${rangeSuffix('counted')}`,`唤醒次数${rangeSuffix('wakes')}`,`综合毫秒${rangeSuffix('activeTime')}`,'导出时间'];
             const csvCell = value => `"${String(value ?? '').replace(/"/g, '""')}"`;
             const jsonGuide = [sourceLine, structureGuide,
                 ...root.CanvasExportInfo.metricGuide(!isEn, new Set(['visitCount', 'wakeCount', 'activeTime'])),

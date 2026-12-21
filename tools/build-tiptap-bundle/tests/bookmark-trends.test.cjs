@@ -76,3 +76,15 @@ test('trend filenames use the selected calendar days across years and keep the d
     assert.ok(Buffer.byteLength(name + '.png') < 255);
     assert.ok(name.endsWith('-20251231-20260101'));
 });
+
+test('trend CSV headers localize metric column names and period labels in Chinese and English', async () => {
+    const { trendCsvHeaders } = await trendView;
+    assert.deepEqual(
+        trendCsvHeaders('近7天', true),
+        ['日期', '访问次数（近7天）', '唤醒次数（近7天）', '综合毫秒（近7天）']
+    );
+    assert.deepEqual(
+        trendCsvHeaders('Last 7 days', false),
+        ['date', 'visits (Last 7 days)', 'wakes (Last 7 days)', 'activeTimeMs (Last 7 days)']
+    );
+});

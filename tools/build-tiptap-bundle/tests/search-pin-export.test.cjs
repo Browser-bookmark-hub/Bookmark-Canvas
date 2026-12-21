@@ -255,34 +255,35 @@ test('rich JSON adds structured locations and local scope, native JSON and field
     context.searchUiState.areaSearchScope = { kind: 'folder-cluster', id: 'folder-pinned', source: 'directory', label: '置顶' };
     const rich = await context.buildSearchExportJsonProtocol(harness.protocolContext());
     assert.equal(rich.descriptionMd, '');
-    assert.ok(rich.capturedAt);
-    assert.equal(typeof rich.exportInfo, 'string');
-    assert.doesNotMatch(rich.exportInfo, /[\r\n]/);
-    assert.deepEqual(Object.keys(rich).slice(Object.keys(rich).indexOf('descriptionMd'), Object.keys(rich).indexOf('descriptionMd') + 3), ['descriptionMd', 'capturedAt', 'exportInfo']);
-    assert.equal(rich.ranges, undefined);
-    assert.match(rich.exportInfo, /来源：Bookmark Canvas（书签画布） · https:\/\/github\.com\/Browser-bookmark-hub\/Bookmark-Canvas/);
-    assert.match(rich.exportInfo, /items 是导出的书签树/);
-    assert.match(rich.exportInfo, /searchMeta.*包含所选搜索详情/);
-    assert.match(rich.exportInfo, /locationDetails/);
-    assert.doesNotMatch(rich.exportInfo, /wakeCount|visitCount|activeTimeMs|dateAdded|path/);
+    assert.ok(Object.keys(rich).indexOf('sectionMeta') < Object.keys(rich).indexOf('items'), 'sectionMeta precedes items in rich search JSON');
+    assert.ok(Object.keys(rich).indexOf('searchMeta') < Object.keys(rich).indexOf('items'), 'searchMeta precedes items in rich search JSON');
+    assert.ok(rich.sectionMeta.capturedAt);
+    assert.equal(typeof rich.sectionMeta.exportInfo, 'string');
+    assert.doesNotMatch(rich.sectionMeta.exportInfo, /[\r\n]/);
+    assert.equal(rich.sectionMeta.ranges, undefined);
+    assert.match(rich.sectionMeta.exportInfo, /来源：Bookmark Canvas（书签画布） · https:\/\/github\.com\/Browser-bookmark-hub\/Bookmark-Canvas/);
+    assert.match(rich.sectionMeta.exportInfo, /items 是导出的书签树/);
+    assert.match(rich.sectionMeta.exportInfo, /searchMeta.*包含所选搜索详情/);
+    assert.match(rich.sectionMeta.exportInfo, /locationDetails/);
+    assert.doesNotMatch(rich.sectionMeta.exportInfo, /wakeCount|visitCount|activeTimeMs|dateAdded|path/);
     context.jsonFields = new Set(['locations', 'path', 'dateAdded', 'lastVisitTime', 'visitCount', 'wakeCount', 'activeTime']);
     const allFields = await context.buildSearchExportJsonProtocol(harness.protocolContext());
-    assert.deepEqual(Object.keys(allFields).slice(Object.keys(allFields).indexOf('descriptionMd'), Object.keys(allFields).indexOf('descriptionMd') + 4), ['descriptionMd', 'capturedAt', 'ranges', 'exportInfo']);
+    assert.ok(allFields.sectionMeta);
     for (const field of ['locationDetails', 'directoryPinned', 'path', 'dateAdded', 'lastVisitTime', 'visitCount', 'wakeCount', 'activeTimeMs', 'visitCountRange', 'wakeCountRange', 'activeTimeRange']) {
-      assert.ok(allFields.exportInfo.includes(field), `Chinese guide explains ${field}`);
+      assert.ok(allFields.sectionMeta.exportInfo.includes(field), `Chinese guide explains ${field}`);
     }
-    assert.match(allFields.exportInfo, /start 包含、end 不包含/);
-    assert.deepEqual(Object.keys(allFields.ranges).sort(), ['activeTimeRange', 'visitCountRange', 'wakeCountRange']);
-    assert.ok(Object.values(allFields.ranges).every(value => value === null));
-    for (const line of harness.window.CanvasExportInfo.metricGuide(true, new Set(['visitCount', 'wakeCount', 'activeTime']))) assert.ok(allFields.exportInfo.includes(line));
-    assert.match(allFields.exportInfo, /缺省不代表数值为零/);
-    assert.match(allFields.exportInfo, /导入不会恢复原统计账本/);
+    assert.match(allFields.sectionMeta.exportInfo, /start 包含、end 不包含/);
+    assert.deepEqual(Object.keys(allFields.sectionMeta.ranges).sort(), ['activeTimeRange', 'visitCountRange', 'wakeCountRange']);
+    assert.ok(Object.values(allFields.sectionMeta.ranges).every(value => value === null));
+    for (const line of harness.window.CanvasExportInfo.metricGuide(true, new Set(['visitCount', 'wakeCount', 'activeTime']))) assert.ok(allFields.sectionMeta.exportInfo.includes(line));
+    assert.match(allFields.sectionMeta.exportInfo, /缺省不代表数值为零/);
+    assert.match(allFields.sectionMeta.exportInfo, /导入不会恢复原统计账本/);
     const richEnglish = await context.buildSearchExportJsonProtocol({ ...harness.protocolContext(), isZh: false });
-    assert.doesNotMatch(richEnglish.exportInfo, /[\r\n]/);
-    assert.match(richEnglish.exportInfo, /Source: Bookmark Canvas · https:\/\/github\.com\/Browser-bookmark-hub\/Bookmark-Canvas/);
-    assert.match(richEnglish.exportInfo, /items is the exported bookmark tree/);
-    assert.match(richEnglish.exportInfo, /start is inclusive and end is exclusive/);
-    assert.match(richEnglish.exportInfo, /locationDetails/);
+    assert.doesNotMatch(richEnglish.sectionMeta.exportInfo, /[\r\n]/);
+    assert.match(richEnglish.sectionMeta.exportInfo, /Source: Bookmark Canvas · https:\/\/github\.com\/Browser-bookmark-hub\/Bookmark-Canvas/);
+    assert.match(richEnglish.sectionMeta.exportInfo, /items is the exported bookmark tree/);
+    assert.match(richEnglish.sectionMeta.exportInfo, /start is inclusive and end is exclusive/);
+    assert.match(richEnglish.sectionMeta.exportInfo, /locationDetails/);
     assert.deepEqual(Array.from(rich.items[0].searchMeta.locations), ['1 栏目一', '2 栏目二']);
     assert.deepEqual(Array.from(rich.items[0].searchMeta.locationDetails, location => location.directoryPinned), [true, false]);
     assert.equal(rich.items[0].searchMeta.locationDetails[0].sectionId, 'first');
@@ -296,14 +297,14 @@ test('rich JSON adds structured locations and local scope, native JSON and field
     assert.equal(excluded.items[0].children[0].searchMeta, undefined);
     assert.equal(excluded.items[0].children[0].note, 'personal');
     assert.equal(child.searchMeta.wakeCount, 7, 'export does not modify source metadata');
-    assert.match(excluded.exportInfo, /未选择附带的搜索详情字段/);
-    assert.doesNotMatch(excluded.exportInfo, /locationDetails|wakeCount|visitCount|activeTimeMs|dateAdded/);
+    assert.match(excluded.sectionMeta.exportInfo, /未选择附带的搜索详情字段/);
+    assert.doesNotMatch(excluded.sectionMeta.exportInfo, /locationDetails|wakeCount|visitCount|activeTimeMs|dateAdded/);
     assert.equal(excluded.items[0].searchMeta, undefined);
     assert.equal(excluded.searchMeta.scope.id, 'folder-pinned');
     context.jsonMode = 'native';
     const native = await context.buildSearchExportJsonProtocol(harness.protocolContext());
     assert.equal(native.descriptionMd, '');
-    assert.equal(native.exportInfo, undefined);
+    assert.equal(native.sectionMeta, undefined);
     assert.equal(native.searchMeta, undefined);
     assert.equal(native.items[0].searchMeta, undefined);
     assert.deepEqual(JSON.parse(harness.window.localStorage.getItem(pinKey)), ['temp-first']);
@@ -327,17 +328,25 @@ test('protocol bridge preserves rich item metadata and scope survives the bridge
     context.searchUiState.areaSearchScope = { kind: 'temp', id: 'second', source: 'directory', label: '栏目二' };
     const result = await context.buildSearchExportJsonProtocol(harness.protocolContext());
     assert.equal(result.descriptionMd, '');
-    assert.match(result.exportInfo, /来源：Bookmark Canvas（书签画布）/);
+    assert.match(result.sectionMeta.exportInfo, /来源：Bookmark Canvas（书签画布）/);
     assert.equal(result.format, 'bookmark-canvas-section');
     assert.equal(result.items[0].searchMeta.locationDetails[1].directoryPinned, true);
     assert.equal(result.searchMeta.scope.id, 'second');
+    assert.equal(result.sectionMeta.scope.id, 'second');
     context.__normalizeCanvasRichHtml = value => value;
     context.__coerceDescriptionSourceToHtml = value => value;
     const restored = context.__buildRuntimeTempSectionFromProtocol(result, {
       sectionId: 'imported', color: '#123456', colorLocked: true,
     });
+    assert.match(restored.sectionMeta.exportInfo, /来源：Bookmark Canvas（书签画布）/);
     assert.equal(restored.items[0].searchMeta.locationDetails[1].directoryPinned, true);
     assert.equal(restored.pinned, false);
+    Object.assign(restored.sectionMeta, { isSnapshot: true, lineageScope: 'cleared', descFontSize: 26 });
+    const cleaned = harness.window.CanvasProtocolBridge.buildTempSectionJsonProtocol(restored);
+    for (const name of ['isSnapshot', 'lineageScope', 'descFontSize']) {
+      assert.equal(cleaned[name], undefined);
+      assert.equal(cleaned.sectionMeta[name], undefined);
+    }
     assert.deepEqual(JSON.parse(harness.window.localStorage.getItem(pinKey)), ['temp-second']);
 
     const infoSnapshot = harness.window.CanvasProtocolBridge.buildTempSectionJsonProtocol({
@@ -481,7 +490,7 @@ test('tracking fields share values across table MD/CSV, grid MD and rich JSON; n
     assert.equal(rich.searchMeta.wakeCountRange, undefined); assert.equal(rich.searchMeta.activeTimeRange, undefined);
     h.context.jsonFields = fields;
     const output = await h.context.buildSearchExportJsonProtocol({ ...h.protocolContext(row), exportSnapshot: snapshot });
-    assert.deepEqual(JSON.parse(JSON.stringify(output.ranges)), { wakeCountRange: {start:1,end:2}, activeTimeRange: {start:3,end:4} });
+    assert.deepEqual(JSON.parse(JSON.stringify(output.sectionMeta.ranges)), { wakeCountRange: {start:1,end:2}, activeTimeRange: {start:3,end:4} });
     assert.equal(output.items[0].searchMeta.wakeCountRange, undefined);
     const native={title:row.title,url:row.url};h.context.attachSearchMetaToJsonPayloadItem(native,row,false,fields,snapshot);
     assert.equal(native.searchMeta,undefined);
@@ -510,7 +519,7 @@ test('missing tracking data stays distinct from recorded zero across search expo
   } finally { h.close(); }
 });
 
-test('rich JSON keeps a zero visit count and its captured range at the top level', async () => {
+test('rich JSON keeps a zero visit count and its captured range in sectionMeta', async () => {
   const h = createHarness();
   try {
     h.context.jsonFields = new Set(['visitCount']);
@@ -520,7 +529,7 @@ test('rich JSON keeps a zero visit count and its captured range at the top level
     const output = await h.context.buildSearchExportJsonProtocol({ ...h.protocolContext(), exportSnapshot: snapshot });
     assert.equal(output.items[0].searchMeta.visitCount, 0);
     assert.equal(output.items[0].searchMeta.visitCountRange, undefined);
-    assert.deepEqual(JSON.parse(JSON.stringify(output.ranges)), { visitCountRange: { start: 10, end: 20 } });
+    assert.deepEqual(JSON.parse(JSON.stringify(output.sectionMeta.ranges)), { visitCountRange: { start: 10, end: 20 } });
   } finally { h.close(); }
 });
 

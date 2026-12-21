@@ -92,8 +92,8 @@ test('Info & Tracking modal renders origin banner, live sessions, multi-mode ran
         ['docs.example/b', { visitCount: 4, lastVisitTime: now - 5000, domain: 'docs.example', title: 'Beta Docs' }]
       ])
     }),
-    ensureVisitWindow: async () => ({ urlMap: new Map([
-      ['github.com/a', { visitCount: 25 }], ['docs.example/b', { visitCount: 4 }]
+    ensureVisitWindow: async bounds => ({ urlMap: new Map([
+      ['github.com/a', { visitCount: bounds.end - bounds.start === 7 * 86400000 ? 3 : 25 }], ['docs.example/b', { visitCount: 4 }]
     ]) }),
     performIncrementalDeltaSync: async () => {},
     resetVisitStats: async () => now
@@ -278,7 +278,10 @@ test('Info & Tracking modal renders origin banner, live sessions, multi-mode ran
       assert.equal(result.schemaVersion, 2);
       assert.equal(result.readOnly, true);
       assert.equal(result.ledger, ledger);
-      assert.ok(result.capturedAt);
+      assert.ok(result.sectionMeta);
+      assert.ok(result.sectionMeta.capturedAt);
+      assert.equal(result.sectionMeta.scope.ledger, ledger);
+      assert.ok(result.sectionMeta.exportInfo.includes('Each record covers one canonical URL'));
       assert.deepEqual(Object.keys(result.stores), [ledger]);
       return result.stores[ledger];
     }
@@ -504,29 +507,32 @@ test('Info & Tracking modal renders origin banner, live sessions, multi-mode ran
     const exportedJson = JSON.parse(downloads[0].content);
     assert.equal(exportedJson.format, 'bookmark-canvas-section');
     assert.equal(exportedJson.items.length, 2);
-    assert.match(exportedJson.items[0].note, /综合时长/);
+    assert.match(exportedJson.items[0].note, /^#1（近30天）.*综合时长/);
     assert.equal(exportedJson.items[0].noteColor, 'gray');
+    assert.ok(exportedJson.sectionMeta.timezone);
+    assert.equal(exportedJson.sectionMeta.scope.kind, 'ranking');
     assert.equal(exportedJson.items[0].searchMeta.compositeMs, exportedJson.items[0].searchMeta.activeTimeMs);
     assert.equal(exportedJson.items[0].searchMeta.wakeCount, 6);
     assert.equal(exportedJson.exportInfo, undefined);
     assert.match(exportedJson.descriptionMd, /来源：Bookmark Canvas（书签画布） · https:\/\/github\.com\/Browser-bookmark-hub\/Bookmark-Canvas/);
     const metaJson = JSON.parse(downloads[1].content);
+    assert.ok(Object.keys(metaJson).indexOf('sectionMeta') < Object.keys(metaJson).indexOf('items'), 'sectionMeta precedes items in ranking JSON');
     assert.equal(metaJson.descriptionMd, '');
     assert.equal(metaJson.items[0].note, undefined);
     assert.ok(metaJson.items[0].searchMeta.activeTimeMs > 0);
     assert.equal(metaJson.items[0].searchMeta.wakeCount, 6);
-    assert.ok(metaJson.capturedAt);
-    assert.equal(typeof metaJson.exportInfo, 'string');
-    assert.doesNotMatch(metaJson.exportInfo, /[\r\n]/);
-    assert.deepEqual(Object.keys(metaJson).slice(Object.keys(metaJson).indexOf('descriptionMd'), Object.keys(metaJson).indexOf('descriptionMd') + 4), ['descriptionMd', 'capturedAt', 'ranges', 'exportInfo']);
-    for (const line of window.CanvasExportInfo.metricGuide(true, new Set(['visitCount', 'wakeCount', 'activeTime']))) assert.ok(metaJson.exportInfo.includes(line));
+    assert.ok(metaJson.sectionMeta.capturedAt);
+    assert.equal(typeof metaJson.sectionMeta.exportInfo, 'string');
+    assert.doesNotMatch(metaJson.sectionMeta.exportInfo, /[\r\n]/);
+    assert.ok(metaJson.sectionMeta.ranges);
+    for (const line of window.CanvasExportInfo.metricGuide(true, new Set(['visitCount', 'wakeCount', 'activeTime']))) assert.ok(metaJson.sectionMeta.exportInfo.includes(line));
     assert.equal(metaJson.items[0].searchMeta.capturedAt, undefined);
     assert.equal(metaJson.items[0].searchMeta.activeTimeRange, undefined);
     for (const field of Object.keys(metaJson.items[0].searchMeta)) {
-      assert.ok(metaJson.exportInfo.includes(field), `ranking guide explains ${field}`);
+      assert.ok(metaJson.sectionMeta.exportInfo.includes(field), `ranking guide explains ${field}`);
     }
-    assert.match(metaJson.exportInfo, /来源：Bookmark Canvas/);
-    assert.match(metaJson.exportInfo, /visitCountRange/);
+    assert.match(metaJson.sectionMeta.exportInfo, /来源：Bookmark Canvas/);
+    assert.match(metaJson.sectionMeta.exportInfo, /visitCountRange/);
     const transferSrc = fs.readFileSync(path.join(historyRoot, 'transfer_AI_sync/import-export-transfer-feature.js'), 'utf8');
     const importStart = transferSrc.indexOf('async function importJsonBookmarks(');
     const importEnd = transferSrc.indexOf('\n}', importStart);
@@ -562,11 +568,37 @@ test('Info & Tracking modal renders origin banner, live sessions, multi-mode ran
     modal.querySelector('[data-role="ranking-export-btn"]').click();
     [...modal.querySelectorAll('.info-manage-export-drawer .info-manage-chip-btn')].find(b => b.textContent.includes('JSON · 字段')).click();
     await new Promise(r => setTimeout(r, 20));
-    const timeWindow = JSON.parse(downloads.at(-1).content).ranges;
+    const timeWindow = JSON.parse(downloads.at(-1).content).sectionMeta.ranges;
     assert.ok(timeWindow.activeTimeRange.start < timeWindow.activeTimeRange.end);
     assert.deepEqual(timeWindow.activeTimeRange, timeWindow.wakeCountRange);
-    assert.equal(timeWindow.visitCountRange, null, 'visit counts remain lifetime for time ranking');
+    assert.deepEqual(timeWindow.visitCountRange, timeWindow.activeTimeRange);
+    assert.equal(JSON.parse(downloads.at(-1).content).items[0].searchMeta.visitCount, 3);
+    modal.querySelector('[data-role="ranking-export-btn"]').click();
+    [...modal.querySelectorAll('.info-manage-export-drawer .info-manage-chip-btn')].find(b => b.textContent.includes('导出 CSV')).click();
+    await new Promise(r => setTimeout(r, 20));
+    const [header, firstRow] = downloads.at(-1).content.split('\r\n');
+    assert.match(header, /访问次数（近7天）/);
+    assert.match(firstRow, /"3","https:\/\/github.com\/a"/);
     assert.equal(timeWindow.ranges, undefined);
+    const originalWindow = window.HistoryStatsService.ensureVisitWindow;
+    let resolveSlow;
+    window.HistoryStatsService.ensureVisitWindow = () => new Promise(resolve => { resolveSlow = resolve; });
+    modal.querySelector('[data-range="30"]').click();
+    await new Promise(r => setTimeout(r, 10));
+    const trigger = modal.querySelector('[data-role="ranking-export-btn"]');
+    assert.equal(trigger.disabled, true);
+    window.HistoryStatsService.ensureVisitWindow = originalWindow;
+    modal.querySelector('[data-range="7"]').click();
+    await new Promise(r => setTimeout(r, 20));
+    resolveSlow({ urlMap: new Map([['github.com/a', { visitCount: 987 }]]) });
+    await new Promise(r => setTimeout(r, 10));
+    assert.equal(trigger.disabled, false);
+    trigger.click();
+    [...modal.querySelectorAll('.info-manage-export-drawer .info-manage-chip-btn')].find(b => b.textContent.includes('JSON · 字段')).click();
+    await new Promise(r => setTimeout(r, 20));
+    const latest = JSON.parse(downloads.at(-1).content);
+    assert.deepEqual(latest.sectionMeta.ranges, timeWindow);
+    assert.equal(latest.items[0].searchMeta.visitCount, 3);
     const metricSelect = modal.querySelector('select[aria-label="排行指标"]');
     metricSelect.value = 'visits';
     metricSelect.dispatchEvent(new window.Event('change'));
@@ -574,7 +606,7 @@ test('Info & Tracking modal renders origin banner, live sessions, multi-mode ran
     modal.querySelector('[data-role="ranking-export-btn"]').click();
     [...modal.querySelectorAll('.info-manage-export-drawer .info-manage-chip-btn')].find(b => b.textContent.includes('JSON · 字段')).click();
     await new Promise(r => setTimeout(r, 20));
-    assert.ok(JSON.parse(downloads.at(-1).content).ranges.visitCountRange.start > 0);
+    assert.ok(JSON.parse(downloads.at(-1).content).sectionMeta.ranges.visitCountRange.start > 0);
     metricSelect.value = 'composite';
     metricSelect.dispatchEvent(new window.Event('change'));
     modal.querySelector('[data-range="all"]').click();
@@ -591,7 +623,7 @@ test('Info & Tracking modal renders origin banner, live sessions, multi-mode ran
       assert.equal(group.note, undefined);
       assert.ok(group.searchMeta.bookmarkCount > 0);
       assert.ok(group.searchMeta.activeTimeMs > 0);
-      assert.match(JSON.parse(downloads.at(-1).content).exportInfo, /bookmarkCount/);
+      assert.match(JSON.parse(downloads.at(-1).content).sectionMeta.exportInfo, /bookmarkCount/);
     }
     modal.querySelector('[data-role="live-export-btn"]').click();
     modal.querySelector('.info-manage-json-help').click();
@@ -608,13 +640,15 @@ test('Info & Tracking modal renders origin banner, live sessions, multi-mode ran
     assert.ok(Number.isFinite(live.searchMeta.activeRatio));
     assert.equal(live.searchMeta.visitCount, undefined);
     const liveExport = JSON.parse(downloads.at(-1).content);
-    assert.deepEqual(liveExport.ranges, { wakeCountRange: null, activeTimeRange: null });
-    const liveGuide = liveExport.exportInfo;
+    assert.ok(Object.keys(liveExport).indexOf('sectionMeta') < Object.keys(liveExport).indexOf('items'), 'sectionMeta precedes items in live JSON');
+    assert.deepEqual(liveExport.sectionMeta.ranges, { wakeCountRange: {kind:'current-session'}, activeTimeRange: {kind:'current-session'} });
+    const liveGuide = liveExport.sectionMeta.exportInfo;
     for (const field of Object.keys(live.searchMeta)) assert.ok(liveGuide.includes(field), `live guide explains ${field}`);
     modal.querySelector('[data-role="live-export-btn"]').click();
     [...modal.querySelectorAll('.info-manage-export-drawer .info-manage-chip-btn')].find(b => b.textContent.includes('JSON · 备注')).click();
     await new Promise(r => setTimeout(r, 20));
     const liveNote = JSON.parse(downloads.at(-1).content).items[0];
+    assert.equal(liveNote.searchMeta.visitCount, undefined);
     assert.equal(liveNote.noteColor, 'gray');
     assert.equal(liveNote.searchMeta.compositeMs, liveNote.searchMeta.activeTimeMs);
     modal.querySelector('[data-role="live-export-btn"]').click();
@@ -930,4 +964,60 @@ test('leaderboard loads batches within the selected top limit and preserves scro
     assert.match(list.textContent, /no statistics/);
     assert.equal(actions.children.length, 0);
   } finally { dom.window.close(); }
+});
+
+test('time tracking ledger export computes recentDays bounds without overflowing the call stack on large ledgers', async () => {
+  const dom = new JSDOM('<!doctype html><body></body>', { url: 'https://canvas.test/', runScripts: 'outside-only' });
+  const { window } = dom;
+  try {
+    const ctx = dom.getInternalVMContext();
+    window.HTMLDialogElement.prototype.showModal = function () { this.open = true; };
+    window.HTMLDialogElement.prototype.close = function () { this.open = false; this.dispatchEvent(new window.Event('close')); };
+    window.currentLang = 'zh_CN';
+    const downloads = [];
+    const toasts = [];
+    window.showCanvasToastSafe = (msg, type) => toasts.push({ msg, type });
+    window.downloadSearchExportTextFile = async (content, filename) => { downloads.push({ filename, content }); return true; };
+
+    const largeRecords = Array.from({ length: 1500 }, (_, i) => {
+      const recentDays = {};
+      for (let d = 0; d < 95; d++) recentDays[String(20000 + d)] = [60000, 30000, 1, 1730000000000];
+      return { canonicalUrl: `example.com/p/${i}`, archive: [0, 0, 0, 0], recentDays };
+    });
+
+    window.chrome = {
+      bookmarks: { getTree: async () => [{ id: '0', children: [] }] },
+      storage: { local: { get: async () => ({}) }, onChanged: { addListener() {} } }
+    };
+    window.BookmarkCanonicalUrl = { parseCanonicalUrl: (u) => ({ canonicalUrl: String(u).replace(/^https?:\/\//, ''), domain: 'example.com' }) };
+    window.TimeTrackingClient = {
+      revision: 1,
+      command: async () => ({ now: Date.now(), records: [], activeSessions: [], settings: { enabled: true }, pending: {} })
+    };
+    window.SearchIndexDb = {
+      getBookmarkVisitStats: async () => ({ archiveItems: [], dayBuckets: [], variants: [], titleAliases: [], missingTargets: [], knownTargets: [] }),
+      getBookmarkVisitMeta: async () => ({ savedAt: Date.now() }),
+      getAllTimeTrackingRecords: async () => largeRecords
+    };
+
+    vm.runInContext(fs.readFileSync(path.join(historyRoot, 'canvas_export_info.js'), 'utf8'), ctx);
+    vm.runInContext(manageSrc.replace(/import\('\.\/tracking\/time_tracking_core\.js'\)/g, 'Promise.resolve(window.__trackingCoreMock)'), ctx);
+    window.__trackingCoreMock = { DAY_MS: 86400000, summarizeRecord: () => ({ compositeMs: 0, pureActiveMs: 0, wakeCount: 0, lastActiveTime: 0 }), localDay: () => 20094, RETAIN_DAYS: 95 };
+
+    await window.CanvasInfoManage.open();
+    const modal = window.document.getElementById('canvasInfoManageModal');
+    const timeBtn = [...modal.querySelectorAll('button')].find(b => b.textContent.includes('导出时间追踪账本'));
+    assert.ok(timeBtn);
+    timeBtn.click();
+    await new Promise(r => setTimeout(r, 80));
+    modal.close();
+
+    assert.equal(downloads.length, 1);
+    assert.equal(toasts.at(-1)?.type, 'success');
+    const parsed = JSON.parse(downloads[0].content);
+    assert.deepEqual(parsed.sectionMeta.ranges.recentDays, { start: 20000, end: 20095, unit: 'local-day-number' });
+    assert.equal(parsed.stores.timeTracking.records.length, 1500);
+  } finally {
+    dom.window.close();
+  }
 });

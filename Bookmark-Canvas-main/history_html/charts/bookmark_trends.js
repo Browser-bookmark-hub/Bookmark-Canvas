@@ -115,6 +115,13 @@ function csvCell(value) {
     return `"${String(value ?? '').replace(/"/g, '""')}"`;
 }
 
+export function trendCsvHeaders(period, zh) {
+    const withPeriod = label => zh ? `${label}（${period}）` : `${label} (${period})`;
+    return zh
+        ? ['日期', withPeriod('访问次数'), withPeriod('唤醒次数'), withPeriod('综合毫秒')]
+        : ['date', withPeriod('visits'), withPeriod('wakes'), withPeriod('activeTimeMs')];
+}
+
 export function trendExportName(rows, name, kind, zh) {
     const prefix = zh ? '书签画布' : 'Bookmark-Canvas';
     const type = kind === 'domain' ? (zh ? '域名' : 'Domain')
@@ -500,12 +507,20 @@ export async function openBookmarkTrends({ url, title, favicon, loadFolder, load
 
     const partialVisitsMessage = t('部分访问记录读取失败，仅显示已读取的次数。', 'Some visits could not be read. Only available visits are shown.');
     const exportName = () => trendExportName(rows, objectName, kind, zh);
+    const selectedRangeLabel = () => {
+        if (selectedRange.preset === 'custom') return `${selectedRange.start}${zh ? '至' : ' – '}${selectedRange.end}`;
+        if (selectedRange.preset === 'all') return t('全部可用日明细', 'All available days');
+        if (selectedRange.preset === '1') return t('今天', 'Today');
+        return t(`近${selectedRange.preset}天`, `Last ${selectedRange.preset} days`);
+    };
     async function exportCurrent() {
         if (!rows?.length) return;
         const date = row => localDateValue(row.date);
         const exportRows = rows.map(row => ({ date: date(row), visits: row.visits, wakes: row.wakes, activeTimeMs: row.time }));
+        const period = selectedRangeLabel();
+        const headers = trendCsvHeaders(period, zh);
         const content = '\uFEFF' + [
-            ['date', 'visits', 'wakes', 'activeTimeMs'],
+            headers,
             ...exportRows.map(row => [row.date, row.visits, row.wakes, row.activeTimeMs])
         ].map(row => row.map(csvCell).join(',')).join('\r\n');
         const filename = exportName() + '.csv';

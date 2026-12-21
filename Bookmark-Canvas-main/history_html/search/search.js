@@ -7121,8 +7121,8 @@ async function buildSearchExportJsonProtocol(context) {
         for (const [field, range] of [['visitCount', 'visitCountRange'], ['wakeCount', 'wakeCountRange'], ['activeTime', 'activeTimeRange']]) {
             if (jsonFieldsSet.has(field)) ranges[range] = exportSnapshot[range] || null;
         }
-        protocol = window.CanvasExportInfo.addToProtocol(protocol, { guide: guide.join('\n'), capturedAt: new Date().toISOString(), ranges });
-        if (exportSnapshot.scope) protocol.searchMeta = { query: context.query || '', scope: exportSnapshot.scope };
+        const searchMeta = exportSnapshot.scope ? { query: context.query || '', scope: exportSnapshot.scope } : undefined;
+        protocol = window.CanvasExportInfo.addToProtocol(protocol, { guide: guide.join('\n'), capturedAt: new Date().toISOString(), ranges, searchMeta, scope: exportSnapshot.scope });
     }
     return protocol;
 }

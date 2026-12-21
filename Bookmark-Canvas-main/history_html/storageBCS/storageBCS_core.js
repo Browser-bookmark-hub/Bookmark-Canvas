@@ -3396,7 +3396,7 @@ function __buildPermanentSectionJsonMarkdown(bookmarkTree, descriptionOverride =
 function __buildTempSectionJsonProtocol(section) {
     const normalizedProtocol = __normalizeTempSectionProtocolObject(section) || __buildTempSectionProtocol(section);
     const sectionMeta = normalizedProtocol && normalizedProtocol.sectionMeta ? normalizedProtocol.sectionMeta : {};
-    const sectionId = String((section && section.id) || sectionMeta.id || '').trim();
+    const sectionId = String((section && section.id) || section?.sectionMeta?.id || sectionMeta.id || '').trim();
     const items = __buildTempSectionProtocolItems(
         Array.isArray(section && section.items)
             ? section.items
@@ -3409,7 +3409,8 @@ function __buildTempSectionJsonProtocol(section) {
     const explicitTempKind = String(sectionMeta.tempKind || (section && section.tempKind) || '').trim().toLowerCase();
     const tempKind = (explicitTempKind === 'special' || explicitTempKind === 'regular')
         ? explicitTempKind
-        : (__isSpecialTempSection(section) ? 'special' : 'regular');
+        : (typeof __isSpecialTempSection === 'function' && __isSpecialTempSection(section) ? 'special' : 'regular');
+    const preservedSectionMeta = __supplementalSectionMeta(sectionMeta);
     const payload = {
         format: __CANVAS_SECTION_JSON_FORMAT,
         schemaVersion: 2,
@@ -3422,6 +3423,7 @@ function __buildTempSectionJsonProtocol(section) {
         source: normalizedSource,
         descriptionMd: String(sectionMeta.descriptionMd == null ? '' : sectionMeta.descriptionMd),
         isSnapshot: sectionMeta.isSnapshot ? true : undefined,
+        ...(Object.keys(preservedSectionMeta).length ? { sectionMeta: preservedSectionMeta } : {}),
         items
     };
     [
@@ -7763,6 +7765,20 @@ function __buildTempSectionProtocolItemPayload(itemInput, sectionIdFallback = ''
     return payload;
 }
 
+function __supplementalSectionMeta(sectionMeta) {
+    const structuralMetaKeys = new Set([
+        'id', 'label', 'title', 'tempKind', 'source', 'descriptionMd', 'isSnapshot',
+        'descFontSize', 'descDisplayMode', 'descDisplayRows', 'descEditMode',
+        'descEditRows', 'suppressPlaceholder', 'lineageScope'
+    ]);
+    const preservedSectionMeta = {};
+    Object.entries(sectionMeta).forEach(([key, value]) => {
+        if (structuralMetaKeys.has(key) || typeof value === 'undefined') return;
+        preservedSectionMeta[key] = value;
+    });
+    return preservedSectionMeta;
+}
+
 function __buildTempSectionProtocolMeta(section) {
     const normalizedSource = __normalizeTempSectionSourceKey(section && section.source);
     const normalizedLabel = __normalizeTempSectionProtocolLabel(section);
@@ -7771,12 +7787,18 @@ function __buildTempSectionProtocolMeta(section) {
         ? explicitTempKind
         : (normalizedSource && SPECIAL_TEMP_SOURCE_SET.has(normalizedSource)
             ? 'special'
-            : (__isSpecialTempSection(section) ? 'special' : 'regular'));
-    const meta = {
+            : (typeof __isSpecialTempSection === 'function' && __isSpecialTempSection(section) ? 'special' : 'regular'));
+    const suppliedMeta = section && section.sectionMeta && typeof section.sectionMeta === 'object'
+        ? __cloneCanvasProtocolJson(section.sectionMeta)
+        : {};
+    const meta = suppliedMeta && typeof suppliedMeta === 'object' && !Array.isArray(suppliedMeta)
+        ? __supplementalSectionMeta(suppliedMeta)
+        : {};
+    Object.assign(meta, {
         tempKind: resolvedTempKind,
         title: String(section && section.title || '').trim(),
         descriptionMd: __normalizeTempSectionDescriptionMarkdown(section)
-    };
+    });
     if (section && section.isSnapshot) meta.isSnapshot = true;
 
     meta.label = normalizedLabel;
@@ -7837,11 +7859,15 @@ function __normalizeTempSectionProtocolObject(protocolInput) {
     const source = __cloneCanvasProtocolJson(protocolInput);
     if (!source) return null;
 
-    const rawMeta = source.sectionMeta && typeof source.sectionMeta === 'object'
+    // Older protocols nest structural fields. Current runtime edits and JSON
+    // exports keep them at the top level, alongside supplemental sectionMeta.
+    const nestedMeta = source.sectionMeta && typeof source.sectionMeta === 'object'
         ? source.sectionMeta
-        : source;
+        : {};
+    const rawMeta = Object.prototype.hasOwnProperty.call(source, 'title') && source.id
+        ? source : { ...nestedMeta, ...source };
     const sectionLike = {
-        id: source.sectionId || source.id || null,
+        id: source.sectionId || source.id || nestedMeta.id || null,
         tempKind: rawMeta.tempKind,
         label: rawMeta.label,
         lineageScope: rawMeta.lineageScope,
@@ -7858,6 +7884,7 @@ function __normalizeTempSectionProtocolObject(protocolInput) {
     if (Object.prototype.hasOwnProperty.call(rawMeta, 'suppressPlaceholder')) {
         sectionLike.suppressPlaceholder = rawMeta.suppressPlaceholder;
     }
+    sectionLike.sectionMeta = nestedMeta;
     const sectionMeta = __buildTempSectionProtocolMeta(sectionLike);
     let sourceItems = [];
     if (Array.isArray(source.items)) {
@@ -7956,6 +7983,7 @@ function __buildRuntimeTempSectionFromProtocol(protocolInput, options = {}) {
         colorLocked: typeof options.colorLocked === 'boolean' ? options.colorLocked : __getDefaultTempColorLockedState(),
         pinned: !!options.pinned
     };
+    restored.sectionMeta = __supplementalSectionMeta(__cloneCanvasProtocolJson(sectionMeta) || {});
 
     const optionLabel = String(options && options.label || '').trim();
     const optionTempKind = String(options && options.tempKind || '').trim().toLowerCase();

@@ -34,8 +34,7 @@ All section JSONs in this package are tree-structured. Do not feed large files i
   2. **group nodes (`type: "group"`)**: Card groups defined purely by geometry (`x, y, width, height`), no `children`; member cards must fit inside group bounds, **never create edges to parent group**; nested groups are allowed and a node may geometrically belong to multiple containing groups—treat this as valid topology, not duplicate ownership to clean up;
   3. **text nodes (`type: "text"`)**: Blank cards or Markdown prompts, supporting `==highlight==` and safe HTML. Prefer existing formatting; explain and offer alternative formatting when an actual rendering compatibility issue arises; never overwrite them with bookmark JSON without authorization; edit `text` by node ID without loading the entire canvas into context;
   4. **Geometry avoidance & CJK sizing**: Non-group nodes must not overlap when adding, moving or reordering cards; preserve pre-existing overlap from imports or blank-card placeholders, but do not extend it; leave padding; provide ample width/height for CJK/long text;
-  5. **edges (`edges[]`)**: `fromNode`/`toNode` must reference existing nodes; preserve semantic relationship `label`. The default single arrow omits `fromEnd` and `toEnd`; use `toEnd: "none"` for no arrow and `fromEnd: "arrow"` for arrows at both ends. Preserve existing arrow semantics when editing edges;
-  6. **Hint (User-Copied Prompts)**: Objects pasted with `type: "bookmark-canvas-anchor"` (anchor camera) or `workspaceType: "pinned"` (pinned workspace) are copied from the app and input by the user as additional prompts. Their payloads already include an embedded `description`. They serve as external conversation context, not `.canvas` nodes, and must never be written into `.canvas` files; use them only to help locate on-screen viewports or focal assets.
+  5. **edges (`edges[]`)**: `fromNode`/`toNode` must reference existing nodes; preserve semantic relationship `label`. The default single arrow omits `fromEnd` and `toEnd`; use `toEnd: "none"` for no arrow and `fromEnd: "arrow"` for arrows at both ends. Preserve existing arrow semantics when editing edges.
 ```json
 {
 	"nodes":[
@@ -245,6 +244,14 @@ All section JSONs in this package are tree-structured. Do not feed large files i
 }
 ```
 
+### 2.6 Copying and Importing External Spatial and Temporal Context
+
+Read the timezone and each metric’s own range. Current sessions use current-session. Lifetime metrics use null. Ledger recentDays bounds are observed local day numbers, start inclusive and end exclusive. Null means no daily detail. Missing days or metrics do not imply zero.
+
+Use pasted anchors, pinned workspaces and separate analysis files to locate and interpret canvas content. Never write them directly into `.canvas`. Follow the copied `description`. Use `camera` and `visibleRange` from an anchor (`type: "bookmark-canvas-anchor"`) to locate the viewport and check `nodes` and `edges` from a pinned workspace (`workspaceType: "pinned"`) against the current canvas. `timestamp` and `meta.generatedAt` record the respective copy times.
+
+For JSON exports of the information view, search, rankings, active tracking or either ledger supplied through third-party files, sync packages or research libraries, check the file or section’s `sectionMeta` when available. Use `capturedAt` for snapshot time, `ranges` and `exportInfo` for each metric’s window and counting rules, and any spatial references for location. Keep this context when extracting a single entry. Leave missing ranges unknown.
+
 -----------------------------------------------------------------------------
 
 ## 3. Constraint System
@@ -263,6 +270,6 @@ Grouped by decision domain: check structural/permission constraints before any w
 
 ### 3.3 Operating Guidelines
 - **Search & Locate Large JSON**: Avoid loading a large JSON file into context. When Bookmark Research is available, follow its own Skill; otherwise use the host's available local search tools. Use indexing capabilities when available; an index is not required for a one-time query. Read only the matching source entries and needed context. Track each target's source path, item ID and ancestor path, and use the source file as the authority when editing.
-- **Temporal Context & Evolution**: ID dates indicate generation. Git records version changes, not necessarily collection or reading. Anchor `timestamp` and pinned slice `meta.generatedAt` record copying time; do not guess missing dates. Follow this file's permanent-tree rules for Chrome time fields. The `syncing` value shown for browser roots is illustrative and read-only; use the exported value.
+- **Temporal Context & Evolution**: ID dates indicate generation. Git records version changes, not necessarily collection or reading. See 2.6 for dates in external context. Do not guess missing dates. Follow this file's permanent-tree rules for Chrome time fields. The `syncing` value shown for browser roots is illustrative and read-only; use the exported value.
 - **Layout & Colors**: When adding, moving, resizing or rearranging cards, use tools to check target rectangles for overlap with other non-group cards. Valid group containment is not overlap; handle existing overlap under this file's canvas rules. Choose positions using the specified destination and anchor context. For placement "here/in the current viewport," the entire card should fit in blank space within `visibleRange`; intersection alone is insufficient. Keep CJK and long text readable, explain and adjust if space is insufficient, and recheck final coordinates and sizes after writing. Reuse existing colors and follow user requests; do not recolor unrelated cards during local edits.
 - **Task Resumption & Checks**: After a long conversation resumes, reread target data and relevant rules before writing; when delegating to native host (sub-)agents, provide package and guide paths, target IDs and destinations. After editing, verify targeted changes within scope against the corresponding explanations and examples in `## 2. Example-Driven Schemas & Contracts` and applicable rules in `## 3. Constraint System`: check JSON validity and placeholder structures, generated ID formats, and hierarchy consistency; if the edit involves canvas layout, verify card overlap, target bounds, and reference endpoints. Inspect the diff for accidental deletions, lost unknown fields or changes outside the task scope, and report unverified points.

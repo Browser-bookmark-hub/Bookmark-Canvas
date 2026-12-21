@@ -395,7 +395,7 @@ test('trend downloads share actual dates, with a self-contained image and a four
     });
     const csv = await save('csv');
     const lines = csv.bytes.toString('utf8').replace(/^\uFEFF/, '').split('\r\n');
-    assert.equal(lines[0], '"date","visits","wakes","activeTimeMs"');
+    assert.equal(lines[0], '"日期","访问次数（近7天）","唤醒次数（近7天）","综合毫秒（近7天）"');
     assert.equal(lines.length, 8);
     assert.ok(lines.every(line => line.split(',').length === 4));
     const stamp = line => line.slice(1, 11).replaceAll('-', '');
