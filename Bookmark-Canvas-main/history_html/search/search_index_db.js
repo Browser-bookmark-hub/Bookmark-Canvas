@@ -766,6 +766,16 @@
         return (await openSearchDb()).get(STORE_META, BOOKMARK_STATS_KEY);
     }
 
+    // Read one revision without migrating metadata or swallowing database errors.
+    async function readVisitLedgerForExport() {
+        const db = await openSearchDb();
+        const tx = db.transaction(STORE_META, 'readonly');
+        const [meta, record] = await Promise.all([
+            tx.store.get(BOOKMARK_STATS_META_KEY), tx.store.get(BOOKMARK_STATS_KEY), tx.done
+        ]);
+        return { meta, record };
+    }
+
     async function resetBookmarkVisitStats() {
         const db = await openSearchDb();
         const tx = db.transaction(STORE_META, 'readwrite');
@@ -779,7 +789,7 @@
         return at;
     }
     globalThis.SearchIndexDb = {
-        resetBookmarkVisitStats, getBookmarkVisitMeta, readBookmarkVisitStatsForOverview,
+        resetBookmarkVisitStats, getBookmarkVisitMeta, readVisitLedgerForExport, readBookmarkVisitStatsForOverview,
         getAllTimeTrackingRecords: async () => (await openSearchDb()).getAll('time_tracking'),
         getSingleTimeTrackingRecord: async url => (await openSearchDb()).get('time_tracking', url),
         clearLegacyChromeStorageIndex,

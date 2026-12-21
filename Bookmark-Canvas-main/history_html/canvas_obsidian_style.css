@@ -5305,39 +5305,54 @@ html.side-panel-mode .perf-tri-state button {
 .canvas-mermaid-lightbox-header {
     position: absolute;
     top: max(8px, env(safe-area-inset-top));
-    left: 50%;
-    transform: translateX(-50%);
+    /* Keep the toolbar in the upper-right corner without covering the
+       lightbox's vertical scrollbar. The last button's right edge lines up
+       with the scrollbar track's left edge. */
+    right: calc(max(6px, env(safe-area-inset-right)) + 12px + 8px);
     z-index: 2000010 !important;
     display: flex;
     align-items: center;
-    gap: 6px;
-    padding: 4px 8px;
-    border-radius: 20px;
-    background: rgba(30, 32, 35, 0.92);
-    backdrop-filter: blur(12px);
-    -webkit-backdrop-filter: blur(12px);
-    border: 1px solid rgba(255, 255, 255, 0.16);
-    box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45);
-    color: #f3f4f6;
+    gap: 5px;
+    padding: 6px;
+    border-radius: 8px;
+    background: var(--bg-elevated, #f8f8f5);
+    border: 1px solid var(--border-strong, #191b19);
+    box-shadow: var(--shadow-lg, 0 10px 15px -3px rgba(0, 0, 0, 0.05), 0 4px 6px -4px rgba(0, 0, 0, 0.05));
+    color: var(--text-primary, #18181b);
     user-select: none;
+}
+
+[data-theme="dark"] .canvas-mermaid-lightbox-header {
+    background: var(--bg-elevated, #242526);
+    border-color: var(--border-color, #4a4b4c);
+    box-shadow: var(--shadow-lg, 0 4px 16px rgba(0, 0, 0, 0.5));
+    color: var(--text-primary, #e4e6eb);
 }
 
 .canvas-mermaid-lightbox-btn {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 28px;
-    height: 28px;
+    width: 30px;
+    height: 30px;
     padding: 0;
-    border: none;
-    border-radius: 5px;
-    background: rgba(255, 255, 255, 0.08);
-    color: #e5e7eb;
+    box-sizing: border-box;
+    border: 1px solid var(--border-control, rgba(0, 0, 0, 0.16));
+    border-radius: 6px;
+    background: var(--bg-secondary, #f0f1ee);
+    color: var(--text-primary, #18181b);
     font-size: 12px;
     font-family: var(--font-sans, -apple-system, sans-serif);
     font-weight: 500;
     cursor: pointer;
-    transition: background 0.15s ease, color 0.15s ease;
+    transition: background-color 0.15s ease, border-color 0.15s ease,
+        color 0.15s ease, transform 0.15s ease, box-shadow 0.15s ease;
+}
+
+[data-theme="dark"] .canvas-mermaid-lightbox-btn {
+    border-color: var(--border-color, #4a4b4c);
+    background: linear-gradient(to bottom, #3a3b3c, #2f3031);
+    color: var(--text-primary, #e4e6eb);
 }
 
 .canvas-mermaid-lightbox-btn svg {
@@ -5352,35 +5367,67 @@ html.side-panel-mode .perf-tri-state button {
 }
 
 .canvas-mermaid-lightbox-btn:hover {
-    background: rgba(255, 255, 255, 0.2);
-    color: #ffffff;
+    background: var(--bg-tertiary, #e5e7e3);
+    border-color: var(--accent-primary, #1877f2);
+    color: var(--accent-primary, #1877f2);
+    transform: translateY(-1px);
+    box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
+}
+
+[data-theme="dark"] .canvas-mermaid-lightbox-btn:hover {
+    background: linear-gradient(to bottom, #4a4b4c, #3a3b3c);
+    border-color: var(--accent-primary, #58a6ff);
+    color: var(--accent-primary, #58a6ff);
+    box-shadow: 0 2px 4px rgba(0, 0, 0, 0.4);
+}
+
+.canvas-mermaid-lightbox-btn:active {
+    transform: translateY(0);
+    box-shadow: none;
 }
 
 .canvas-mermaid-lightbox-btn.btn-close {
-    border: 1px solid rgba(239, 68, 68, 0.85);
-    background: rgba(239, 68, 68, 0.12);
-    color: #f87171;
+    border-color: #ef4444;
+    background: linear-gradient(to bottom, #fee2e2, #fecaca);
+    color: #b91c1c;
 }
 
 .canvas-mermaid-lightbox-btn.btn-close:hover {
     border-color: #ef4444;
-    background: rgba(239, 68, 68, 0.3);
+    background: linear-gradient(to bottom, #fecaca, #fca5a5);
+    color: #991b1b;
+}
+
+[data-theme="dark"] .canvas-mermaid-lightbox-btn.btn-close {
+    border-color: rgba(248, 113, 113, 0.8);
+    background: rgba(127, 29, 29, 0.35);
+    color: #f87171;
+}
+
+[data-theme="dark"] .canvas-mermaid-lightbox-btn.btn-close:hover {
+    border-color: #ef4444;
+    background: rgba(153, 27, 27, 0.55);
     color: #fca5a5;
 }
 .canvas-mermaid-lightbox-btn.btn-close:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
 
 .canvas-mermaid-lightbox-zoom-display {
     display: inline-block;
-    font-size: 11px;
+    font-size: 12px;
     font-family: var(--font-mono, monospace);
     font-variant-numeric: tabular-nums;
-    color: #9ca3af;
+    color: var(--accent-text, var(--accent-primary, #1877f2));
+    font-weight: 600;
     width: 44px;
     min-width: 44px;
     height: 16px;
     line-height: 16px;
     text-align: center;
     contain: layout style paint;
+}
+
+[data-theme="dark"] .canvas-mermaid-lightbox-zoom-display {
+    color: #58a6ff;
 }
 
 .canvas-mermaid-lightbox-viewport {
@@ -6016,7 +6063,7 @@ html.side-panel-mode .perf-tri-state button {
 .canvas-info-export-panel button { display: block; width: 100%; padding: 5px 8px; border: 0; border-radius: 4px; background: transparent; color: inherit; text-align: left; cursor: pointer; }
 .canvas-info-export-panel button:hover { background: var(--bg-secondary, rgba(128, 128, 128, .12)); }
 .canvas-info-export-panel button:focus-visible { outline: 2px solid var(--accent-primary, #2563eb); outline-offset: 2px; }
-.canvas-info-export-row { display: flex; align-items: flex-start; gap: 4px; }
+.canvas-info-export-row { display: flex; align-items: center; gap: 4px; }
 .canvas-info-export-row > button { flex: 1; }
 .canvas-info-export-panel .canvas-info-export-row > .canvas-export-help-btn {
     display: inline-flex;
@@ -6030,11 +6077,10 @@ html.side-panel-mode .perf-tri-state button {
     border-radius: 50%;
     background: transparent;
     color: var(--text-tertiary, #64748b);
-    opacity: .7;
-    font-size: 13px;
+    font-size: 14px;
+    line-height: 1;
 }
-.canvas-info-export-panel .canvas-info-export-row > .canvas-export-help-btn:hover {
-    opacity: 1;
+.canvas-info-export-panel .canvas-info-export-row > .canvas-export-help-btn:is(:hover, :focus-visible) {
     color: var(--accent-primary, #2563eb);
     background: color-mix(in srgb, var(--accent-primary, #2563eb) 10%, transparent);
 }
@@ -6203,13 +6249,11 @@ html.side-panel-mode .perf-tri-state button {
     transform: translateX(-50%);
     z-index: 2000020 !important;
     padding: 7px 14px;
-    border-radius: 12px;
-    background: rgba(20, 22, 25, 0.94);
-    backdrop-filter: blur(10px);
-    -webkit-backdrop-filter: blur(10px);
-    border: 1px solid rgba(255, 255, 255, 0.16);
-    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
-    color: #e5e7eb;
+    border-radius: 8px;
+    background: var(--bg-elevated, #f8f8f5);
+    border: 1px solid var(--border-strong, #191b19);
+    box-shadow: var(--shadow-lg, 0 10px 15px -3px rgba(0, 0, 0, 0.05), 0 4px 6px -4px rgba(0, 0, 0, 0.05));
+    color: var(--text-primary, #18181b);
     font-size: 12px;
     font-family: var(--font-sans, -apple-system, sans-serif);
     line-height: 1.6;
@@ -6217,6 +6261,21 @@ html.side-panel-mode .perf-tri-state button {
     text-align: left;
     user-select: none;
     pointer-events: auto;
+}
+
+[data-theme="dark"] .canvas-mermaid-lightbox-hint,
+[data-theme="dark"] .canvas-mermaid-lightbox-help-popover {
+    background: var(--bg-elevated, #242526);
+    border-color: var(--border-color, #4a4b4c);
+    box-shadow: var(--shadow-lg, 0 4px 16px rgba(0, 0, 0, 0.5));
+    color: var(--text-primary, #e4e6eb);
+}
+
+/* The toolbar is right-aligned, so keep its help panel inside the viewport. */
+.canvas-mermaid-lightbox-header .canvas-mermaid-lightbox-help-popover {
+    left: auto;
+    right: 0;
+    transform: none;
 }
 
 .canvas-mermaid-lightbox-hint-header {

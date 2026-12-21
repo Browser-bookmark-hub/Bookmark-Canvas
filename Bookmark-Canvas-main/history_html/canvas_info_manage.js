@@ -287,6 +287,33 @@
         return accountingMod;
     }
 
+    // Transpose the persisted day buckets only for export. Include URLs that
+    // occur solely in a recent day or in the reconciliation data.
+    function visitLedgerRecords(snapshot) {
+        const records = new Map();
+        function recordFor(canonicalUrl) {
+            let record = records.get(canonicalUrl);
+            if (!record) {
+                record = { canonicalUrl };
+                records.set(canonicalUrl, record);
+            }
+            return record;
+        }
+        for (const [url, visitCount, lastVisitTime, domain, title] of snapshot?.archiveItems || []) {
+            recordFor(url).archive = { visitCount, lastVisitTime, domain, title };
+        }
+        for (const [day, rows] of snapshot?.dayBuckets || []) {
+            for (const [url, count, lastVisitTime] of rows) {
+                (recordFor(url).recentDays ||= {})[day] = [count, lastVisitTime];
+            }
+        }
+        for (const [url, variants] of snapshot?.variants || []) recordFor(url).variants = variants;
+        for (const [url, aliases] of snapshot?.titleAliases || []) recordFor(url).titleAliases = aliases;
+        for (const [url, since] of snapshot?.missingTargets || []) recordFor(url).missingSinceMs = since;
+        for (const url of snapshot?.knownTargets || []) recordFor(url).knownTarget = true;
+        return Array.from(records.values());
+    }
+
     function browserFamily() {
         const ua = String(root.navigator?.userAgent || '').toLowerCase();
         if (ua.includes('edg/')) return 'edge';
@@ -297,18 +324,88 @@
         return 'unknown';
     }
 
-    async function exportLedgerSnapshot() {
+    function checkLedger(valid) {
+        if (!valid) throw new Error(t('账本数据不完整或版本不一致，已停止导出。', 'Incomplete or inconsistent ledger. Export stopped.'));
+    }
+
+    const validLedgerValue = value => Number.isFinite(value) && value >= 0;
+    const validLedgerUrl = url => typeof url === 'string' && url.length > 0;
+
+    function validateVisitLedger({ meta, record }) {
+        // First use has no keys. Older installations may have inline metadata only.
+        if (meta !== undefined) {
+            checkLedger(validLedgerValue(meta?.savedAt) && validLedgerValue(meta?.manualResetAt ?? 0));
+            checkLedger(meta.savedAt === (record?.meta?.savedAt ?? 0) &&
+                (meta.manualResetAt ?? 0) === (record?.meta?.manualResetAt ?? 0));
+        }
+        if (record === undefined) return;
+        checkLedger(record?.meta?.schemaVersion === 5 && validLedgerValue(record.meta.savedAt));
+        function checkRows(rows, valid) {
+            checkLedger(Array.isArray(rows));
+            const keys = new Set();
+            for (const row of rows) {
+                checkLedger(Array.isArray(row) && validLedgerUrl(row[0]) && !keys.has(row[0]) && valid(row));
+                keys.add(row[0]);
+            }
+        }
+        const isCount = row => Number.isSafeInteger(row[1]) && row[1] >= 0 && validLedgerValue(row[2]);
+        checkRows(record.archiveItems, isCount);
+        checkRows(record.variants, row => Array.isArray(row[1]));
+        if (record.titleAliases !== undefined) checkRows(record.titleAliases, row => Array.isArray(row[1]));
+        checkRows(record.missingTargets, row => validLedgerValue(row[1]));
+        checkLedger(Array.isArray(record.knownTargets) && record.knownTargets.every(validLedgerUrl));
+        checkLedger(Array.isArray(record.dayBuckets));
+        const days = new Set();
+        for (const bucket of record.dayBuckets) {
+            checkLedger(Array.isArray(bucket) && Number.isSafeInteger(bucket[0]) && !days.has(bucket[0]));
+            days.add(bucket[0]);
+            checkRows(bucket[1], isCount);
+        }
+    }
+
+    function validateTimeLedger(records) {
+        checkLedger(Array.isArray(records));
+        const validTuple = tuple => Array.isArray(tuple) && tuple.length === 4 && tuple.every(validLedgerValue);
+        for (const row of records) {
+            checkLedger(validLedgerUrl(row?.canonicalUrl) && validTuple(row.archive) && row.recentDays &&
+                typeof row.recentDays === 'object' && !Array.isArray(row.recentDays));
+            for (const day of Object.keys(row.recentDays)) {
+                checkLedger(Number.isSafeInteger(+day) && String(+day) === day && validTuple(row.recentDays[day]));
+            }
+        }
+    }
+
+    async function exportLedgerSnapshot(kind) {
         const db = root.SearchIndexDb;
-        if (!db?.getBookmarkVisitStats || !db.getBookmarkVisitMeta || !db.getAllTimeTrackingRecords) {
+        const isVisit = kind === 'visit';
+        const hasSource = isVisit
+            ? db?.readVisitLedgerForExport
+            : db?.getAllTimeTrackingRecords;
+        if (!hasSource) {
             throw new Error(t('账本导出功能不可用。', 'Ledger export is unavailable.'));
         }
-        const [visitStats, visitMeta, timeRecords] = await Promise.all([
-            db.getBookmarkVisitStats(), db.getBookmarkVisitMeta(), db.getAllTimeTrackingRecords()
-        ]);
+        let source;
+        if (isVisit) {
+            source = await db.readVisitLedgerForExport();
+            validateVisitLedger(source);
+        } else {
+            source = { records: await db.getAllTimeTrackingRecords() };
+            validateTimeLedger(source.records);
+        }
         const capturedAt = new Date().toISOString();
+        const stores = isVisit
+            ? { visitStats: {
+                meta: source.meta || null,
+                recordMeta: source.record?.meta || null,
+                records: visitLedgerRecords(source.record)
+            } }
+            : { timeTracking: {
+                records: source.records
+            } };
         const payload = {
             type: 'bookmark-canvas-ledger-snapshot',
-            schemaVersion: 1,
+            schemaVersion: 2,
+            ledger: isVisit ? 'visitStats' : 'timeTracking',
             readOnly: true,
             purpose: 'audit-and-analysis',
             capturedAt,
@@ -319,19 +416,16 @@
                 normalizationVersion: 1,
                 dayBasis: 'local-calendar-day'
             },
-            stores: {
-                visitStats: { meta: visitMeta || null, record: visitStats || null },
-                timeTracking: { records: Array.isArray(timeRecords) ? timeRecords : [] }
-            },
+            stores,
             limitations: [
-                'This file is a read-only snapshot of normalized extension ledgers.',
+                `This file is a read-only snapshot of the normalized ${isVisit ? 'visit statistics' : 'time tracking'} ledger.`,
                 'It does not contain browser-native history events.',
                 'It does not restore or merge data into another browser profile.'
             ]
         };
-        const text = JSON.stringify(payload, null, 2);
+        const text = JSON.stringify(payload);
         const stamp = capturedAt.replace(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z');
-        const filename = `bookmark-canvas-ledgers-${stamp}.json`;
+        const filename = `bookmark-canvas-${isVisit ? 'visit' : 'time-tracking'}-ledger-${stamp}.json`;
         const downloader = root.downloadSearchExportTextFile;
         if (typeof downloader !== 'function') throw new Error(t('下载功能不可用。', 'Download unavailable.'));
         const ok = await downloader(text, filename, 'application/json;charset=utf-8');
@@ -651,7 +745,7 @@
             } else if (browser?.storage?.local?.get) {
                 const rawCanvas = (await browser.storage.local.get('bcs:canvas').catch(() => ({})))['bcs:canvas'];
                 const parsedCanvas = typeof rawCanvas === 'string' ? JSON.parse(rawCanvas) : rawCanvas;
-                const tempNodes = (parsedCanvas?.nodes || []).filter((n) => n?.id && n.type === 'file' && /临时栏目.*\.json$/i.test(n.file || ''));
+                const tempNodes = (parsedCanvas?.nodes || []).filter((n) => n?.id && n.type === 'file' && /(^|\/)(Temporary|Temporary Sections|临时栏目)\/.*\.json$/i.test(n.file || ''));
                 if (tempNodes.length) {
                     const keys = tempNodes.map((n) => `bcs:section:${n.id}`);
                     const shards = await browser.storage.local.get(keys).catch(() => ({}));
@@ -2214,19 +2308,6 @@
         sumTitle.querySelector('i')?.setAttribute('aria-hidden', 'true');
         node('h2', t('数据概况', 'Data overview'), sumTitle);
         const sumHeadActions = node('div', '', sumHead, 'info-manage-card-actions');
-        const ledgerExportBtn = button('', sumHeadActions, async () => {
-            ledgerExportBtn.disabled = true;
-            try {
-                await exportLedgerSnapshot();
-                root.showCanvasToastSafe?.(t('只读账本快照已导出。', 'Read-only ledger snapshot exported.'), 'success', 2400);
-            } catch (error) {
-                root.showCanvasToastSafe?.(error?.message || t('账本导出失败。', 'Ledger export failed.'), 'warning', 3000);
-            } finally { ledgerExportBtn.disabled = false; }
-        }, 'info-manage-btn is-secondary');
-        ledgerExportBtn.title = t('导出访问账本和时间追踪账本的只读快照', 'Export a read-only snapshot of visit and time-tracking ledgers');
-        ledgerExportBtn.setAttribute('aria-label', ledgerExportBtn.title);
-        node('i', '', ledgerExportBtn, 'fas fa-file-export').setAttribute('aria-hidden', 'true');
-        node('span', t('导出账本', 'Export ledgers'), ledgerExportBtn);
         const sumHelpNote = createHeaderHelpButton(
             sumHeadActions,
             t('存储与账本说明', 'Storage and ledger help'),
@@ -2245,7 +2326,32 @@
         );
 
         const kvList = node('div', '', summaryCard, 'info-manage-kv-list');
-        const addHeading = text => node('div', text, kvList, 'info-manage-row-title');
+        const addLedgerExportButton = (kind, parent) => {
+            const isVisit = kind === 'visit';
+            const label = isVisit
+                ? t('导出访问统计账本', 'Export visit statistics ledger')
+                : t('导出时间追踪账本', 'Export time tracking ledger');
+            const exportBtn = button('', parent, async () => {
+                exportBtn.disabled = true;
+                try {
+                    await exportLedgerSnapshot(kind);
+                    root.showCanvasToastSafe?.(t('只读账本快照已导出。', 'Read-only ledger snapshot exported.'), 'success', 2400);
+                } catch (error) {
+                    root.showCanvasToastSafe?.(error?.message || t('账本导出失败。', 'Ledger export failed.'), 'warning', 3000);
+                } finally { exportBtn.disabled = false; }
+            }, 'info-manage-btn is-export');
+            exportBtn.title = label;
+            exportBtn.setAttribute('aria-label', label);
+            node('i', '', exportBtn, 'fas fa-file-export').setAttribute('aria-hidden', 'true');
+            node('span', label, exportBtn);
+            return exportBtn;
+        };
+        const addHeading = (text, kind) => {
+            const heading = node('div', '', kvList, 'info-manage-ledger-heading');
+            node('span', text, heading, 'info-manage-row-title');
+            if (kind) addLedgerExportButton(kind, heading);
+            return heading;
+        };
         const addRow = (label, value, key) => {
             const row = node('div', '', kvList, 'info-manage-kv-row');
             node('span', label, row, 'info-manage-kv-label');
@@ -2253,13 +2359,13 @@
             if (key) el.dataset.ledgerSummary = key;
         };
         const pending = t('待计算', 'Pending');
-        addHeading(t('访问统计账本', 'Visit statistics ledger'));
+        addHeading(t('访问统计账本', 'Visit statistics ledger'), 'visit');
         addRow(t('有访问统计的网址', 'URLs with visits'), pending, 'visit-count');
         addRow(t('访问数据量估算', 'Estimated visit data'), pending, 'visit-size');
         addRow(t('辅助数据量估算', 'Estimated auxiliary data'), pending, 'visit-auxiliary-size');
         addRow(t('汇总更新时间', 'Summary updated'), pending, 'visit-updated');
         addRow(t('上次手动重置', 'Last manual reset'), pending, 'visit-reset');
-        addHeading(t('时间追踪账本', 'Time tracking ledger'));
+        addHeading(t('时间追踪账本', 'Time tracking ledger'), 'time');
         addRow(t('有追踪记录的网址', 'URLs with tracking data'), String(overview.records.length));
         addRow(t('数据量估算', 'Estimated size'), pending, 'time-size');
         addRow(t('汇总更新时间', 'Summary updated'), pending, 'time-updated');

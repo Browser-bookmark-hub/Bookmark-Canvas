@@ -225,24 +225,26 @@
             return Object.values(timeSettings).every(value => value.preset === first.preset &&
                 value.start === first.start && value.end === first.end) ? first : null;
         }
+        function rangeText(key) {
+            const { preset, start, end } = timeSettings[key];
+            if (preset === 'custom') {
+                const format = date => isEn ? date.replace(/^(....)-(..)-(..)$/, '$2/$3/$1') : date;
+                return format(start) + ' – ' + format(end);
+            }
+            if (preset === 'all') return metricKeys.includes(key) ? (isEn ? 'Lifetime' : '累计') : (isEn ? 'Any' : '不限');
+            return isEn ? preset + ' days' : '近' + preset + '天';
+        }
         function showRange(badge) {
             const key = badge.dataset.rangeKey;
-            const { preset, start, end } = timeSettings[key];
             const metric = metricKeys.includes(key);
             if (!metric && !highlights[key].enabled) {
                 badge.textContent = '';
                 badge.title = '';
                 return;
             }
-            let text;
-            if (preset === 'custom') {
-                const format = date => isEn ? date.replace(/^(....)-(..)-(..)$/, '$2/$3/$1') : date;
-                text = format(start) + ' – ' + format(end);
-            } else if (preset === 'all') {
-                text = metric ? (isEn ? 'Lifetime' : '累计') : (isEn ? 'Any' : '不限');
-            } else text = isEn ? preset + ' days' : '近' + preset + '天';
+            const text = rangeText(key);
             badge.textContent = isEn ? `(${text})` : `（${text}）`;
-            badge.title = metric || preset === 'all' ? text : (isEn ? 'Date highlight · ' : '日期高亮 · ') + text;
+            badge.title = metric || timeSettings[key].preset === 'all' ? text : (isEn ? 'Date highlight · ' : '日期高亮 · ') + text;
         }
         const highlights = loadHighlights();
         const palette = Object.fromEntries(highlightKeys.map(key => [key, numberPalette(key, highlights[key].tiers)]));
@@ -959,6 +961,35 @@
             if (ok === false) throw new Error(isEn ? 'Export cancelled or failed.' : '导出已取消或失败。');
         }
 
+        function renderExportHelp(content) {
+            const add = (parent, tag, text) => {
+                const el = document.createElement(tag);
+                el.textContent = text;
+                parent.appendChild(el);
+                return el;
+            };
+            add(content, 'p', isEn
+                ? 'The JSON file includes the entire section, even collapsed folders, along with tags, notes and a snapshot of local statistics.'
+                : '导出当前栏目的完整书签树、标签、备注和本机统计快照。折叠的文件夹也会保留全部内容。');
+            add(content, 'h2', isEn ? 'Current reporting periods' : '当前统计范围');
+            const ranges = document.createElement('dl');
+            for (const key of metricKeys) {
+                const field = key === 'counted' ? 'visits' : key;
+                const term = add(ranges, 'dt', labels[field]);
+                term.style.setProperty('--metric-color', trendColors[field]);
+                add(ranges, 'dd', rangeText(key));
+            }
+            content.appendChild(ranges);
+            add(content, 'h2', isEn ? 'For analysis' : '用于分析');
+            add(content, 'p', isEn
+                ? 'Each folder counts a URL once. Composite time is a weighted estimate.'
+                : '每个文件夹内的相同网址只统计一次。综合时长是加权估算值。');
+            add(content, 'h2', isEn ? 'Importing into Canvas' : '导回画布');
+            add(content, 'p', isEn
+                ? 'Import creates a temporary section with the bookmark tree, tags and notes. It discards the statistics and date ranges and leaves both local ledgers unchanged.'
+                : '画布会新建临时栏目，保留书签树、标签和备注。导入时不会保留统计快照和时间范围，也不会改动本机的两个账本。');
+        }
+
         function createExportControl() {
             const details = document.createElement('details');
             details.className = 'canvas-info-export';
@@ -988,10 +1019,8 @@
                     row.className = 'canvas-info-export-row';
                     row.appendChild(btn);
                     const help = root.CanvasExportInfo.createHelpButton(
-                        isEn ? 'JSON import information' : 'JSON 导入说明',
-                        isEn
-                        ? 'Bookmark JSON import restores the bookmark tree, tags and personal notes. Statistics, time ranges and export explanations are extra fields for analysis; import does not retain them or restore the original device’s statistics ledger.'
-                        : '书签 JSON 导入会恢复书签树、标签和个人备注。统计快照、时间范围和导出说明是供分析使用的额外字段，导入时不会保留；它们也不能恢复原设备的统计账本。',
+                        isEn ? 'About JSON export' : 'JSON 导出说明',
+                        renderExportHelp,
                         isEn ? 'Close' : '关闭'
                     );
                     help.classList.add('canvas-info-export-help');

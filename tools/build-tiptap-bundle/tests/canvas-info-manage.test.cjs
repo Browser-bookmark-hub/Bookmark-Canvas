@@ -255,15 +255,65 @@ test('Info & Tracking modal renders origin banner, live sessions, multi-mode ran
     await new Promise(r => setTimeout(r, 20));
     assert.equal(modal.querySelector('[data-ledger-summary="visit-count"]').textContent, '2');
     assert.equal(visitLedgerReads, 1, 'reopening reuses the unchanged visit ledger summary');
-    const ledgerExport = maintenanceSectionInit.querySelector('.info-manage-card .info-manage-btn.is-secondary');
-    assert.ok(ledgerExport, 'read-only ledger export button exists');
-    ledgerExport.click();
-    await new Promise(r => setTimeout(r, 20));
-    const ledgerSnapshot = JSON.parse(downloads.at(-1).content);
-    assert.equal(ledgerSnapshot.type, 'bookmark-canvas-ledger-snapshot');
-    assert.equal(ledgerSnapshot.readOnly, true);
-    assert.equal(ledgerSnapshot.stores.timeTracking.records.length, 1);
-    assert.equal(ledgerSnapshot.stores.visitStats.record.archiveItems[0][0], 'github.com/a');
+    const ledgerExports = maintenanceSectionInit.querySelectorAll('.info-manage-ledger-heading .is-export');
+    assert.equal(ledgerExports.length, 2);
+    const snapshot = {
+      archiveItems: [['github.com/a', 2, 123, 'github.com', 'Repo']],
+      dayBuckets: [[1, [['github.com/a', 1, 456], ['orphan.example', 2, 789]]], [2, [['github.com/a', 3, 999]]]],
+      variants: [['github.com/a', ['https://github.com/a/']]],
+      titleAliases: [['github.com/a', [['https://github.com/old', 'Repo']]]],
+      missingTargets: [['orphan.example', 1000]], knownTargets: ['github.com/a', 'known.example', 'docs.example/b'],
+      meta: { schemaVersion: 5, savedAt: 1 }
+    };
+    const original = structuredClone(snapshot);
+    window.SearchIndexDb.getBookmarkVisitStats = async () => snapshot;
+    window.SearchIndexDb.readVisitLedgerForExport = async () => ({ meta: { savedAt: 1 }, record: snapshot });
+    async function exportLedger(index, ledger) {
+      const before = downloads.length;
+      ledgerExports[index].click();
+      await new Promise(r => setTimeout(r, 20));
+      assert.equal(downloads.length, before + 1);
+      const result = JSON.parse(downloads.at(-1).content);
+      assert.equal(result.type, 'bookmark-canvas-ledger-snapshot');
+      assert.equal(result.schemaVersion, 2);
+      assert.equal(result.readOnly, true);
+      assert.equal(result.ledger, ledger);
+      assert.ok(result.capturedAt);
+      assert.deepEqual(Object.keys(result.stores), [ledger]);
+      return result.stores[ledger];
+    }
+    const db = window.SearchIndexDb;
+    const readVisits = db.readVisitLedgerForExport;
+    const readTime = db.getAllTimeTrackingRecords;
+    db.readVisitLedgerForExport = async () => ({});
+    assert.deepEqual((await exportLedger(0, 'visitStats')).records, []);
+    const count = downloads.length;
+    for (const invalid of [null, { ...snapshot, dayBuckets: [[1, [['x', -1, 0]]]] },
+      { ...snapshot, variants: null }, { ...snapshot, meta: { ...snapshot.meta, savedAt: 2 } }]) {
+      db.readVisitLedgerForExport = async () => ({ meta: { savedAt: 1 }, record: invalid });
+      ledgerExports[0].click();
+      await new Promise(r => setTimeout(r, 10));
+    }
+    db.getAllTimeTrackingRecords = async () => null;
+    ledgerExports[1].click();
+    await new Promise(r => setTimeout(r, 10));
+    assert.equal(downloads.length, count);
+    db.readVisitLedgerForExport = readVisits;
+    db.getAllTimeTrackingRecords = readTime;
+    const visits = await exportLedger(0, 'visitStats');
+    assert.ok(downloads.at(-1).content.length < JSON.stringify(JSON.parse(downloads.at(-1).content), null, 2).length);
+    assert.deepEqual(visits.recordMeta, snapshot.meta);
+    assert.deepEqual(visits.records, [
+      { canonicalUrl: 'github.com/a', knownTarget: true,
+        archive: { visitCount: 2, lastVisitTime: 123, domain: 'github.com', title: 'Repo' },
+        recentDays: { 1: [1, 456], 2: [3, 999] }, variants: snapshot.variants[0][1], titleAliases: snapshot.titleAliases[0][1] },
+      { canonicalUrl: 'orphan.example', recentDays: { 1: [2, 789] }, missingSinceMs: 1000 },
+      { canonicalUrl: 'known.example', knownTarget: true },
+      { canonicalUrl: 'docs.example/b', knownTarget: true }
+    ]);
+    assert.deepEqual(snapshot, original);
+    const time = await exportLedger(1, 'timeTracking');
+    assert.deepEqual(time.records, await window.SearchIndexDb.getAllTimeTrackingRecords());
     downloads.length = 0;
     maintenanceSectionInit.querySelector('summary').click();
     await new Promise(r => setTimeout(r, 20));

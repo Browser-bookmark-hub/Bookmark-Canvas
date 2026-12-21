@@ -39,7 +39,7 @@
         if (!inserted) insert();
         return result;
     }
-    function createHelpButton(title, message, closeLabel) {
+    function createHelpButton(title, renderContent, closeLabel) {
         const control = document.createElement('button');
         control.type = 'button';
         control.className = 'info-manage-card-help-btn canvas-export-help-btn';
@@ -54,10 +54,14 @@
             const help = document.createElement('dialog');
             help.className = 'info-manage-state-dialog canvas-export-help-dialog';
             help.setAttribute('aria-label', title);
+            help.setAttribute('closedby', 'any');
             const header = document.createElement('header');
             header.className = 'info-manage-state-header';
             const heading = document.createElement('h1');
-            heading.textContent = title;
+            const fileIcon = document.createElement('i');
+            fileIcon.className = 'fas fa-file-code';
+            fileIcon.setAttribute('aria-hidden', 'true');
+            heading.append(fileIcon, title);
             const close = document.createElement('button');
             close.type = 'button';
             close.className = 'info-manage-close-btn';
@@ -72,11 +76,12 @@
             header.append(heading, close);
             const content = document.createElement('div');
             content.className = 'info-manage-state-content';
-            const paragraph = document.createElement('p');
-            paragraph.textContent = message;
-            content.appendChild(paragraph);
+            renderContent(content);
             help.append(header, content);
-            help.addEventListener('close', () => help.remove(), { once: true });
+            help.addEventListener('close', () => {
+                help.remove();
+                control.focus({ preventScroll: true });
+            }, { once: true });
             document.body.appendChild(help);
             help.showModal();
         });

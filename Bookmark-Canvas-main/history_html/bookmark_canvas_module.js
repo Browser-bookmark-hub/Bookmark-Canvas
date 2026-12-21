@@ -22880,7 +22880,7 @@ function __openCanvasMermaidLightbox(wrapper, options = {}) {
 
     const onKeyDown = (e) => {
         if (!overlay.classList.contains('active')) return;
-        if (isInfo && (window.CanvasInfoMetrics?.loadingTrends || e.target?.closest?.('dialog.usage-trends'))) return;
+        if (isInfo && (window.CanvasInfoMetrics?.loadingTrends || e.target?.closest?.('dialog.usage-trends, dialog.canvas-export-help-dialog'))) return;
         if (isInfo && document.querySelector('.canvas-mermaid-lightbox-overlay.active:not(.canvas-info-lightbox-overlay)')) return;
         if (resize) {
             if (e.key === 'Escape') finishResize(true);

@@ -49,6 +49,9 @@ test('visit reset persists atomically; old page/tasks and new bookmarks cannot r
  const single=await cold.HistoryStatsService.getSingleUrlHistoryStats('https://example.test/');
  assert.equal(single.visitCount,0);assert.equal(single.lastVisitTime,0);assert.equal(single.activeTimeMs,9000);
  const saved=await cold.SearchIndexDb.getBookmarkVisitStats();assert.ok(saved.meta.manualResetAt>0);
+ const exported=await cold.SearchIndexDb.readVisitLedgerForExport();
+ assert.equal(exported.meta.manualResetAt, saved.meta.manualResetAt);
+ assert.equal(exported.meta.savedAt, exported.record.meta.savedAt);
  const small=await cold.SearchIndexDb.getBookmarkVisitMeta();
  assert.equal(small.manualResetAt,saved.meta.manualResetAt);assert.equal(small.savedAt,saved.meta.savedAt);
  const {openSearchDb}=await import(pathToFileURL(path.join(root,'search/open_search_db.js')));const db=await openSearchDb();

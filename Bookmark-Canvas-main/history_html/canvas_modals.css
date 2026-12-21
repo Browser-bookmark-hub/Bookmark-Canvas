@@ -8881,6 +8881,32 @@ button.info-ranking-title {
     flex-direction: column;
     gap: 2px;
 }
+.info-manage-ledger-heading {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-top: 3px;
+    padding: 2px 8px;
+}
+.canvas-info-manage .info-manage-btn.is-export {
+    color: var(--accent-text, #2563eb);
+    border-color: color-mix(in srgb, currentColor 18%, transparent);
+    background: rgb(216 235 255 / 64%);
+}
+.canvas-info-manage .info-manage-btn.is-export:hover:not(:disabled),
+.canvas-info-manage .info-manage-btn.is-export:focus-visible {
+    background: rgb(196 224 255 / 78%);
+}
+:is([data-theme="dark"], body.dark-mode) .canvas-info-manage .info-manage-btn.is-export {
+    color: #c4e0ff;
+    border-color: rgb(141 190 255 / 32%);
+    background: rgb(141 190 255 / 16%);
+}
+:is([data-theme="dark"], body.dark-mode) .canvas-info-manage .info-manage-btn.is-export:hover:not(:disabled),
+:is([data-theme="dark"], body.dark-mode) .canvas-info-manage .info-manage-btn.is-export:focus-visible {
+    background: rgb(141 190 255 / 26%);
+}
 .info-manage-kv-row {
     display: flex;
     align-items: center;
@@ -9221,13 +9247,62 @@ body.dark-mode .info-manage-section-badge {
     background: var(--bg-primary, #fff);
     color: var(--text-primary, #222);
 }
-.canvas-export-help-dialog { width: min(520px, calc(100vw - 32px)); }
-.canvas-export-help-dialog .info-manage-state-content p { margin: 0; line-height: 1.6; }
 .info-manage-state-dialog:modal { overscroll-behavior: contain; }
 .info-manage-state-dialog::backdrop { background: rgba(0, 0, 0, .42); overflow: hidden; overscroll-behavior: contain; }
 .info-manage-state-header { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 14px 16px; border-bottom: 1px solid var(--border-color, #ddd); }
 .info-manage-state-header h1 { margin: 0; font-size: 17px; }
 .info-manage-state-content { overflow: auto; padding: 16px; }
+.canvas-export-help-dialog {
+    width: min(456px, calc(100vw - 28px));
+    border-color: color-mix(in srgb, currentColor 14%, transparent);
+    border-radius: 16px;
+    box-shadow: 0 18px 64px rgb(15 23 42 / 24%);
+    --help-accent: var(--accent-primary, #3776d9);
+}
+.canvas-export-help-dialog[open] { display: flex; flex-direction: column; }
+.canvas-export-help-dialog .info-manage-state-header {
+    padding: 14px 16px 14px 20px;
+    border-bottom-color: color-mix(in srgb, currentColor 12%, transparent);
+}
+.canvas-export-help-dialog h1 { display: flex; align-items: center; gap: 10px; }
+.canvas-export-help-dialog h1 i {
+    display: grid;
+    place-items: center;
+    width: 32px;
+    height: 32px;
+    border-radius: 9px;
+    color: var(--help-accent);
+    background: color-mix(in srgb, var(--help-accent) 12%, transparent);
+}
+.canvas-export-help-dialog .info-manage-close-btn:focus-visible { outline: 2px solid var(--help-accent); }
+.canvas-export-help-dialog .info-manage-state-content {
+    padding: 16px 20px 20px;
+    font-size: 14px;
+    line-height: 1.6;
+    overscroll-behavior: contain;
+}
+.canvas-export-help-dialog p { margin: 0; color: color-mix(in srgb, currentColor 82%, transparent); }
+.canvas-export-help-dialog h2 { margin: 16px 0 4px; font-size: 14px; font-weight: 600; }
+.canvas-export-help-dialog dl {
+    display: grid;
+    grid-template-columns: max-content 1fr;
+    align-items: center;
+    gap: 6px 12px;
+    margin: 8px 0 0;
+    padding: 10px 14px;
+    border-radius: 10px;
+    background: color-mix(in srgb, var(--help-accent) 7%, transparent);
+    font-size: 13px;
+}
+.canvas-export-help-dialog dt { display: flex; align-items: center; gap: 8px; }
+.canvas-export-help-dialog dt::before {
+    content: "";
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--metric-color);
+}
+.canvas-export-help-dialog dd { margin: 0; text-align: end; font-variant-numeric: tabular-nums; }
 .info-manage-state-table { width: 100%; border-collapse: collapse; font-size: 13px; }
 .info-manage-state-table th, .info-manage-state-table td { padding: 9px 8px; text-align: center; border-bottom: 1px solid var(--border-color, #ddd); }
 .info-manage-state-table th:first-child, .info-manage-state-table td:first-child, .info-manage-state-table th:nth-child(3), .info-manage-state-table td:nth-child(3) { white-space: nowrap; }

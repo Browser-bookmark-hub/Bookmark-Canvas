@@ -73,6 +73,22 @@ test('information view uses the Mermaid microcanvas and restores the original in
   } finally { r.close(); }
 });
 
+test('Escape in JSON export help stays available to the dialog and leaves the overview open', () => {
+  const r = fixture();
+  try {
+    r.run('openCanvasInfoOverview(document.getElementById("one"))');
+    const help = r.document.createElement('dialog');
+    help.className = 'canvas-export-help-dialog';
+    help.open = true;
+    const close = help.appendChild(r.document.createElement('button'));
+    r.document.body.appendChild(help);
+    const escape = new r.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+    close.dispatchEvent(escape);
+    assert.equal(escape.defaultPrevented, false);
+    assert.ok(r.document.querySelector('.canvas-info-lightbox-overlay.active'));
+  } finally { r.close(); }
+});
+
 test('right-click resizes temporary, blank and copied cards only in the current overview', () => {
   const r = fixture();
   try {

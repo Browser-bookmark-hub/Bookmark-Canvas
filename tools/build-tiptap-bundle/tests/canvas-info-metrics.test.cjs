@@ -107,6 +107,9 @@ test('information exports include collapsed descendants, hierarchy and statistic
     help.click();
     const helpDialog = f.window.document.querySelector('.canvas-export-help-dialog');
     assert.equal(helpDialog.open, true, 'import explanation opens without starting an export');
+    assert.equal(helpDialog.querySelector('h1').textContent, 'JSON 导出说明');
+    assert.deepEqual([...helpDialog.querySelectorAll('dt')].map(el => el.textContent), ['访问次数', '唤醒次数', '综合时长']);
+    assert.deepEqual([...helpDialog.querySelectorAll('dd')].map(el => el.textContent), Array(3).fill('近30天'));
     assert.match(helpDialog.textContent, /导入时不会保留/);
     helpDialog.querySelector('.info-manage-close-btn').click();
     assert.equal(f.window.document.querySelector('.canvas-export-help-dialog'), null);
@@ -409,6 +412,10 @@ test('time settings highlight dates without filtering the tree and use windowed 
     range('created').querySelector('[data-preset="7"]').click();
     range('counted').querySelector('[data-preset="7"]').click();
     await waitFrame();
+    f.card.querySelector('.canvas-info-export-help').click();
+    const dialog = f.window.document.querySelector('.canvas-export-help-dialog');
+    assert.deepEqual([...dialog.querySelectorAll('dd')].map(el => el.textContent), ['近7天', '近90天', '近90天']);
+    dialog.close();
     const row = f.card.querySelector('[data-node-id="one"]');
     assert.ok(row.querySelector('.canvas-info-metric-created').classList.contains('is-match'));
     assert.ok(row.querySelector('.canvas-info-metric-visited').classList.contains('is-match'));
