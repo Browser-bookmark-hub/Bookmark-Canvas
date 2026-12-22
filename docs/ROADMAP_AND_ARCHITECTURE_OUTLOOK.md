@@ -40,9 +40,9 @@
   - Anchored by the standalone companion plugin [Bookmark-Research](https://github.com/Browser-bookmark-hub/Bookmark-Research) (Skill + local MCP + CLI), targeting and validating four Agent hosts: **Codex, Claude Code, DeepSeek Harness (dsh), and Pi**;
   - Evolution path: **standalone Skill → Skill + local MCP aggregation → Agent Plugin bundling multiple Skills/MCPs**; bundled `AGENTS.md` files also assist GitHub connectors and web-side research tools.
   - Ecosystem roles: `Bookmark-Canvas` (primary workspace & destination) + `Bookmark-Research` (external read-only research layer) + `Bookmark-Record-Recommend` (time/behavior & Push & Analyze data support, prioritized over backup) + `Bookmark-Backup` (snapshots, change audit, and web-archive support).
-- **Two Native Context Layers in Canvas Packages:**
-  - **Spatial Context:** `.canvas` layout, Card Group nesting, directed edges, regular section split lineage (`A-1` → `A-1-1`), duplicate bookmark placements across cards, and anchor `visibleRange` snapshots.
-  - **Temporal & Interaction Context:** Git commit history, node timestamps, `@hot` visit frequency, pin/collapse states, plus human-authored semantics in `descriptionMd`, `note`, and `tags`.
+- **Standard exports** describe what the user saved and how it is organized. A permanent or temporary section exported from its context menu provides a bookmark tree in JSON or HTML. For a full canvas, card group or box selection, the manual ZIP combines section JSON with the `.canvas` file to preserve the included card text, descriptions, groups, positions and connections. A standalone tree cannot establish canvas layout.
+- **External spatiotemporal context exports** describe where items appear and how they were used. The information view, search results and bookmark or folder context-menu information exports provide details and available location references. Usage trends provide daily values for a chosen period. Records & Tracking exports include active tracking, rankings, the visit statistics ledger and the time tracking ledger. Active tracking covers the current session. The ledgers contain saved statistics. Match original IDs, check each metric’s period and count shared URL statistics once.
+- **Manual packages and GitHub sync** support the same research workflow. Manual ZIPs can include either or both read-only ledgers. Partial packages filter them by scope. Canvas import ignores them. GitHub sync preserves canvas structure, tags, notes and available timestamps without syncing ledgers. Git history can show changes to a collection. Actual visits require separate usage data. See the [export checks](外部时空上下文导出验收.md) and [manual ledger attachment plan](手动导出包附带只读账本计划.md) in Chinese.
 - **Three-Tier Research & LLM Wiki Persistence:**
   1. **Direct Fetch / Non-reasoning:** Direct page retrieval when explicit URLs are given;
   2. **Agentic Search:** Host Agents run multi-step search, cross-section comparison, deduplication, and synthesis;
@@ -55,17 +55,17 @@
 
 ---
 
-## 3. Browser Automation & AI Engineering-Cost Gradient (CDP / MCP / Harness)
+## 3. AI collaboration through data access and visual interaction
 
-### Engineering Cost Gradient: External Package Analysis < Specialized CDP Handshake < Extension-Hosted MCP < In-Extension Harness
+The [AI collaboration plan (Chinese)](书签画布AI协作计划.md) starts with a research question that requires usage data missing from a sync package.
 
-- **1. Rely on External Browser Agents via CDP (Key Browser Channel):**
-  - **Why CDP Specifically:** Content-script-based browser agents cannot inject into `chrome-extension://` pages due to browser extension origin isolation. Virtually all external tools able to inspect and drive live extension pages rely on **CDP** under the hood (raw CDP, `chrome-devtools-mcp` with `--categoryExtensions`, or CDP-backed Playwright / Puppeteer / browser-use tools).
-  - **Bottleneck & Specialization Needed:** Agents can already drive canvas actions (creating blank cards, moving temporary/permanent sections) via CDP/F12, but currently must read source code and write ad-hoc scripts on the fly. Speeding this up requires **page-side specialization**: stable scoped read primitives + deterministic canvas commands paired with a browser-agent `AGENTS.md` (reading Permanent / Temporary / Blank sections, spatio-temporal context, and search slices by active viewport or selection rather than dumping everything).
-  - **Setup Friction:** Still bounded by remote-debugging enablement (`chrome://inspect/#remote-debugging` / `edge://inspect/#remote-debugging`) and `--categoryExtensions` flags for everyday users.
-- **2. Extension-Hosted Specialized MCP (Secondary Option):**
+- **Data phase 1 · Read-only research.** Bookmark-Research starts with existing files or specified Git revisions to browse the directory, read cards and compare versions. For current canvas data or missing usage statistics, users can supply manual exports or authorize scoped CDP reads. Reuse standard and external spatiotemporal context exports. The Skill will document read-only calls that work without source code. Both rule templates will explain manual export paths. Track collection history and browser activity by their respective sources and dates.
+- **Data phase 2 · Writes and imports (deferred).** Creating text cards and importing bookmarks or partial packages change the canvas. Evaluate placement, collision avoidance and navigation to imported items in this phase.
+- **Visual interaction.** An external assistant with access to the current window can use the existing interface. Try a title-bar guide to help it find card-specific context menus, collapsed controls and shortcuts. Keep ordinary gestures in the UI.
+- **Later evaluation.** Consider JEV scoring for search candidates and WebMCP support. CDP includes an [experimental WebMCP domain](https://github.com/ChromeDevTools/devtools-protocol/blob/master/pdl/domains/WebMCP.pdl). Check whether hosts can discover and invoke a tool registered on a Chrome or Edge extension page before adopting it.
+- **Extension-Hosted Specialized MCP (Secondary Option):**
   - Exposing the extension's own specialized MCP avoids generic DOM scripting, yet still depends on external browser ports / a local bridge process plus MV3 foreground/background coordination.
-- **3. Cloud Agent APIs + Local Extension Harness (Heaviest Cost, Deferred):**
+- **Cloud Agent APIs + Local Extension Harness (Heaviest Cost, Deferred):**
   - Even when integrating managed cloud Agent runtimes/APIs (such as OpenAI Agents API / Responses API, Cloudflare Agents, AWS Bedrock AgentCore, or direct DeepSeek / Gemini APIs), cloud sandboxes cannot directly touch local `chrome.bookmarks` or canvas DOM—the extension still has to build and maintain a local **Agent harness** (tool bindings, state sync, MV3 background lifetime, key isolation, and human-confirmation UI).
   - That engineering weight is why external package analysis (`Bookmark-Research`) remains the intentional near-term priority compromise.
 
