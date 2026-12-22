@@ -74,7 +74,7 @@
     function buildAiGuideCollaborationHtml() {
         const linkStyle = 'color: var(--accent-text, var(--accent-primary)); text-decoration: underline; text-underline-offset: 2px;';
         const label = t('文档共建：', 'Docs collaboration: ');
-        const templateText = t('默认指南模板', 'Default guide templates');
+        const templateText = t('默认约束模板', 'Default AI rules templates');
         const prText = t('PR', 'PRs');
         const middle = t('，或参与其他功能 ', ', or join other feature ');
         return `${label}<a href="${AI_GUIDE_TEMPLATE_URL}" target="_blank" rel="noopener noreferrer" style="${linkStyle}">${templateText}</a>${middle}<a href="${AI_GUIDE_PR_URL}" target="_blank" rel="noopener noreferrer" style="${linkStyle}">${prText}</a>${t('。', '.')}`;
@@ -83,8 +83,8 @@
     function buildPushAiGuideInfoHtml() {
         return `
             <div style="font-size: 13px; color: var(--text-primary);">${escapeHtml(t(
-                '该文件用于提供约束、介绍及规范，以在 AI 编辑推送包时引导其行为。',
-                'This file provides constraints, introductions, and rules to guide AI behavior when editing the push package.'
+                '约束文件说明了推送包的数据格式和 AI 编辑数据时应遵守的规则。',
+                'This file describes the format of the package pushed to GitHub and the rules AI agents should follow when editing the data.'
             ))}</div>
             <div style="font-size: 13px; margin-top: 5px;">${buildAiGuideCollaborationHtml()}</div>
         `;
@@ -100,7 +100,7 @@
         dialog.innerHTML = `
             <div class="import-dialog-content github-path-help-content" style="width: min(92vw, 500px);">
                 <div class="import-dialog-header" style="padding-left: 14px; padding-right: 14px;">
-                    <h3>${escapeHtml(t('AI 指南文件说明', 'AI Guide File'))}</h3>
+                    <h3>${escapeHtml(t('AI 约束文件说明', 'About the AI rules file'))}</h3>
                     <button class="import-dialog-close" id="githubAiGuideHelpClose" type="button" aria-label="${escapeHtml(t('关闭', 'Close'))}"><i class="fas fa-times"></i></button>
                 </div>
                 <div class="import-dialog-body github-confirm-body" style="font-size: 13px; line-height: 1.6; color: var(--text-primary);">
@@ -470,7 +470,7 @@
             <div style="display: flex; align-items: flex-start; gap: 4px; margin-top: 2px;">
                 <span style="flex-shrink: 0; display: inline-flex; align-items: center; gap: 4px;">
                     <strong>${escapeHtml(t('描述', 'Description'))}</strong>
-                    <span class="github-config-info-trigger" tabindex="0">?
+                    <span class="transfer-info-trigger" tabindex="0"><i class="fas fa-info-circle" aria-hidden="true"></i>
                         <span class="github-config-info-tooltip is-zh" style="width: 170px;">${escapeHtml(t('描述过长时，此处仅展示前三行。', 'If the description is too long, only the first three lines are shown here.'))}</span>
                     </span>
                 </span><strong>:</strong>
@@ -512,7 +512,7 @@
             <div style="display: flex; align-items: flex-start; gap: 4px; margin-top: 2px;">
                 <span style="flex-shrink: 0; display: inline-flex; align-items: center; gap: 4px;">
                     <strong>${escapeHtml(t('描述', 'Description'))}</strong>
-                    <span class="github-config-info-trigger" tabindex="0">?
+                    <span class="transfer-info-trigger" tabindex="0"><i class="fas fa-info-circle" aria-hidden="true"></i>
                         <span class="github-config-info-tooltip is-zh" style="width: 170px;">${escapeHtml(t('描述过长时，此处仅展示前三行。', 'If the description is too long, only the first three lines are shown here.'))}</span>
                     </span>
                 </span><strong>:</strong>
@@ -933,7 +933,7 @@ ${isEn()
                             <input id="githubConfigToken" type="password" autocomplete="off" value="${escapeHtml(config.token)}" placeholder="github_pat_...">
                         </label>
                         <div class="github-config-actions">
-                            <button id="githubConfigGuideBtn" type="button" class="import-option-btn github-config-secondary">${escapeHtml(t('Token 说明', 'Token Guide'))}</button>
+                            <button id="githubConfigGuideBtn" type="button" class="import-option-btn github-config-secondary transfer-info-action"><i class="fas fa-info-circle" aria-hidden="true"></i>${escapeHtml(t('Token 说明', 'Token Guide'))}</button>
                             <button id="githubConfigTestBtn" type="button" class="import-option-btn github-config-secondary" style="border: 1px solid var(--accent-primary, #0969da) !important; color: var(--transfer-accent) !important;">${escapeHtml(t('测试连接', 'Test'))}</button>
                         </div>
                     </div>
@@ -971,8 +971,8 @@ ${isEn()
                             <div class="github-config-divider-micro"></div>
                             <div class="github-config-guide-container" style="grid-column: 1 / -1; display: flex; flex-direction: column; gap: 6px; margin-top: 4px;">
                                 <span style="font-size: 12px; font-weight: 700; color: var(--text-primary); display: inline-flex; align-items: center; gap: 4px; user-select: none;">
-                                    ${escapeHtml(t('2.1.2、AI 指南文件名', '2.1.2 AI Guide Filename'))}
-                                    <button type="button" class="github-config-info-trigger" id="githubAiGuideHelpBtn" aria-label="${escapeHtml(t('AI 指南说明', 'AI guide help'))}">?</button>
+                                    ${escapeHtml(t('2.1.2、AI 约束文件名', '2.1.2 AI Rules Filename'))}
+                                    <button type="button" class="transfer-info-trigger" id="githubAiGuideHelpBtn" aria-label="${escapeHtml(t('AI 约束文件说明', 'About the AI rules file'))}"><i class="fas fa-info-circle" aria-hidden="true"></i></button>
                                 </span>
                                 <div class="github-config-guide-rows" style="display: flex; flex-direction: column; gap: 8px;">
                                     <div class="github-config-guide-row-1" style="display: flex; align-items: center; gap: 16px;">
@@ -993,9 +993,9 @@ ${isEn()
                                                 <input type="radio" name="githubPushGuideChoice" value="custom" id="githubPushGuideCustom" ${config.pushGuideChoice === 'custom' ? 'checked' : ''} style="margin: 0; cursor: pointer; accent-color: var(--accent-primary);">
                                                 <span style="font-weight: 600;">${escapeHtml(t('自定义', 'Custom'))}</span>
                                             </label>
-                                            <input type="text" id="githubPushGuideCustomInput" aria-label="${escapeHtml(t('自定义 AI 指南文件名', 'Custom AI guide filename'))}" class="github-config-guide-input" placeholder="${escapeHtml(t('例如 GUIDE.md', 'e.g. GUIDE.md'))}" value="${escapeHtml(config.pushGuideCustomName)}" ${config.pushGuideChoice === 'custom' ? '' : 'disabled'} style="flex: 1; min-width: 0;">
+                                            <input type="text" id="githubPushGuideCustomInput" aria-label="${escapeHtml(t('自定义 AI 约束文件名', 'Custom AI rules filename'))}" class="github-config-guide-input" placeholder="${escapeHtml(t('例如 RULES.md', 'e.g. RULES.md'))}" value="${escapeHtml(config.pushGuideCustomName)}" ${config.pushGuideChoice === 'custom' ? '' : 'disabled'} style="flex: 1; min-width: 0;">
                                         </div>
-                                        <button type="button" class="import-option-btn github-path-detail-btn" style="visibility: hidden; pointer-events: none; border: 1px solid var(--accent-primary, #0969da) !important; color: var(--transfer-accent) !important; margin: 0;">${escapeHtml(t('详情', 'Details'))}</button>
+                                        <button type="button" class="import-option-btn github-path-detail-btn transfer-info-action" style="visibility: hidden; pointer-events: none; border: 1px solid var(--accent-primary, #0969da) !important; color: var(--transfer-accent) !important; margin: 0;"><i class="fas fa-info-circle" aria-hidden="true"></i>${escapeHtml(t('详情', 'Details'))}</button>
                                     </div>
                                 </div>
                             </div>
@@ -1010,7 +1010,7 @@ ${isEn()
                                         ${config.basePath ? `<span class="github-path-prefix" title="${escapeHtml(config.basePath)}/">${escapeHtml(config.basePath)}/</span>` : ''}
                                         <input id="githubConfigRemoteRoot" type="text" autocomplete="off" value="${escapeHtml(config.remoteRoot)}" placeholder="${escapeHtml(getDefaultRemoteRoot())}">
                                     </div>
-                                    <button id="githubPathHelpBtn" type="button" class="import-option-btn github-path-detail-btn" style="border: 1px solid var(--accent-primary, #0969da) !important; color: var(--transfer-accent) !important;">${escapeHtml(t('详情', 'Details'))}</button>
+                                    <button id="githubPathHelpBtn" type="button" class="import-option-btn github-path-detail-btn transfer-info-action" style="border: 1px solid var(--accent-primary, #0969da) !important; color: var(--transfer-accent) !important;"><i class="fas fa-info-circle" aria-hidden="true"></i>${escapeHtml(t('详情', 'Details'))}</button>
                                 </div>
                             </div>
                         </div>
@@ -1022,7 +1022,7 @@ ${isEn()
                             <div class="github-config-pull-method-row" style="grid-column: 1 / -1; display: flex; flex-direction: column; gap: 6px; margin-top: 4px;">
                                 <span style="font-size: 12px; font-weight: 700; color: var(--text-primary); display: inline-flex; align-items: center; gap: 4px; user-select: none;">
                                     ${escapeHtml(t('2.2.1、拉取数据包方式', '2.2.1 Pull Package Method'))}
-                                    <button type="button" class="github-config-info-trigger" id="githubPullMethodHelpBtn" aria-label="${escapeHtml(t('拉取方式说明', 'Pull method help'))}">?</button>
+                                    <button type="button" class="transfer-info-trigger" id="githubPullMethodHelpBtn" aria-label="${escapeHtml(t('拉取方式说明', 'Pull method help'))}"><i class="fas fa-info-circle" aria-hidden="true"></i></button>
                                 </span>
                                 <div style="display: flex; align-items: center; gap: 16px; margin-top: 2px; flex-wrap: wrap;">
                                     <label style="display: inline-flex; align-items: center; gap: 6px; cursor: pointer; font-weight: normal; font-size: 12px; color: var(--text-primary); margin: 0;">
@@ -1052,7 +1052,7 @@ ${isEn()
                                 <label class="github-config-field github-config-threshold-field">
                                     <span style="display: inline-flex; align-items: center; gap: 4px; white-space: nowrap;">
                                         ${escapeHtml(t('差异阈值', 'Diff Threshold'))}
-                                        <span class="github-config-info-trigger" tabindex="0">?
+                                        <span class="transfer-info-trigger" tabindex="0"><i class="fas fa-info-circle" aria-hidden="true"></i>
                                             <span class="github-config-info-tooltip ${isEn() ? 'is-en' : 'is-zh'}">${t('差异条目达到或超过阈值时全量重建，<br>否则按增量更新。', 'At or above the threshold, rebuild all writable roots; otherwise update incrementally.')}</span>
                                         </span>
                                     </span>
@@ -1063,7 +1063,7 @@ ${isEn()
                             <div class="github-config-inferred-row" style="grid-column: 1 / -1; display: flex; align-items: center; gap: 10px; width: var(--github-config-control-width); max-width: 100%; margin-top: 8px;">
                                 <span style="font-size: 12px; font-weight: 600; white-space: nowrap; flex-shrink: 0; color: var(--text-primary); display: inline-flex; align-items: center; gap: 4px;">
                                     ${escapeHtml(t('2.2.3、拉取路径', '2.2.3 Pull Path'))}
-                                    <span class="github-config-info-trigger" tabindex="0">?
+                                    <span class="transfer-info-trigger" tabindex="0"><i class="fas fa-info-circle" aria-hidden="true"></i>
                                         <span class="github-config-info-tooltip inferred-path-tooltip ${isEn() ? 'is-en' : 'is-zh'}">${t('根据「.canvas」内部路径计算。', 'Calculated from the \".canvas\" internal path.')}</span>
                                     </span>
                                 </span>
@@ -3057,7 +3057,7 @@ ${isEn()
                 <div style="display: flex; align-items: flex-start; gap: 4px; margin-top: 2px;">
                     <span style="flex-shrink: 0; display: inline-flex; align-items: center; gap: 4px;">
                         <strong>${escapeHtml(t('描述', 'Description'))}</strong>
-                        <span class="github-config-info-trigger" tabindex="0">?
+                        <span class="transfer-info-trigger" tabindex="0"><i class="fas fa-info-circle" aria-hidden="true"></i>
                             <span class="github-config-info-tooltip is-zh" style="width: 170px;">${escapeHtml(t('描述过长时，此处仅展示前三行。', 'If the description is too long, only the first three lines are shown here.'))}</span>
                         </span>
                     </span><strong>:</strong>
@@ -3102,7 +3102,7 @@ ${isEn()
                     <div class="github-pull-method-choice" style="margin: 12px 0 0; padding: 10px; border-radius: 6px; background: var(--bg-secondary, rgba(0, 0, 0, 0.03)); border: 1px solid var(--border-color, rgba(0, 0, 0, 0.12)); text-align: left;">
                         <span style="font-size: 12px; font-weight: 700; color: var(--transfer-accent); display: inline-flex; align-items: center; gap: 4px; user-select: none;">
                             ${escapeHtml(t('拉取数据包方式:', 'Pull Package Method:'))}
-                            <button type="button" class="github-config-info-trigger" id="githubPullModeMethodHelp" aria-label="${escapeHtml(t('拉取方式说明', 'Pull method help'))}">?</button>
+                            <button type="button" class="transfer-info-trigger" id="githubPullModeMethodHelp" aria-label="${escapeHtml(t('拉取方式说明', 'Pull method help'))}"><i class="fas fa-info-circle" aria-hidden="true"></i></button>
                         </span>
                         <div style="display: flex; align-items: center; gap: 16px; margin-top: 7px; flex-wrap: wrap;">
                             <label style="display: inline-flex; align-items: center; gap: 6px; cursor: pointer; font-weight: normal; font-size: 12px; color: var(--text-primary); margin: 0;">
@@ -3139,8 +3139,7 @@ ${isEn()
                             <label style="display: inline-flex; align-items: center; gap: 6px; font-size: 11px; color: var(--text-primary);">
                                 <span style="display: inline-flex; align-items: center; gap: 4px; white-space: nowrap;">
                                     ${escapeHtml(t('差异阈值', 'Diff Threshold'))}
-                                    <span class="github-config-info-trigger" tabindex="0">
-                                        ?
+                                    <span class="transfer-info-trigger" tabindex="0"><i class="fas fa-info-circle" aria-hidden="true"></i>
                                         <span class="github-config-info-tooltip ${isEn() ? 'is-en' : 'is-zh'}">${t('差异条目达到或超过阈值时全量重建，<br>否则按增量更新。', 'At or above the threshold, rebuild all writable roots; otherwise update incrementally.')}</span>
                                     </span>
                                 </span>

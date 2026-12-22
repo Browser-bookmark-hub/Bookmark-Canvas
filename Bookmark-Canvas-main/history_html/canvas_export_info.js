@@ -166,6 +166,10 @@
             if (id) ids.add(id);
             else missing = true;
         }
+        return identityFromIds(ids, missing);
+    }
+
+    function identityFromIds(ids, missing = false) {
         const identity = ids.size > 1 ? { bookmarks: Array.from(ids, id => ({ id })) }
             : ids.size ? { id: ids.values().next().value } : {};
         if (missing) identity.identityStatus = ids.size ? 'partial' : 'unavailable';
@@ -176,5 +180,5 @@
         return identity.id || identity.bookmarks?.map(entry => entry.id).join(' | ') || '';
     }
 
-    root.CanvasExportInfo = { createMetricRegistry, sharedMetricGuide, readExportIds, resolveIdentity, identityText, source, metricGuide, addToProtocol, createHelpButton };
+    root.CanvasExportInfo = { createMetricRegistry, sharedMetricGuide, readExportIds, resolveIdentity, identityFromIds, identityText, source, metricGuide, addToProtocol, createHelpButton };
 })(window);

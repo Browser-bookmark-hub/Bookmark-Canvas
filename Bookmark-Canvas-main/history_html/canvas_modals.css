@@ -5026,43 +5026,48 @@ body.canvas-popover-active .md-align-popover {
     box-shadow: 0 0 0 2px rgba(24, 119, 242, 0.16);
 }
 
-/* Tooltip info trigger and bubble for config dialog */
-.github-config-info-trigger {
+/* Shared help controls for import, export and GitHub transfer dialogs. */
+.transfer-info-trigger {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 14px;
-    height: 14px;
+    width: 20px;
+    height: 20px;
+    padding: 0;
+    border: none;
     border-radius: 50%;
-    background: var(--bg-tertiary);
-    color: var(--text-secondary);
-    font-size: 10px;
-    font-weight: 700;
-    cursor: help;
+    background: transparent;
+    cursor: pointer;
     position: relative;
     flex-shrink: 0;
 }
 
-.github-config-info-trigger:hover::after {
+.transfer-info-trigger > .fa-info-circle,
+.transfer-info-action > .fa-info-circle {
+    font-size: 14px;
+    line-height: 1;
+    color: var(--text-secondary);
+    opacity: 0.8;
+}
+
+:is(.transfer-info-trigger, .transfer-info-action):is(:hover, :focus-visible, [aria-expanded="true"]) > .fa-info-circle {
+    color: var(--transfer-accent);
+    opacity: 1;
+}
+
+span.transfer-info-trigger {
+    cursor: help;
+    width: 14px;
+    height: 14px;
+}
+
+span.transfer-info-trigger:hover::after {
     content: "";
     position: absolute;
     left: -10px;
     right: -10px;
     bottom: 100%;
     height: 8px;
-}
-
-button.github-config-info-trigger {
-    cursor: pointer;
-    padding: 0;
-    border: 1px solid var(--transfer-border);
-    width: 20px;
-    height: 20px;
-}
-
-.github-config-info-trigger:is(:hover, :focus-visible) {
-    background: var(--transfer-accent);
-    color: var(--bg-primary);
 }
 
 .github-config-info-tooltip {
@@ -5095,7 +5100,7 @@ button.github-config-info-trigger {
     right: 0;
 }
 
-.github-config-info-trigger:is(:hover, :focus-visible) .github-config-info-tooltip {
+.transfer-info-trigger:is(:hover, :focus-visible) .github-config-info-tooltip {
     visibility: visible;
     opacity: 1;
     pointer-events: auto;
@@ -5115,6 +5120,10 @@ button.github-config-info-trigger {
     border-radius: 7px !important;
     font-size: 12px !important;
     line-height: 1 !important;
+}
+
+.import-option-btn.transfer-info-action {
+    gap: 4px;
 }
 
 .github-path-warning-btn {

@@ -38,7 +38,8 @@ function setup(t) {
   load('import-export-transfer-ui-support', [
     '__normalizeAutoBackupIntervalDays', '__parsePositiveIntFromTextInput', 'showBackupDialog',
   ]);
-  load('import-export-transfer-feature', ['showImportModeConfirmDialog', 'showImportDialog', 'showExportModeDialog']);
+  load('import-export-transfer-feature', ['showImportModeConfirmDialog', 'showImportDialog', '__getLedgerPreferences',
+    '__canvasExportTimeParts', '__defaultCanvasExportRoot', '__normalizeCanvasExportPath', 'showExportModeDialog']);
   return { w, q };
 }
 
@@ -209,6 +210,81 @@ test('import and export help controls keep the visible panel and expanded state 
   q('#guideNameCustom').click();
   assert.equal(q('#guideNameCustomInput').disabled, false);
   assert.equal(q('#guideNameInfoPopover').style.display, 'none');
+});
+
+test('the folded Obsidian path exports directly and validates edits inside the same dialog', t => {
+  const { w, q } = setup(t);
+  const exports = [];
+  w.exportCanvasPackage = async opts => exports.push(opts);
+  w.showExportModeDialog();
+  assert.equal(q('#canvasExportPath').open, false);
+  assert.match(q('#canvasExportPath').textContent, /双击.*文本卡片.*\.md.*PDF/);
+  const defaultPath = q('#canvasExportVaultPrefixInput').value;
+  assert.match(defaultPath, /^书签画布-\d{8}$/);
+  q('#canvasExportPath summary #exportModeA').click();
+  assert.equal(exports[0].vaultPrefix, defaultPath);
+  assert.equal(q('#canvasExportModeDialog'), null);
+  assert.equal(q('#canvasExportVaultPrefixDialog'), null);
+
+  w.__getLang = () => ({ isEn: true });
+  w.showExportModeDialog();
+  const section = q('#canvasExportPath');
+  const input = q('#canvasExportVaultPrefixInput');
+  assert.match(section.textContent, /Double-click.*text card.*\.md.*PDF/);
+  section.querySelector('summary').click();
+  assert.ok(section.open);
+  assert.equal(exports.length, 1);
+  input.value = '';
+  q('#exportModeA').click();
+  assert.match(input.value, /^bookmark-canvas-\d{8}$/);
+  assert.ok(section.open);
+  input.value = '../outside';
+  section.open = false;
+  q('#exportModeA').click();
+  assert.ok(section.open);
+  assert.equal(input.getAttribute('aria-invalid'), 'true');
+  assert.equal(q('#canvasExportPathError').hidden, false);
+  assert.equal(w.document.activeElement, input);
+  assert.equal(exports.length, 1);
+  input.value = './Personal\\Bookmarks//Canvas/';
+  input.dispatchEvent(new w.Event('input'));
+  assert.equal(q('#canvasExportPathError').hidden, true);
+  input.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Enter', isComposing: true }));
+  assert.equal(exports.length, 1);
+  input.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Enter' }));
+  assert.equal(exports.length, 2);
+  assert.equal(exports[1].vaultPrefix, 'Personal/Bookmarks/Canvas');
+});
+
+test('ledger preferences are independent, shared by manual exports and hidden for single files', async t => {
+  const { w, q } = setup(t);
+  const stored = new Map();
+  Object.defineProperty(w, 'localStorage', { value: { getItem: k => stored.get(k), setItem: (k, v) => stored.set(k, v) } });
+  let options;
+  w.exportCanvasPackage = async opts => { options = opts; };
+  w.showExportModeDialog();
+  assert.equal(q('#exportVisitLedger').checked, false);
+  assert.equal(q('#exportTimeLedger').checked, false);
+  q('#ledgerInfoBtn').click();
+  assert.match(q('#ledgerInfoPopover').textContent, /GitHub/);
+  assert.equal(q('#ledgerInfoBtn').getAttribute('aria-expanded'), 'true');
+  q('#exportVisitLedger').click();
+  w.__getLang = () => ({ isEn: true });
+  w.showExportModeDialog();
+  assert.equal(q('#exportVisitLedger').checked, true);
+  assert.equal(q('#exportTimeLedger').checked, false);
+  assert.match(q('#ledgerInfoPopover').textContent, /Read-only/);
+  q('#exportTimeLedger').click();
+  q('#exportVisitLedger').click();
+  q('#exportModeA').click();
+  assert.deepEqual({ ...options.ledgers }, { visit: false, time: true });
+  assert.deepEqual({ ...w.__getLedgerPreferences() }, { visit: false, time: true });
+  w.__getFullscreenExportTargetLabel = () => 'One';
+  w.showExportModeDialog({ fullscreenTarget: { type: 'temp-section' } });
+  assert.equal(q('#canvasExportPath'), null);
+  assert.ok(q('#exportModeB'));
+  assert.equal(q('#exportVisitLedger'), null);
+  assert.equal(q('#exportTimeLedger'), null);
 });
 
 test('restore opens a separate confirmation with focus on cancel', async t => {

@@ -7706,13 +7706,8 @@ function setupCanvasDropFeedback() {
                     }
 
                     // 根目录短路嗅探：根层既没有 .canvas 也没有子目录时，视为非快照直接跳过
-                    if (depth === 0) {
-                        const rootHasCanvas = entries.some(e => e.isFile && e.name.endsWith('.canvas'));
-                        const rootHasDirs = entries.some(e => e.isDirectory);
-                        if (!rootHasCanvas && !rootHasDirs) {
-                            return;
-                        }
-                    }
+                    const isPackageRoot = entries.some(e => e.isFile && e.name.endsWith('.canvas'));
+                    if (depth === 0 && !isPackageRoot && !entries.some(e => e.isDirectory)) return;
 
                     for (const child of entries) {
                         if (fileCount >= maxFiles) break;
@@ -7731,6 +7726,7 @@ function setupCanvasDropFeedback() {
                                 console.warn('[Canvas] 读取文件夹子文件失败:', childRelPath, readErr);
                             }
                         } else if (child.isDirectory) {
+                            if (isPackageRoot && __isCanvasAttachmentDirectory(child.name)) continue;
                             await scanDirectory(child, childRelPath, depth + 1);
                         }
                     }

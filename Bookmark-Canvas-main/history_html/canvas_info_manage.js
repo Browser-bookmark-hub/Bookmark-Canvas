@@ -318,8 +318,9 @@
 
     // Transpose the persisted day buckets only for export. Include URLs that
     // occur solely in a recent day or in the reconciliation data.
-    function visitLedgerRecords(snapshot, identityForUrl) {
+    function visitLedgerRecords(snapshot, identityForUrl, selectedUrls) {
         const records = new Map();
+        const included = url => !selectedUrls || selectedUrls.has(url);
         function recordFor(canonicalUrl) {
             let record = records.get(canonicalUrl);
             if (!record) {
@@ -329,17 +330,19 @@
             return record;
         }
         for (const [url, visitCount, lastVisitTime, domain, title] of snapshot?.archiveItems || []) {
+            if (!included(url)) continue;
             recordFor(url).archive = { visitCount, lastVisitTime, domain, title };
         }
         for (const [day, rows] of snapshot?.dayBuckets || []) {
             for (const [url, count, lastVisitTime] of rows) {
+                if (!included(url)) continue;
                 (recordFor(url).recentDays ||= {})[day] = [count, lastVisitTime];
             }
         }
-        for (const [url, variants] of snapshot?.variants || []) recordFor(url).variants = variants;
-        for (const [url, aliases] of snapshot?.titleAliases || []) recordFor(url).titleAliases = aliases;
-        for (const [url, since] of snapshot?.missingTargets || []) recordFor(url).missingSinceMs = since;
-        for (const url of snapshot?.knownTargets || []) recordFor(url).knownTarget = true;
+        for (const [url, variants] of snapshot?.variants || []) if (included(url)) recordFor(url).variants = variants;
+        for (const [url, aliases] of snapshot?.titleAliases || []) if (included(url)) recordFor(url).titleAliases = aliases;
+        for (const [url, since] of snapshot?.missingTargets || []) if (included(url)) recordFor(url).missingSinceMs = since;
+        for (const url of snapshot?.knownTargets || []) if (included(url)) recordFor(url).knownTarget = true;
         return Array.from(records.values());
     }
 
@@ -404,23 +407,29 @@
         }
     }
 
-    async function exportLedgerSnapshot(kind) {
+    function ledgerFileStem(kind, isEn) {
+        if (isEn) return kind === 'visit' ? 'bookmark-canvas-visit-ledger' : 'bookmark-canvas-time-tracking-ledger';
+        return kind === 'visit' ? '访问统计账本' : '时间追踪账本';
+    }
+
+    async function buildLedgerSnapshot(kind, lookup, selectedUrls = null, isEn = !isZh()) {
         const db = root.SearchIndexDb;
         const isVisit = kind === 'visit';
         const hasSource = isVisit
             ? db?.readVisitLedgerForExport
-            : db?.getAllTimeTrackingRecords;
+            : selectedUrls ? db?.getTimeTrackingRecordsForUrls : db?.getAllTimeTrackingRecords;
         if (!hasSource) {
             throw new Error(t('账本导出功能不可用。', 'Ledger export is unavailable.'));
         }
         let source;
-        const lookup = await createExportBookmarkLookup();
         const identityForUrl = lookup.forUrl;
         if (isVisit) {
             source = await db.readVisitLedgerForExport();
             validateVisitLedger(source);
         } else {
-            source = { records: await db.getAllTimeTrackingRecords() };
+            source = { records: selectedUrls
+                ? await db.getTimeTrackingRecordsForUrls(selectedUrls.keys())
+                : await db.getAllTimeTrackingRecords() };
             validateTimeLedger(source.records);
         }
         const capturedAt = new Date().toISOString();
@@ -428,7 +437,7 @@
             ? { visitStats: {
                 meta: source.meta || null,
                 recordMeta: source.record?.meta || null,
-                records: visitLedgerRecords(source.record, identityForUrl)
+                records: visitLedgerRecords(source.record, identityForUrl, selectedUrls)
             } }
             : { timeTracking: {
                 records: source.records.map(row => ({ ...identityForUrl(row.canonicalUrl), ...row }))
@@ -442,20 +451,42 @@
             if (n < minRecentDay) minRecentDay = n;
             if (n > maxRecentDay) maxRecentDay = n;
         };
-        if (isVisit) {
+        if (isVisit && selectedUrls && stores.visitStats.recordMeta) {
+            // Global counts and the title signature describe the whole profile.
+            const { schemaVersion, savedAt, manualResetAt, lastSyncTime, lastPurgedAt } = stores.visitStats.recordMeta;
+            const meta = { schemaVersion, savedAt, manualResetAt, lastSyncTime, lastPurgedAt,
+                archiveCount: 0, knownTargetsCount: 0, bucketDaysCount: 0 };
+            const days = new Set();
+            for (const row of stores.visitStats.records) {
+                if (row.archive) meta.archiveCount++;
+                if (row.knownTarget) meta.knownTargetsCount++;
+                for (const day of Object.keys(row.recentDays || {})) days.add(day);
+            }
+            meta.bucketDaysCount = days.size;
+            stores.visitStats.recordMeta = meta;
+            for (const day of days) trackRecentDay(day);
+        } else if (isVisit) {
             for (const bucket of source.record?.dayBuckets || []) trackRecentDay(bucket?.[0]);
         } else {
             for (const row of source.records) {
                 for (const day of Object.keys(row?.recentDays || {})) trackRecentDay(day);
             }
         }
-        const exportInfo = [
+        const exportInfo = (isEn ? [
+            ...(selectedUrls ? ['Subset of package URLs only. Activity is shared across all bookmarks for each URL. Only IDs in this package are linked.'] : []),
             'Each record covers one canonical URL. Count it once even if several bookmarks share it.',
             'recentDays keys are local calendar day numbers (UTC midnight milliseconds for that date divided by 86400000). Bounds cover observed days [start, end). Null means no daily rows. Gaps do not prove zero activity. The archive excludes these days.',
             isVisit
                 ? 'Daily values are [visitCount, lastVisitTimeMs]. Records with neither archive nor recentDays contain only reconciliation data.'
                 : 'Archive and daily values are [weightedTimeMs, pureActiveMs, wakeCount, lastActiveTimeMs].'
-        ].join(' ');
+        ] : [
+            ...(selectedUrls ? ['仅包含局部包中的网址。同一网址的书签共享统计，仅关联包内书签编号。'] : []),
+            '每条记录对应一个规范网址。即使多个书签共用该网址，也只统计一次。',
+            'recentDays 的键为本地日历日编号，即该日期在协调世界时零点的毫秒时间戳除以 86400000。日期范围包含起始日，不含结束日。null 表示没有逐日记录。缺少某天的记录不代表当天没有活动。归档不含已逐日列出的数据。',
+            isVisit
+                ? '逐日数据依次为访问次数、上次访问时间戳（毫秒）。没有归档和逐日数据的记录仅用于核对。'
+                : '归档和逐日数据依次为加权时长（毫秒）、纯活跃时长（毫秒）、唤醒次数、上次活跃时间戳（毫秒）。'
+        ]).join(isEn ? ' ' : '');
         const sectionMeta = {
             capturedAt,
             timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'local',
@@ -474,7 +505,8 @@
             scope: {
                 kind: 'ledger',
                 ledger: isVisit ? 'visitStats' : 'timeTracking',
-                coverage: 'archive-and-recent-days'
+                coverage: 'archive-and-recent-days',
+                ...(selectedUrls ? { packageScope: 'subset', filteredByPackageUrls: true } : {})
             }
         };
         const payload = {
@@ -492,15 +524,26 @@
                 dayBasis: 'local-calendar-day'
             },
             stores,
-            limitations: [
+            limitations: isEn ? [
                 `This file is a read-only snapshot of the normalized ${isVisit ? 'visit statistics' : 'time tracking'} ledger.`,
                 'It does not contain browser-native history events.',
                 'It does not restore or merge data into another browser profile.'
+            ] : [
+                `本文件是按规范网址汇总的${ledgerFileStem(kind, false)}只读快照。`,
+                '不含浏览器原生历史事件。',
+                '无法用于向其他浏览器配置文件恢复或合并数据。'
             ]
         };
+        return payload;
+    }
+
+    async function exportLedgerSnapshot(kind) {
+        const isEn = !isZh();
+        const lookup = await createExportBookmarkLookup();
+        const payload = await buildLedgerSnapshot(kind, lookup, null, isEn);
         const text = JSON.stringify(payload);
-        const stamp = capturedAt.replace(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z');
-        const filename = `bookmark-canvas-${isVisit ? 'visit' : 'time-tracking'}-ledger-${stamp}.json`;
+        const stamp = payload.sectionMeta.capturedAt.replace(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z');
+        const filename = `${ledgerFileStem(kind, isEn)}-${stamp}.json`;
         const downloader = root.downloadSearchExportTextFile;
         if (typeof downloader !== 'function') throw new Error(t('下载功能不可用。', 'Download unavailable.'));
         const ok = await downloader(text, filename, 'application/json;charset=utf-8');
@@ -2992,5 +3035,6 @@
         }
     });
     document.addEventListener('DOMContentLoaded', languageChanged);
+    root.CanvasLedgerExport = { buildLedgerSnapshot, ledgerFileStem };
     root.CanvasInfoManage = { open };
 })(window);

@@ -27,7 +27,7 @@ const AI_GUIDE_LINK_STYLE = 'color: var(--accent-text, var(--accent-primary)); t
 
 function __buildAiGuideCollaborationHtml(isEn) {
     const label = isEn ? 'Docs collaboration: ' : '文档共建：';
-    const templateText = isEn ? 'Default guide templates' : '默认指南模板';
+    const templateText = isEn ? 'Default AI rules templates' : '默认约束模板';
     const prText = isEn ? 'PRs' : 'PR';
     const middle = isEn ? ', or join other feature ' : '，或参与其他功能 ';
     return `${label}<a href="${AI_GUIDE_TEMPLATE_URL}" target="_blank" rel="noopener noreferrer" style="${AI_GUIDE_LINK_STYLE}">${templateText}</a>${middle}<a href="${AI_GUIDE_PR_URL}" target="_blank" rel="noopener noreferrer" style="${AI_GUIDE_LINK_STYLE}">${prText}</a>${isEn ? '.' : '。'}`;
@@ -2518,8 +2518,8 @@ function showImportDialog(options = {}) {
             <div class="import-dialog-header">
                 <h3 style="display: flex; align-items: center; justify-content: flex-start; margin: 0; flex: 1; min-width: 0; gap: 5px; line-height: 1;">
                     <span style="white-space: nowrap; flex-shrink: 0; font-size: 15px; font-weight: 600; line-height: 1; color: var(--text-primary); display: inline-flex; align-items: center;">${titleText}</span>
-                    <button type="button" class="canvas-import-info-btn" id="importInfoBtn" style="background: none; border: none; padding: 0; margin: 0; cursor: pointer; color: var(--transfer-accent); display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; font-size: 13px; line-height: 1; transform: translateY(-0.5px); flex-shrink: 0;" title="${isEn ? 'View explanation' : '查看说明'}">
-                        <i class="fas fa-info-circle" style="font-size: 13px; line-height: 1; display: inline-block;"></i>
+                    <button type="button" class="transfer-info-trigger" id="importInfoBtn" aria-label="${isEn ? 'About importing' : '导入说明'}" title="${isEn ? 'View explanation' : '查看说明'}">
+                        <i class="fas fa-info-circle" aria-hidden="true"></i>
                     </button>
                     <span style="color: var(--text-secondary); opacity: 0.65; font-size: 12px; line-height: 1; display: inline-flex; align-items: center; justify-content: center; height: 16px; transform: translateY(-1.5px); flex-shrink: 0; user-select: none;">:</span>
                     <button type="button" id="importDragHintBadge" title="${isEn ? 'The 4 types below all support direct drag into blank canvas individually (Folder / ZIP / HTML / JSON)' : '以下 4 种类型均支持单独直接拖入画布空白处（快照文件夹 / ZIP / HTML / JSON）'}">${isEn ? 'Individual drag supported' : '均支持单独拖入画布'}</button>
@@ -2798,6 +2798,30 @@ async function handleFileImport(e) {
     e.target.__canvasImportOptions = null;
 }
 
+function __isCanvasAttachmentDirectory(name) {
+    return name === '附属文件' || name === 'Attachments';
+}
+
+// Resolve relative to the canvas, since the package itself can have any name.
+function __canvasImportFileFilter(names) {
+    let root = null;
+    let depth = Infinity;
+    for (const name of names) {
+        if (!name.endsWith('.canvas')) continue;
+        const parts = name.split('/');
+        if (parts.length >= depth) continue;
+        depth = parts.length;
+        root = name.slice(0, name.lastIndexOf('/') + 1);
+    }
+    return name => {
+        if (root === null) return false;
+        if (!name.startsWith(root)) return true;
+        const relative = name.slice(root.length);
+        const slash = relative.indexOf('/');
+        return slash < 0 || !__isCanvasAttachmentDirectory(relative.slice(0, slash));
+    };
+}
+
 /**
  * 处理文件夹导入
  * 支持导入已解压的画布快照文件夹
@@ -2819,9 +2843,10 @@ async function handleFolderImport(e) {
         const folderName = files[0].webkitRelativePath.split('/')[0];
         const folderFiles = new Map();
 
+        const include = __canvasImportFileFilter(Array.from(files, file => file.webkitRelativePath));
         for (const file of files) {
-            // 获取相对路径（去掉根文件夹名）
             const relativePath = file.webkitRelativePath;
+            if (!include(relativePath)) continue;
             const content = new Uint8Array(await file.arrayBuffer());
             folderFiles.set(relativePath, content);
         }
@@ -3887,6 +3912,63 @@ function __collectCanvasSubsetEdges(subset) {
     });
 }
 
+function __getLedgerPreferences() {
+    try {
+        const saved = JSON.parse(localStorage.getItem('bcs-canvas-export-ledgers'));
+        return { visit: saved?.visit === true, time: saved?.time === true };
+    } catch (_) {
+        return { visit: false, time: false };
+    }
+}
+
+// Index the exact trees serialized below, after the permanent IDs have been converted.
+function __createPackageLedgers(preferences, subset, isEn) {
+    if (!preferences.visit && !preferences.time) return null;
+    const byUrl = new Map();
+    let incomplete = false;
+    function collect(nodes) {
+        for (const node of nodes) {
+            if (node.children) collect(node.children);
+            if (!node.url || node.type === 'folder') continue;
+            const url = window.BookmarkCanonicalUrl.parseCanonicalUrl(node.url)?.canonicalUrl;
+            if (!url) continue;
+            if (!byUrl.has(url)) byUrl.set(url, { ids: new Set(), missing: false });
+            const entry = byUrl.get(url);
+            if (node.id) entry.ids.add(String(node.id));
+            else entry.missing = incomplete = true;
+        }
+    }
+    function forUrl(url) {
+        const entry = byUrl.get(url);
+        return entry ? window.CanvasExportInfo.identityFromIds(entry.ids, entry.missing) : {};
+    }
+    async function append(files, root) {
+        if (subset && !byUrl.size) return;
+        const folder = isEn ? 'Attachments' : '附属文件';
+        for (const kind of ['visit', 'time']) {
+            if (!preferences[kind]) continue;
+            try {
+                const { buildLedgerSnapshot, ledgerFileStem } = window.CanvasLedgerExport;
+                const payload = await buildLedgerSnapshot(kind, { forUrl, incomplete }, subset ? byUrl : null, isEn);
+                const name = `${root}/${folder}/${ledgerFileStem(kind, isEn)}.json`;
+                files.push({ name, data: __toUint8(JSON.stringify(payload)) });
+            } catch (error) {
+                const label = kind === 'visit' ? (isEn ? 'Visit statistics' : '访问统计') : (isEn ? 'Time tracking' : '时间追踪');
+                throw new Error(isEn
+                    ? label + ' ledger failed. Uncheck it in Export and try again. ' + error.message
+                    : label + '账本导出失败。可在导出窗口取消勾选后重试。' + error.message);
+            }
+        }
+    }
+    return { collect, append };
+}
+
+function __packageTempSectionJson(section, ledgers) {
+    const payload = __buildTempSectionJsonProtocol(section);
+    ledgers?.collect(payload.items);
+    return __buildCanvasSectionJsonCodeBlock(payload) + '\n';
+}
+
 async function __exportCanvasSubsetPackage(rawMembers, options = {}) {
     const { isEn } = __getLang();
     const state = (typeof CanvasState !== 'undefined') ? CanvasState : null;
@@ -3922,6 +4004,7 @@ async function __exportCanvasSubsetPackage(rawMembers, options = {}) {
     const files = [];
     const pushFile = (name, text) => files.push({ name, data: __toUint8(text) });
 
+    const ledgers = __createPackageLedgers(__getLedgerPreferences(), true, isEn);
     const includePermanentFile = subset.permanentMain || subset.permanentCopyIds.size > 0;
     let permanentMdRel = '';
     let permanentCanvasPath = '';
@@ -3952,6 +4035,7 @@ async function __exportCanvasSubsetPackage(rawMembers, options = {}) {
             throw new Error(isEn ? 'Cannot export permanent section ids.' : '无法导出永久栏目 ID。');
         }
         permanentSyncPayload.packageScope = 'subset';
+        ledgers?.collect([permanentSyncPayload.tree]);
         permanentMdRel = __buildPermanentSectionMarkdownRelativePath(1, isEn, exportFormat);
         permanentCanvasPath = __joinObsidianExportPath(exportRoot, permanentMdRel);
         pushFile(`${exportRoot}/${permanentMdRel}`, `${__buildCanvasSectionJsonCodeBlock(permanentSyncPayload)}\n`);
@@ -4003,7 +4087,7 @@ async function __exportCanvasSubsetPackage(rawMembers, options = {}) {
         }
         usedTempRelPaths.add(rel);
         tempSectionPathById[section.id] = __joinObsidianExportPath(exportRoot, rel);
-        pushFile(`${exportRoot}/${rel}`, __buildTempSectionJsonMarkdown(section));
+        pushFile(`${exportRoot}/${rel}`, __packageTempSectionJson(section, ledgers));
     });
 
     const canvasData = __buildBcsCanvasDataFromState({
@@ -4044,6 +4128,7 @@ async function __exportCanvasSubsetPackage(rawMembers, options = {}) {
     });
 
     const zipName = `${exportRoot}-${isEn ? 'snapshot-only' : '仅快照'}.zip`;
+    await ledgers?.append(files, exportRoot);
     __downloadCanvasZipPackage(files, zipName, downloadFolder);
     const msg = isEn
         ? `Exported: ${zipName}`
@@ -4086,6 +4171,19 @@ async function exportCanvasMdNodePackage(mdNode, options = {}) {
     });
 }
 
+function __defaultCanvasExportRoot(isEn) {
+    const { ymd } = __canvasExportTimeParts();
+    return isEn ? `bookmark-canvas-${ymd}` : `书签画布-${ymd}`;
+}
+
+function __normalizeCanvasExportPath(input) {
+    const path = String(input ?? '').trim().replace(/\\/g, '/')
+        .replace(/^\.\/+/, '').replace(/^\/+|\/+$/g, '').replace(/\/{2,}/g, '/');
+    const invalid = path.split('/').some(part =>
+        !part || part === '.' || part === '..' || /[<>:"|?*\x00-\x1F]/.test(part) || /[. ]$/.test(part));
+    return invalid ? '' : path;
+}
+
 function showExportModeDialog(options = {}) {
     const { isEn } = __getLang();
     const fullscreenTarget = (options && options.fullscreenTarget && typeof options.fullscreenTarget === 'object')
@@ -4101,16 +4199,11 @@ function showExportModeDialog(options = {}) {
     dialog.id = 'canvasExportModeDialog';
 
     const dialogTitle = isEn ? 'Export' : '导出';
-    const modeATitle = isFullscreenTarget
-        ? (isEn ? 'HTML Bookmarks' : 'HTML 书签')
-        : (isEn ? 'Obsidian Compatible' : 'Obsidian 兼容');
-    const modeAHint = isFullscreenTarget
-        ? (isEn ? 'Export as single HTML bookmark file' : '导出为单个 HTML 书签文件')
-        : (isEn ? 'For viewing in Obsidian' : '用于 Obsidian，但需注意格式（详见说明）');
-    const modeAHint2 = isFullscreenTarget
-        ? ''
-        : (isEn ? '(some features may differ, see README)' : '');
-    const showModeBButton = isFullscreenTarget;
+    const defaultPath = isFullscreenTarget ? '' : __defaultCanvasExportRoot(isEn);
+    const pathSettingsLabel = isEn ? 'Export path settings' : '导出路径设置';
+    const highlight = text => `<span class="transfer-highlight">${text}</span>`;
+    const modeATitle = isEn ? 'HTML Bookmarks' : 'HTML 书签';
+    const modeAHint = isEn ? 'Export as single HTML bookmark file' : '导出为单个 HTML 书签文件';
     const modeBTitle = isEn ? 'JSON Bookmarks' : 'JSON 书签';
     const modeBHint = isEn
         ? 'Export as single JSON bookmark file'
@@ -4149,7 +4242,7 @@ function showExportModeDialog(options = {}) {
         </div>
         `;
 
-    // AI 指南文件名选择（仅 Obsidian 包导出含 AI 指南；全屏单文件导出无此文件）
+    // AI 约束文件名选择（仅 Obsidian 包导出含 AI 约束文件；全屏单文件导出无此文件）
     // AGENTS.md 默认勾选（供 codex），CLAUDE.md 供 Claude Code，另可自定义名字。
     const GUIDE_NAME_PREF_KEY = 'bcs-canvas-export-guide-names';
     let guideNamePref = { choice: 'agents', customName: '' };
@@ -4173,25 +4266,26 @@ function showExportModeDialog(options = {}) {
     const __escAttr = (s) => String(s == null ? '' : s)
         .replace(/&/g, '&amp;').replace(/"/g, '&quot;')
         .replace(/</g, '&lt;').replace(/>/g, '&gt;');
-    const guideNameTitle = isEn ? 'AI guide filename' : 'AI 指南文件名';
+    const guideNameTitle = isEn ? 'AI rules filename' : 'AI 约束文件名';
     const guideNameCustomLabel = isEn ? 'Custom' : '自定义';
-    const guideNameCustomPlaceholder = isEn ? 'e.g. GUIDE.md' : '例如 GUIDE.md';
+    const guideNameCustomPlaceholder = isEn ? 'e.g. RULES.md' : '例如 RULES.md';
     const exportSelectionTitle = isEn ? 'Export option' : '导出选择';
+    const ledgerPref = __getLedgerPreferences();
     const guideNameBlockHtml = isFullscreenTarget ? '' : `
                 <div class="canvas-export-guide-name" id="exportGuideNameBlock" style="position: relative;">
-                    <div class="canvas-export-section-title" style="display: flex; align-items: center;">
+                    <div class="canvas-export-section-title">
                         <span>${guideNameTitle}</span>
-                        <button type="button" class="canvas-export-guide-info-btn" id="guideNameInfoBtn" style="background: none; border: none; padding: 0 4px; color: var(--text-secondary); opacity: 0.8; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; margin-left: 6px; line-height: 1; vertical-align: middle; margin-top: 1.75px;" title="${isEn ? 'View explanation' : '查看说明'}">
-                            <i class="fas fa-info-circle" style="font-size: 14px;"></i>
+                        <button type="button" class="transfer-info-trigger" id="guideNameInfoBtn" aria-label="${isEn ? 'About the AI rules file' : 'AI 约束文件说明'}" title="${isEn ? 'View explanation' : '查看说明'}">
+                            <i class="fas fa-info-circle" aria-hidden="true"></i>
                         </button>
                     </div>
                     <!-- Popover -->
                     <div id="guideNameInfoPopover" class="export-info-popover" style="display: none;">
-                        <div style="font-weight: 600; margin-bottom: 4px; color: var(--transfer-accent);">${isEn ? 'AI Guide Filename' : 'AI 指南文件说明'}</div>
+                        <div style="font-weight: 600; margin-bottom: 4px; color: var(--transfer-accent);">${isEn ? 'About the AI rules file' : 'AI 约束文件说明'}</div>
                         <div>
                             ${isEn 
-                                ? 'This file is used to provide constraints, introductions, and rules to guide AI behaviors when editing the exported package. The exports of nested Card Groups / Temporary Groups are also based on this selection.'
-                                : '该文件用于提供约束、介绍及规范，以在 AI 编辑导出包时引导其行为。嵌套卡片组 / 临时组 的导出也依据这个勾选。'}
+                                ? 'This file describes the package format and the rules AI agents should follow when editing the data. The selected filename also applies when you right-click a card group or selection to export it.'
+                                : '约束文件说明了导出包的数据格式和 AI 编辑数据时应遵守的规则。右键导出卡片组和框选组时也会使用所选文件名。'}
                         </div>
                         <div style="margin-top: 6px;">
                             ${__buildAiGuideCollaborationHtml(isEn)}
@@ -4210,13 +4304,37 @@ function showExportModeDialog(options = {}) {
                     <div class="canvas-export-guide-name-row">
                         <input type="radio" name="guideNameChoice" value="custom" id="guideNameCustom" ${guideNamePref.choice === 'custom' ? 'checked' : ''}>
                         <label for="guideNameCustom" class="canvas-export-guide-name-file">${guideNameCustomLabel}</label>
-                        <input type="text" id="guideNameCustomInput" aria-label="${isEn ? 'Custom AI guide filename' : '自定义 AI 指南文件名'}" class="canvas-export-guide-name-input" placeholder="${guideNameCustomPlaceholder}" value="${__escAttr(guideNamePref.customName)}" ${guideNamePref.choice === 'custom' ? '' : 'disabled'}>
+                        <input type="text" id="guideNameCustomInput" aria-label="${isEn ? 'Custom AI rules filename' : '自定义 AI 约束文件名'}" class="canvas-export-guide-name-input" placeholder="${guideNameCustomPlaceholder}" value="${__escAttr(guideNamePref.customName)}" ${guideNamePref.choice === 'custom' ? '' : 'disabled'}>
                     </div>
+                </div>
+                <div class="canvas-export-guide-name">
+                    <div class="canvas-export-section-title">
+                        ${isEn ? 'Attachments (optional)' : '附属文件（可选）'}
+                        <button type="button" class="transfer-info-trigger" id="ledgerInfoBtn" aria-label="${isEn ? 'About ledger attachments' : '账本附件说明'}">
+                            <i class="fas fa-info-circle" aria-hidden="true"></i>
+                        </button>
+                    </div>
+                    <div id="ledgerInfoPopover" class="export-info-popover" style="display: none;">
+                        ${isEn
+                            ? 'Read-only snapshots in manual ZIP exports only. Canvas import and GitHub sync skip them. Group exports include only filtered statistics.'
+                            : '只读账本只随手动导出的 ZIP 保存，画布导入和 GitHub 同步均会忽略。局部包仅附带筛选后的统计数据。'}
+                        <div class="canvas-ledger-hint">${isEn
+                            ? 'Your choices are saved and also apply when you right-click a card group or selection to export it.'
+                            : '选择会保留，也适用于卡片组和框选组的右键导出。'}</div>
+                    </div>
+                    <label class="canvas-export-guide-name-row">
+                        <input type="checkbox" id="exportVisitLedger" ${ledgerPref.visit ? 'checked' : ''}>
+                        ${isEn ? 'Visit statistics ledger' : '访问统计账本'}
+                    </label>
+                    <label class="canvas-export-guide-name-row">
+                        <input type="checkbox" id="exportTimeLedger" ${ledgerPref.time ? 'checked' : ''}>
+                        ${isEn ? 'Time tracking ledger' : '时间追踪账本'}
+                    </label>
                 </div>
     `;
 
     dialog.innerHTML = `
-        <div class="import-dialog-content canvas-export-dialog-content" style="max-width: 430px; width: 90vw; position: relative;">
+        <div class="import-dialog-content canvas-export-dialog-content">
             <div class="import-dialog-header">
                 <h3>${dialogTitle}</h3>
                 <button class="import-dialog-close" id="closeExportModeDialog" type="button" aria-label="${isEn ? 'Close' : '关闭'}"><i class="fas fa-times"></i></button>
@@ -4225,10 +4343,10 @@ function showExportModeDialog(options = {}) {
                 ${fullscreenTargetLabel ? `<div class="canvas-export-current-target">${fullscreenHintPrefix} ${fullscreenTargetLabel}</div>` : ''}
                 
                 <div style="position: relative;">
-                    <div class="canvas-export-section-title" style="display: flex; align-items: center; margin-bottom: 6px;">
+                    <div class="canvas-export-section-title">
                         <span>${exportSelectionTitle}</span>
-                        <button type="button" class="canvas-export-info-btn" id="exportSelectionInfoBtn" style="background: none; border: none; padding: 0 4px; color: var(--text-secondary); opacity: 0.8; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; margin-left: 6px; line-height: 1; vertical-align: middle;" title="${isEn ? 'View explanation' : '查看说明'}">
-                            <i class="fas fa-info-circle" style="font-size: 14px;"></i>
+                        <button type="button" class="transfer-info-trigger" id="exportSelectionInfoBtn" aria-label="${isEn ? 'About exporting' : '导出说明'}" title="${isEn ? 'View explanation' : '查看说明'}">
+                            <i class="fas fa-info-circle" aria-hidden="true"></i>
                         </button>
                     </div>
                     <!-- Popover -->
@@ -4237,20 +4355,19 @@ function showExportModeDialog(options = {}) {
                     </div>
                 </div>
 
+                ${isFullscreenTarget ? `
                 <div class="import-options" style="gap: 12px;">
                     <button class="import-option-btn canvas-export-primary-option" id="exportModeA" style="padding: 14px 16px; display: flex; align-items: center;">
                         <div style="width: 32px; display: flex; justify-content: center; margin-right: 12px;">
-                            <i class="${isFullscreenTarget ? 'fas fa-code' : 'fab fa-markdown'}" style="font-size: ${isFullscreenTarget ? '20px' : '22px'}; color: var(--transfer-export);"></i>
+                            <i class="fas fa-code" style="font-size: 20px; color: var(--transfer-export);"></i>
                         </div>
                         <div class="canvas-export-option-text">
                             <div class="canvas-export-option-title">${modeATitle}</div>
                             <div class="canvas-export-option-hint">${modeAHint}</div>
-                            ${modeAHint2 ? `<div class="canvas-export-option-subhint">${modeAHint2}</div>` : ''}
                         </div>
                         <i class="fas fa-chevron-right" style="color: var(--text-secondary);"></i>
                     </button>
 
-                    ${showModeBButton ? `
                     <button class="import-option-btn" id="exportModeB" style="padding: 14px 16px; display: flex; align-items: center;">
                         <div style="width: 32px; display: flex; justify-content: center; margin-right: 12px;">
                             <i class="fas fa-database" style="font-size: 20px; color: var(--transfer-success);"></i>
@@ -4260,8 +4377,58 @@ function showExportModeDialog(options = {}) {
                             <div class="canvas-export-option-hint">${modeBHint}</div>
                         </div>
                     </button>
-                    ` : ''}
                 </div>
+                ` : `
+                <details id="canvasExportPath" class="info-manage-section">
+                    <summary>
+                        <span class="info-manage-section-header-left">
+                            <span class="info-manage-section-icon"><i class="fas fa-file-archive" aria-hidden="true"></i></span>
+                            <span class="info-manage-section-title">${isEn ? 'Full canvas (ZIP)' : '完整画布（ZIP）'}</span>
+                        </span>
+                        <span class="info-manage-section-header-right">
+                            <button type="button" id="canvasExportPathSettings" aria-controls="canvasExportPathPanel" aria-expanded="false"
+                                    title="${pathSettingsLabel}" aria-label="${pathSettingsLabel}">
+                                <i class="fas fa-cog" aria-hidden="true"></i>
+                            </button>
+                            <button type="button" id="exportModeA" class="import-mode-btn">${dialogTitle}</button>
+                            <i class="fas fa-chevron-down info-manage-section-chevron" aria-hidden="true"></i>
+                        </span>
+                    </summary>
+                    <div id="canvasExportPathPanel">
+                        <div class="canvas-export-compatibility">${isEn
+                            ? 'Double-click an empty area in Obsidian Canvas to create a text card. Avoid dragging in Markdown (.md) files, images, PDFs or other attachments. Bookmark Canvas does not support these file nodes.'
+                            : '双击 Obsidian 画布空白处即可创建文本卡片。请勿拖入 Markdown（.md）文件、图片、PDF 等附件，书签画布不支持这类文件节点。'}</div>
+                        <h4>${isEn ? 'Obsidian · .canvas internal path' : 'Obsidian · .canvas 内部路径'}</h4>
+                        <label for="canvasExportVaultPrefixInput">${isEn ? 'Enter path' : '请输入路径'}</label>
+                        <div class="canvas-export-path-row">
+                            <input id="canvasExportVaultPrefixInput" type="text" value="${defaultPath}" spellcheck="false"
+                                   aria-describedby="canvasExportPathHint canvasExportPathError">
+                            <button type="button" id="canvasExportVaultPrefixOk" class="import-option-btn">${isEn ? 'OK' : '确定'}</button>
+                        </div>
+                        <div id="canvasExportPathError" role="alert" hidden></div>
+                        <hr>
+                        <div id="canvasExportPathHint">${isEn
+                            ? 'If you do not use Obsidian, keep the default path. Otherwise, follow these steps so Obsidian can find the exported .json files.'
+                            : '不使用 Obsidian 时，保留默认路径即可。如需在 Obsidian 中打开画布，请按以下步骤设置路径，确保能找到导出的 .json 文件。'}</div>
+                        <div class="canvas-export-path-question">${isEn
+                            ? `Where will you place <code>${defaultPath}/</code> inside your Obsidian vault?`
+                            : `解压后的 <code>${defaultPath}/</code> 要放在 Obsidian 仓库的哪个位置？`}</div>
+                        <hr>
+                        <div>${isEn
+                            ? `For the ${highlight('vault root')}, keep the default value and ${highlight('click OK')}.`
+                            : `若直接放在${highlight('已有仓库的根目录')}下，请保持默认值，${highlight('直接点击确定')}即可。`}</div>
+                        <div class="canvas-export-path-subfolder">${isEn
+                            ? `For a ${highlight('subfolder')}, enter the ${highlight('relative path')} including the exported folder name.`
+                            : `若放在${highlight('已有仓库的某个子文件夹')}下，请输入包含导出文件夹名的${highlight('相对路径')}。`}</div>
+                        <div class="canvas-export-path-example">
+                            <strong>${isEn ? 'Example' : '例如'}</strong>
+                            <div>${isEn ? 'Place in' : '放入'} <code>${isEn ? 'Personal/Bookmarks/' : '个人/书签/'}</code></div>
+                            <i class="fas fa-arrow-down" aria-hidden="true"></i>
+                            <div>${isEn ? 'Enter' : '输入框填'} <code>${isEn ? 'Personal/Bookmarks/' : '个人/书签/'}${defaultPath}</code></div>
+                        </div>
+                    </div>
+                </details>
+                `}
                 ${guideNameBlockHtml}
             </div>
         </div>
@@ -4269,7 +4436,7 @@ function showExportModeDialog(options = {}) {
 
     getOverlayContainer().appendChild(dialog);
 
-    // ===== AI 指南文件名选择（单选）：启用自定义输入 / 持久化 / 收集 =====
+    // ===== AI 约束文件名选择（单选）：启用自定义输入 / 持久化 / 收集 =====
     const guideNameRadios = dialog.querySelectorAll('input[name="guideNameChoice"]');
     const guideCustomRadio = document.getElementById('guideNameCustom');
     const guideCustomInput = document.getElementById('guideNameCustomInput');
@@ -4304,7 +4471,16 @@ function showExportModeDialog(options = {}) {
         r.addEventListener('change', () => { syncCustomEnabled(); persistGuideNamePref(); });
     });
     if (guideCustomInput) guideCustomInput.addEventListener('input', persistGuideNamePref);
+    const visitLedger = dialog.querySelector('#exportVisitLedger');
+    const timeLedger = dialog.querySelector('#exportTimeLedger');
+    const selectedLedgers = () => ({ visit: !!visitLedger?.checked, time: !!timeLedger?.checked });
+    for (const input of [visitLedger, timeLedger]) {
+        input?.addEventListener('change', () => {
+            try { localStorage.setItem('bcs-canvas-export-ledgers', JSON.stringify(selectedLedgers())); } catch (_) { }
+        });
+    }
     const infoPairs = [
+        ['ledgerInfoBtn', 'ledgerInfoPopover'],
         ['guideNameInfoBtn', 'guideNameInfoPopover'],
         ['exportSelectionInfoBtn', 'exportSelectionInfoPopover']
     ].map(([button, panel]) => [dialog.querySelector('#' + button), dialog.querySelector('#' + panel)])
@@ -4346,7 +4522,53 @@ function showExportModeDialog(options = {}) {
         dialog.remove();
     });
 
-    document.getElementById('exportModeA').addEventListener('click', () => {
+    const exportButton = dialog.querySelector('#exportModeA');
+    const pathInput = dialog.querySelector('#canvasExportVaultPrefixInput');
+    const pathSection = dialog.querySelector('#canvasExportPath');
+    const pathError = dialog.querySelector('#canvasExportPathError');
+    const pathSettings = dialog.querySelector('#canvasExportPathSettings');
+    pathSettings?.addEventListener('click', event => {
+        event.preventDefault();
+        pathSection.open = !pathSection.open;
+    });
+    pathSection?.addEventListener('toggle', () => {
+        pathSettings.setAttribute('aria-expanded', String(pathSection.open));
+    });
+    dialog.querySelector('#canvasExportVaultPrefixOk')?.addEventListener('click', () => exportButton.click());
+    pathInput?.addEventListener('input', () => {
+        pathError.hidden = true;
+        pathInput.removeAttribute('aria-invalid');
+    });
+    pathInput?.addEventListener('keydown', event => {
+        if (event.isComposing) return;
+        if (event.key === 'Enter') {
+            event.preventDefault();
+            exportButton.click();
+        } else if (event.key === 'Escape') {
+            event.preventDefault();
+            event.stopPropagation();
+            pathSection.open = false;
+            pathSection.querySelector('summary').focus();
+        }
+    });
+    exportButton.addEventListener('click', event => {
+        // The export action is independent of its enclosing disclosure.
+        event.preventDefault();
+        const vaultPrefix = pathInput ? __normalizeCanvasExportPath(pathInput.value) : undefined;
+        if (pathInput && !vaultPrefix) {
+            pathSection.open = true;
+            if (!pathInput.value.trim()) {
+                pathInput.value = defaultPath;
+                pathError.textContent = isEn ? 'Empty path. The default has been restored.' : '路径不能为空，已恢复默认值。';
+            } else {
+                pathInput.setAttribute('aria-invalid', 'true');
+                pathError.textContent = isEn ? 'Enter a valid folder path within the vault.' : '请输入有效的仓库内文件夹路径。';
+            }
+            pathError.hidden = false;
+            pathInput.focus();
+            pathInput.select();
+            return;
+        }
         let guideNames = ['AGENTS.md'];
         try {
             if (typeof collectGuideNames === 'function') {
@@ -4361,6 +4583,8 @@ function showExportModeDialog(options = {}) {
             mode,
             fullscreenTarget,
             singleFile: isFullscreenTarget,
+            vaultPrefix,
+            ledgers: selectedLedgers(),
             guideNames
         }).catch((e) => {
             console.error('[Canvas] 导出失败:', e);
@@ -4369,7 +4593,7 @@ function showExportModeDialog(options = {}) {
         });
     });
 
-    const modeBButton = showModeBButton ? document.getElementById('exportModeB') : null;
+    const modeBButton = isFullscreenTarget ? document.getElementById('exportModeB') : null;
     if (modeBButton) {
         modeBButton.addEventListener('click', () => {
             dialog.remove();
@@ -4507,20 +4731,13 @@ async function exportCanvasPackage(options = {}) {
         console.warn('[Export] sandbox/backup pipeline failed:', e);
     }
 
-    const pad2 = (n) => String(n).padStart(2, '0');
-    const now = new Date();
-    const ymd = `${now.getFullYear()}${pad2(now.getMonth() + 1)}${pad2(now.getDate())}`;
+    const { ymd } = __canvasExportTimeParts();
 
     // zip 保存到浏览器默认下载目录下的统一父目录（根据语言动态选择）
     // 需求：不同日期的 zip 都归档在同一个文件夹下
     const downloadFolder = typeof getCanvasExportDownloadFolder === 'function'
         ? getCanvasExportDownloadFolder()
         : [getCanvasExportRootFolder(), getCanvasExportFolder()].filter(Boolean).join('/');
-    // 默认导出文件夹名（也作为默认 zip 名与默认 .canvas 名）
-    // - zh_CN: 书签画布-YYYYMMDD
-    // - en: bookmark-canvas-YYYYMMDD
-    const defaultExportRoot = isEn ? `bookmark-canvas-${ymd}` : `书签画布-${ymd}`;
-
     const files = [];
     const fullscreenTarget = (options && options.fullscreenTarget && typeof options.fullscreenTarget === 'object')
         ? options.fullscreenTarget
@@ -4836,179 +5053,13 @@ async function exportCanvasPackage(options = {}) {
     // -------------------------------------------------------------------------
     // 模式 A: Obsidian 兼容模式 (ZIP Package)
     // -------------------------------------------------------------------------
-    const normalizeVaultPrefix = (input) => {
-        let s = String(input == null ? '' : input).trim();
-        if (!s) return '';
-        s = s.replace(/\\/g, '/');
-        s = s.replace(/^\.\/+/, '');
-        s = s.replace(/^\/+/, '');
-        s = s.replace(/\/+$/, '');
-        s = s.replace(/\/{2,}/g, '/');
-        return s;
-    };
-
-    const promptVaultPrefixViaDialog = (defaultValue) => new Promise((resolve) => {
-        const title = isEn ? 'Export: ".canvas" Internal Path' : '导出：「.canvas」内部路径';
-        const hl = (text) => `<span class="transfer-highlight">${text}</span>`;
-        const arrow = '<div style="margin:8px 0; line-height:1; display:flex; justify-content:center;"><i class="fas fa-arrow-down"></i></div>';
-        const contentMaxWidthPx = isEn ? 660 : 620;
-
-        const exampleFolderName = isEn
-            ? `bookmark-canvas-${ymd} (example)/`
-            : `书签画布-${ymd}（示例）/`;
-
-        const intro = isEn
-            ? 'Please follow the steps below to ensure Obsidian can locate the exported .json files.'
-            : '请按以下流程选择位置，确保 Obsidian 能正确找到导出的 .json 文件。';
-
-        const stepTitle = isEn
-            ? `Where will you place <code>${exampleFolderName}</code> inside your Obsidian vault?`
-            : `把 <code>${exampleFolderName}</code> 放入 Obsidian vault（仓库）里的哪个位置。`;
-
-        const stepA = isEn
-            ? `If you put it under an existing vault's ${hl('root')}, keep the default value and ${hl('click Confirm')}.`
-            : `-若把它直接放在${hl('已有仓库的根目录')}下，请保持默认值，${hl('直接点击确认')}即可。`;
-
-        const stepB = isEn
-            ? `If you put it under an existing vault's ${hl('subfolder')}, enter the ${hl('relative path')}.`
-            : `-若把它放在${hl('已有仓库的某个子文件夹')}下，请输入${hl('相对路径')}。`;
-
-        const stepBExample = isEn
-            ? `<div>Put into: <code>Personal/Bookmarks/...</code></div>
-${arrow}
-<div>Input: <code>Personal/Bookmarks/${defaultExportRoot}</code></div>`
-            : `<div>放入：<code>个人/书签/...</code></div>
-${arrow}
-<div>输入框填：<code>个人/书签/${defaultExportRoot}</code> 即可</div>`;
-
-        const inputLabel = isEn
-            ? 'Enter path'
-            : '请输入路径';
-
-        const dialog = document.createElement('div');
-        dialog.className = 'import-dialog';
-        dialog.id = 'canvasExportVaultPrefixDialog';
-        dialog.innerHTML = `
-		            <div class="import-dialog-content" style="width:max-content;max-width:min(92vw, ${contentMaxWidthPx}px);box-sizing:border-box;">
-			                <div class="import-dialog-header">
-			                    <h3>${title}</h3>
-			                    <button class="import-dialog-close" id="closeCanvasExportVaultPrefixDialog" type="button" aria-label="${isEn ? 'Close' : '关闭'}"><i class="fas fa-times"></i></button>
-			                </div>
-	                <div class="import-dialog-body" style="padding: 18px;">
-	                    <label for="canvasExportVaultPrefixInput" style="display: block; margin: 0 0 6px; font-weight: 600;">${inputLabel}</label>
-	                    <div style="display:flex; gap:8px; align-items:center;">
-	                        <input id="canvasExportVaultPrefixInput" type="text" />
-	                        <button id="canvasExportVaultPrefixOk" class="import-option-btn" style="width:auto; padding: 9px 12px;">
-	                            ${isEn ? 'OK' : '确定'}
-	                        </button>
-	                    </div>
-
-                    <hr style="border:0;border-top:1px solid var(--border-color, #e5e7eb);margin: 16px 0 12px;">
-
-                    <div style="margin-bottom: 10px; line-height: 1.6;">
-                        <div style="margin-bottom: 8px;">${intro}</div>
-                        <div style="margin: 6px 0 10px; font-weight: 600;">${stepTitle}</div>
-                        <div style="border-top:1px solid var(--border-color, #e5e7eb);width:60%;margin: 6px 0 10px;"></div>
-                        <div style="margin: 6px 0;">${stepA}</div>
-	                        <div style="margin: 10px 0 6px;">${stepB}</div>
-	                        <div style="margin: 6px 0 10px; text-align: center;">
-	                            <div style="display: inline-block; padding: 4px 8px; border: 1px solid var(--border-color, #e5e7eb); border-radius: 10px; background: rgba(255, 255, 255, 0.04); line-height: 1.5; box-sizing: border-box; text-align: center; max-width: 100%;">
-	                                <div style="font-weight: 600; margin: 0 0 1px; text-align: left;">${isEn ? 'Example:' : '例如：'}</div>
-	                                <div style="text-align: center;">
-	                                    ${stepBExample}
-	                                </div>
-	                            </div>
-	                        </div>
-                    </div>
-                </div>
-            </div>
-        `;
-
-        const cleanup = (val) => {
-            try { dialog.remove(); } catch (_) { }
-            resolve(val);
-        };
-
-        dialog.addEventListener('click', (e) => {
-            if (e.target === dialog) cleanup(null);
-        });
-
-        getOverlayContainer().appendChild(dialog);
-
-        const closeBtn = document.getElementById('closeCanvasExportVaultPrefixDialog');
-        if (closeBtn) closeBtn.addEventListener('click', () => cleanup(null));
-
-        const input = document.getElementById('canvasExportVaultPrefixInput');
-        const confirm = () => {
-            const val = input ? String(input.value || '').trim() : '';
-            if (!val) {
-                alert(isEn ? 'Path cannot be empty. Default value restored.' : '路径不能为空，已自动恢复默认值。');
-                if (input) {
-                    input.value = defaultValue || '';
-                    try { input.focus(); input.select(); } catch (_) {}
-                }
-                return;
-            }
-            cleanup({
-                path: val,
-                format: 'json'
-            });
-        };
-
-        if (input) {
-            input.value = String(defaultValue || '');
-            try { input.focus(); input.select(); } catch (_) { }
-            input.addEventListener('keydown', (e) => {
-                if (e.key === 'Enter') {
-                    if (e.isComposing) return;
-                    e.preventDefault();
-                    confirm();
-                } else if (e.key === 'Escape') {
-                    e.preventDefault();
-                    cleanup(null);
-                }
-            });
-        }
-
-        const okBtn = document.getElementById('canvasExportVaultPrefixOk');
-        if (okBtn) okBtn.addEventListener('click', confirm);
-    });
-
-    // 让用户决定"导出文件夹在 vault 内的相对位置"，以适配：
-    // - vault 根目录下（默认）：bookmark-canvas-export/...
-    // - vault 的子文件夹下：SomeFolder/bookmark-canvas-export/...
-
-    let vaultPrefixInput;
-    let exportFormat = 'json';
-
-    const result = await promptVaultPrefixViaDialog(defaultExportRoot);
-    if (result === null) {
-        return;
+    const vaultPrefix = __normalizeCanvasExportPath(options.vaultPrefix ?? __defaultCanvasExportRoot(isEn));
+    if (!vaultPrefix) {
+        throw new Error(isEn ? 'Enter a valid folder path within the vault.' : '请输入有效的仓库内文件夹路径。');
     }
-    vaultPrefixInput = result.path;
-    exportFormat = result.format || 'json';
-
-    const vaultPrefix = normalizeVaultPrefix(vaultPrefixInput);
-    exportFormat = __normalizeCanvasObsidianExportFormat(exportFormat, 'json');
-
-    const isValidFolderPath = (p) => {
-        if (!p) return true;
-        const segs = String(p).split('/');
-        for (const seg of segs) {
-            if (!seg || seg === '.' || seg === '..') return false;
-            if (/[<>:"\\|?*\x00-\x1F]/.test(seg)) return false;
-            if (/[. ]$/.test(seg)) return false;
-        }
-        return true;
-    };
-
-    if (vaultPrefix && !isValidFolderPath(vaultPrefix)) {
-        alert(isEn ? 'Invalid folder path. Please use a valid folder name.' : '路径不合法，请使用合法的文件夹命名。');
-        return;
-    }
-
-    const exportRoot = vaultPrefix ? vaultPrefix.split('/').slice(-1)[0] : defaultExportRoot;
-
+    const exportFormat = 'json';
+    const exportRoot = vaultPrefix.split('/').pop();
+    const ledgers = __createPackageLedgers(options.ledgers || __getLedgerPreferences(), false, isEn);
     // 1) JSON section files
     // doc 最终修复计划 §3.5: sandbox 路径与 live fallback 路径必须显式区分。
     const __usingSandboxPerm = !!(__exportSandbox && __exportSandbox.permMain);
@@ -5028,6 +5079,7 @@ ${arrow}
             : '导出已中止：无法将所有 chromeId 映射到 syncId（沙盒不可用）。请重试。');
         return;
     }
+    ledgers?.collect([permanentSyncPayload.tree]);
     const permanentMdRel = __buildPermanentSectionMarkdownRelativePath(1, isEn, exportFormat);
 
     files.push({
@@ -5053,7 +5105,7 @@ ${arrow}
 
                 const copyAnchorPayload = __buildPermanentCopyAnchorContentPayload(copyId, {
                     displayIndex: idx,
-                    inheritFrom: __joinObsidianExportPath(exportRoot, permanentMdRel),
+                    inheritFrom: __joinObsidianExportPath(vaultPrefix, permanentMdRel),
                     skipViewState: true
                 });
                 const fileContent = `${__buildCanvasSectionJsonCodeBlock(copyAnchorPayload)}\n`;
@@ -5091,17 +5143,11 @@ ${arrow}
 
         tempSectionMdPaths.push({ id: section.id, rel });
 
-        files.push({ name: `${exportRoot}/${rel}`, data: __toUint8(__buildTempSectionJsonMarkdown(section)) });
+        files.push({ name: `${exportRoot}/${rel}`, data: __toUint8(__packageTempSectionJson(section, ledgers)) });
     });
 
-    const buildCanvasData = ({ vaultRelativePrefix }) => {
-        // Obsidian Canvas 的 file 节点保存的是 vault-relative path（相对 vault 根目录的路径）。
-        // 因此若用户把导出文件夹放在 vault 的子目录中，需要把该子目录前缀写进 file 字段。
-        const prefix = normalizeVaultPrefix(vaultRelativePrefix);
-        const withPrefix = (relPath) => {
-            const rel = String(relPath || '').replace(/^\/+/, '');
-            return prefix ? `${prefix}/${rel}` : rel;
-        };
+    const buildCanvasData = () => {
+        const withPrefix = relPath => __joinObsidianExportPath(vaultPrefix, relPath);
         const tempSectionPathById = {};
         tempSectionMdPaths.forEach(({ id, rel }) => {
             if (!id) return;
@@ -5125,11 +5171,7 @@ ${arrow}
     };
 
     // 2) .canvas file
-    // 由用户输入的 vaultPrefix 决定 .canvas 内的 file 路径：
-    // - vault 根目录：保持默认（bookmark-canvas-export）
-    // - vault 子目录：填写 Exports/bookmark-canvas-export
-    // - 独立 vault：留空（file 路径将是永久/临时栏目的 .json 文件）
-    const canvasForVault = buildCanvasData({ vaultRelativePrefix: vaultPrefix });
+    const canvasForVault = buildCanvasData();
     const canvasFileName = `${exportRoot}.canvas`;
     files.push({ name: `${exportRoot}/${canvasFileName}`, data: __toUint8(__formatObsidianCanvasJson(canvasForVault)) });
 
@@ -5157,6 +5199,7 @@ ${arrow}
         files.push({ name: `${exportRoot}/${name}`, data: __toUint8(guide) });
     });
 
+    await ledgers?.append(files, exportRoot);
     const zipBlob = __zipStore(files);
     const zipUrl = URL.createObjectURL(zipBlob);
     const zipName = `${exportRoot}.zip`;
@@ -5198,88 +5241,84 @@ ${arrow}
 }
 
 /**
- * 解压 ZIP 文件（支持 store 和 deflate 压缩方式）
- * 使用中央目录方式解析，正确支持 macOS 压缩的 ZIP 文件
- * @param {ArrayBuffer} arrayBuffer - ZIP 文件的 ArrayBuffer
- * @returns {Promise<Map<string, Uint8Array>>} - 文件名到内容的 Map
+ * Read the ZIP index first. Local imports can skip attachment bodies entirely.
+ * In-memory archives (e.g. GitHub) still support extracting all entries.
+ * @param {Blob|ArrayBuffer} source
+ * @returns {Promise<Map<string, Uint8Array>>}
  */
-async function __unzipStore(arrayBuffer) {
-    const bytes = new Uint8Array(arrayBuffer);
-    const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-    const files = new Map();
+async function __unzipStore(source, { canvasOnly = false } = {}) {
+    const isBlob = typeof source.arrayBuffer === 'function';
+    const size = isBlob ? source.size : source.byteLength;
+    const read = async (start, length) => {
+        if (start < 0 || start + length > size) throw new Error('Invalid ZIP entry range');
+        if (!isBlob) return new Uint8Array(source, start, length);
+        return new Uint8Array(await source.slice(start, start + length).arrayBuffer());
+    };
+    const view = bytes => new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    const invalid = () => new Error('无效的 ZIP 文件：未找到中央目录');
+    if (size < 22) throw invalid();
 
-    const readU16 = (o) => dv.getUint16(o, true);
-    const readU32 = (o) => dv.getUint32(o, true);
-
-    // 检查是否支持 DecompressionStream
-    const supportsDeflate = typeof DecompressionStream !== 'undefined';
-
-    // 1. 查找 End of Central Directory (EOCD)
-    let eocdOffset = -1;
-    for (let i = bytes.length - 22; i >= 0 && i >= bytes.length - 65536; i--) {
-        if (readU32(i) === 0x06054b50) {
-            eocdOffset = i;
-            break;
-        }
-    }
-
-    if (eocdOffset === -1) {
-        throw new Error('无效的 ZIP 文件：未找到中央目录');
-    }
-
-    const cdEntryCount = readU16(eocdOffset + 10);
-    const cdOffset = readU32(eocdOffset + 16);
-    ;
-
-    // 2. 遍历中央目录
-    let cdPos = cdOffset;
-    for (let i = 0; i < cdEntryCount; i++) {
-        if (cdPos + 46 > bytes.length || readU32(cdPos) !== 0x02014b50) break;
-
-        const gpFlag = readU16(cdPos + 8);
-        const method = readU16(cdPos + 10);
-        const compSize = readU32(cdPos + 20);
-        const nameLen = readU16(cdPos + 28);
-        const extraLen = readU16(cdPos + 30);
-        const commentLen = readU16(cdPos + 32);
-        const localOffset = readU32(cdPos + 42);
-
-        const name = new TextDecoder(gpFlag & 0x0800 ? 'utf-8' : 'utf-8')
-            .decode(bytes.slice(cdPos + 46, cdPos + 46 + nameLen));
-
-        cdPos += 46 + nameLen + extraLen + commentLen;
-
-        // 跳过目录和 macOS 元数据
-        const baseName = name.split('/').pop();
-        if (name.endsWith('/') || name.includes('__MACOSX') || baseName.startsWith('._')) {
-            ;
-            continue;
-        }
-
-        // 3. 读取本地文件头获取数据位置
-        const localNameLen = readU16(localOffset + 26);
-        const localExtraLen = readU16(localOffset + 28);
-        const dataStart = localOffset + 30 + localNameLen + localExtraLen;
-        const compressedData = bytes.slice(dataStart, dataStart + compSize);
-
-        ;
-
-        // 4. 解压
-        if (method === 0) {
-            files.set(name, compressedData);
-        } else if (method === 8) {
-            if (!supportsDeflate) {
-                throw new Error('浏览器不支持 Deflate 解压');
+    // Our ZIPs have no comment. Read only the 22-byte footer in the common case.
+    const end = await read(size - 22, 22);
+    let footer = view(end);
+    if (footer.getUint32(0, true) !== 0x06054b50 || footer.getUint16(20, true) !== 0) {
+        const length = Math.min(size, 22 + 0xffff);
+        const tail = new Uint8Array(length);
+        const index = view(tail);
+        let cursor = length - 22;
+        tail.set(end, cursor);
+        // A ZIP comment can be up to 64 KiB. Scan backwards without reading
+        // past the directory into the last file (each entry is at least 46 bytes).
+        let pos = cursor - 1;
+        for (; pos >= 0; pos--) {
+            if (pos < cursor) {
+                const start = isBlob ? Math.max(0, cursor - 46) : 0;
+                tail.set(await read(size - length + start, cursor - start), start);
+                cursor = start;
             }
-            const decompressed = await __inflateDeflate(compressedData);
-            files.set(name, decompressed);
-            ;
-        } else {
-            throw new Error(`不支持的压缩方法 ${method}`);
+            if (index.getUint32(pos, true) === 0x06054b50
+                && pos + 22 + index.getUint16(pos + 20, true) === length) break;
         }
+        if (pos < 0) throw invalid();
+        footer = view(tail.subarray(pos, pos + 22));
     }
 
-    ;
+    const count = footer.getUint16(10, true);
+    const directory = await read(footer.getUint32(16, true), footer.getUint32(12, true));
+    const index = view(directory);
+    const decoder = new TextDecoder();
+    const entries = new Map();
+    let pos = 0;
+    for (let i = 0; i < count; i++) {
+        if (pos + 46 > directory.length || index.getUint32(pos, true) !== 0x02014b50) throw invalid();
+        const nameLength = index.getUint16(pos + 28, true);
+        const name = decoder.decode(directory.subarray(pos + 46, pos + 46 + nameLength));
+        if (!name.endsWith('/') && !name.includes('__MACOSX') && !name.split('/').pop().startsWith('._')) {
+            entries.set(name, {
+                method: index.getUint16(pos + 10, true),
+                size: index.getUint32(pos + 20, true),
+                offset: index.getUint32(pos + 42, true)
+            });
+        }
+        pos += 46 + nameLength + index.getUint16(pos + 30, true) + index.getUint16(pos + 32, true);
+    }
+
+    const include = canvasOnly ? __canvasImportFileFilter(entries.keys()) : null;
+    const files = new Map();
+    for (const [name, entry] of entries) {
+        if (include && !include(name)) continue;
+        const header = view(await read(entry.offset, 30));
+        const start = entry.offset + 30 + header.getUint16(26, true) + header.getUint16(28, true);
+        const bytes = await read(start, entry.size);
+        if (entry.method === 0) {
+            files.set(name, bytes);
+        } else if (entry.method === 8) {
+            if (typeof DecompressionStream === 'undefined') throw new Error('浏览器不支持 Deflate 解压');
+            files.set(name, await __inflateDeflate(bytes));
+        } else {
+            throw new Error(`不支持的压缩方法 ${entry.method}`);
+        }
+    }
     return files;
 }
 
@@ -5449,27 +5488,9 @@ async function parseCanvasPackageFromZipFile(file, options = {}) {
         await importCanvasPackage7z(file);
     }
 
-    const buf = await file.arrayBuffer();
-    const zipFiles = await __unzipStore(buf);
-
-    // 4.2 数据信任链：只接受 .canvas 包结构
-    let canvasFileName = null;
-
-    // 记录所有文件用于调试
-    ;
-
-    for (const name of zipFiles.keys()) {
-        // 获取文件名（不含路径）
-        const baseName = name.split('/').pop();
-
-        // 查找 .canvas 文件 - 支持任意目录深度
-        if (baseName.endsWith('.canvas')) {
-            if (!canvasFileName) {
-                canvasFileName = name;
-                ;
-            }
-        }
-    }
+    const source = typeof file.slice === 'function' ? file : await file.arrayBuffer();
+    const zipFiles = await __unzipStore(source, { canvasOnly: true });
+    const canvasFileName = Array.from(zipFiles.keys()).find(name => name.endsWith('.canvas'));
 
     let tempState = null;
     let storage = {};

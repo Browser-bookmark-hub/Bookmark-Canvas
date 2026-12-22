@@ -1,6 +1,6 @@
 # Privacy Policy for Bookmark Canvas
 
-**Last Updated:** 2026-12-14
+**Last Updated:** 2026-12-22
 
 This Privacy Policy explains how Bookmark Canvas (the “Extension”) handles information. The Extension is designed around a local-first principle: **your bookmark and canvas data remain under your control.**
 
@@ -22,7 +22,7 @@ The Extension requests the `history` permission solely for the local bookmark an
 **We do not operate a developer backend and do not collect your data on our own servers.**
 
 - **Local processing and storage:** bookmark processing, canvas rendering, search indexing, bookmark visit and activity statistics, settings, and caches are handled locally in your browser. Extension data is stored through browser extension storage and IndexedDB, including `chrome.storage.local` / `unlimitedStorage` where applicable. Browsing history and activity statistics are processed on-device and are not automatically transmitted. Visit and activity ledgers are excluded from canvas backups and GitHub Push/Pull packages.
-- **Local exports:** when you export a canvas package, the Extension uses the browser download flow to save it to your device. Information-view JSON and CSV snapshots include visit, wake and duration statistics. Search and Records & Tracking exports may also include selected statistics. Search's native bookmark JSON omits these statistics. Imported snapshots do not restore the local statistics ledgers. You control whether to share exported files.
+- **Local exports:** when you export a canvas package, the Extension uses the browser download flow to save it to your device. Manual ZIP exports can include read-only visit and time ledgers. Both options are off by default. Your local selections persist for future full and group exports. Group ledgers cover selected bookmark URLs and may include shared activity, historical URL variants, related titles and bookmark IDs. Review files before sharing. Information-view JSON and CSV snapshots include visit, wake and duration statistics. Search and Records & Tracking exports may also include selected statistics. Search's native bookmark JSON omits these statistics. Imported snapshots do not restore the local statistics ledgers. You control whether to share exported files.
 - **Optional GitHub Push/Pull:** when you configure and initiate GitHub Push or Pull, data is sent directly between your browser and the GitHub API for the repository you selected. Your GitHub token is used only for that direct request flow; the project does not proxy it through a developer-operated server.
 - **No analytics or sale of data:** the Extension does not include a developer analytics service and does not sell, rent, trade, or share your bookmark or canvas data with third parties.
 

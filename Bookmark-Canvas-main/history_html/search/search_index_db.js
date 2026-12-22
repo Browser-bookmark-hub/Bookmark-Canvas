@@ -791,6 +791,10 @@
     globalThis.SearchIndexDb = {
         resetBookmarkVisitStats, getBookmarkVisitMeta, readVisitLedgerForExport, readBookmarkVisitStatsForOverview,
         getAllTimeTrackingRecords: async () => (await openSearchDb()).getAll('time_tracking'),
+        async getTimeTrackingRecordsForUrls(urls) {
+            const { readRecords } = await import('../tracking/time_tracking_store.js');
+            return readRecords(urls);
+        },
         getSingleTimeTrackingRecord: async url => (await openSearchDb()).get('time_tracking', url),
         clearLegacyChromeStorageIndex,
         clearProcessedDirtyState,

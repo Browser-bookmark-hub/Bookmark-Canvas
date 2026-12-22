@@ -312,7 +312,10 @@ test('Info & Tracking modal renders origin banner, live sessions, multi-mode ran
       assert.ok(result.sectionMeta);
       assert.ok(result.sectionMeta.capturedAt);
       assert.equal(result.sectionMeta.scope.ledger, ledger);
-      assert.ok(result.sectionMeta.exportInfo.includes('Each record covers one canonical URL'));
+      assert.match(result.sectionMeta.exportInfo, /每条记录对应一个规范网址/);
+      const title = ledger === 'visitStats' ? '访问统计账本' : '时间追踪账本';
+      assert.ok(downloads.at(-1).filename.startsWith(title + '-'));
+      assert.ok(result.limitations[0].includes(title));
       assert.deepEqual(Object.keys(result.stores), [ledger]);
       assert.doesNotMatch(downloads.at(-1).content, /bookmarkIds/);
       return result.stores[ledger];

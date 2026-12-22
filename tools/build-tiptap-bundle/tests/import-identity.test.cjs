@@ -195,9 +195,123 @@ test('root-relative copy-only packages import from ZIP and folder aliases withou
     await assert.rejects(h.c.parseCanvasPackageFromFolderFiles(folder, 'sample'), /Missing permanent file/);
   } finally { h.close(); }
 });
+test('manual ZIP and folder imports skip attachment bytes before reading files', async () => {
+  const h = harness();
+  try {
+    h.c.Blob = Blob;
+    for (const [dir, root] of [['附属文件', '导出/'], ['Attachments', 'Attachments/']]) {
+      const name = root + dir + '/nested/extra.canvas';
+      const data = new Uint8Array(128 * 1024);
+      const entries = [{ name, data }, ...Array.from(files(h.c), ([key, data]) => ({ name: root + key, data }))];
+      const zip = h.c.__zipStore(entries);
+      const start = 30 + new TextEncoder().encode(name).length;
+      const input = {
+        name: 'sample.zip', size: zip.size,
+        arrayBuffer: () => assert.fail('read the whole archive'),
+        slice(from, to) {
+          assert.ok(to <= start || from >= start + data.length, 'read an attachment range');
+          return zip.slice(from, to);
+        }
+      };
+      for (const importMode of ['snapshot', 'overwrite']) {
+        const parsed = await h.c.parseCanvasPackageFromZipFile(input, { importMode });
+        assert.ok(parsed.storage['bcs:perm:main'].tree);
+      }
+      let imported = false;
+      const reads = [];
+      h.c.__processImportedPackage = (_, storage) => { imported = !!storage['bcs:perm:main'].tree; };
+      const selected = entries.map(({ name, data }) => ({
+        webkitRelativePath: name,
+        async arrayBuffer() { reads.push(name); return data.buffer; }
+      }));
+      await h.c.handleFolderImport({ target: { files: selected, __canvasImportOptions: { forceSnapshot: true } } });
+      assert.ok(imported);
+      assert.ok(!reads.includes(name));
+    }
+  } finally { h.close(); }
+});
+
+function enableAttachments(h, prefs = { visit: true, time: true }) {
+  for (const script of ['tracking/canonical_url.js', 'canvas_export_info.js', 'canvas_info_manage.js']) {
+    vm.runInContext(read(script), h.c);
+  }
+  h.c.localStorage.setItem('bcs-canvas-export-ledgers', JSON.stringify(prefs));
+  const time = url => ({ canonicalUrl: url, archive: [0, 0, 0, 0], recentDays: { 9: [1, 1, 1, 1] } });
+  h.c.SearchIndexDb = {
+    readVisitLedgerForExport: async () => ({ record: {
+      meta: { schemaVersion: 5, savedAt: 1, titleSignature: 'full', archiveCount: 1, bucketDaysCount: 2, knownTargetsCount: 2 },
+      archiveItems: [['old.test', 1, 1, '', 'Old']],
+      dayBuckets: [[1, [['old.test', 1, 1]]], [8, [['example.test', 2, 2]]]],
+      variants: [['old.test', ['https://old.test']]], titleAliases: [['old.test', []]],
+      missingTargets: [['old.test', 1]], knownTargets: ['example.test', 'old.test']
+    } }),
+    getAllTimeTrackingRecords: async () => [time('example.test'), time('old.test')],
+    getTimeTrackingRecordsForUrls: async urls => Array.from(urls).filter(url => url === 'example.test').map(time)
+  };
+}
+
+test('manual attachments use only exported IDs, filter all buckets and abort on ledger failure', async () => {
+  const h = harness();
+  try {
+    enableAttachments(h);
+    const section = { id: 'temp-section-A', label: 'A', title: 'Demo', items: [
+      { id: 'one', type: 'bookmark', url: 'https://example.test' },
+      { id: 'folder', type: 'folder', children: [{ id: 'two', url: 'http://www.example.test/#part' }] }
+    ] };
+    h.state.tempSections.push(section, { ...section, id: 'unselected', items: [{ id: 'outside', url: 'https://example.test' }] });
+    let files;
+    Object.assign(h.c, {
+      getBlankNodeDefaultSize: () => ({ width: 300, height: 300 }),
+      getTempSectionLabel: s => s.label, getCanvasExportDownloadFolder: () => 'exports',
+      __buildExportGuide: async () => 'guide', __downloadCanvasZipPackage: data => { files = data; }
+    });
+    const run = () => h.c.exportCanvasTempGroupPackage([{ type: 'temp-section', id: section.id }]);
+    await run();
+    assert.ok(files.some(f => f.name.endsWith('/AGENTS.md')));
+    const attachments = files.filter(f => f.name.includes('/附属文件/'));
+    assert.equal(attachments.map(f => f.name.split('/').pop()).join(','), '访问统计账本.json,时间追踪账本.json');
+    assert.equal(attachments.length, 2);
+    for (const file of attachments) {
+      const ledger = JSON.parse(new TextDecoder().decode(file.data));
+      assert.equal(ledger.sectionMeta.scope.packageScope, 'subset');
+      assert.match(ledger.sectionMeta.exportInfo, /局部包/);
+      assert.match(ledger.limitations[0], /只读快照/);
+      assert.equal(ledger.sectionMeta.scope.filteredByPackageUrls, true);
+      assert.equal(ledger.sectionMeta.ranges.recentDays.start, ledger.ledger === 'visitStats' ? 8 : 9);
+      if (ledger.ledger === 'visitStats') {
+        assert.deepEqual(ledger.stores.visitStats.recordMeta, {
+          schemaVersion: 5, savedAt: 1, archiveCount: 0, knownTargetsCount: 1, bucketDaysCount: 1
+        });
+      }
+      const records = ledger.stores[ledger.ledger].records;
+      assert.equal(records.length, 1);
+      assert.deepEqual(records[0].bookmarks, [{ id: 'one' }, { id: 'two' }]);
+    }
+    h.c.currentLang = 'en';
+    await run();
+    assert.ok(files.some(f => f.name.endsWith('/Attachments/bookmark-canvas-visit-ledger.json')));
+    assert.ok(files.some(f => f.name.endsWith('/Attachments/bookmark-canvas-time-tracking-ledger.json')));
+    assert.ok(!files.some(f => f.name.includes('/附属文件/')));
+    h.c.currentLang = 'zh_CN';
+    files = null;
+    h.c.SearchIndexDb.getTimeTrackingRecordsForUrls = async () => { throw Error('bad store'); };
+    await assert.rejects(run(), /取消勾选.*bad store/);
+    assert.equal(files, null);
+    section.items = [];
+    await run();
+    assert.ok(!files.some(f => /\/(Attachments|附属文件)\//.test(f.name)));
+    section.items = [{ id: 'only', url: 'https://example.test' }];
+    h.c.localStorage.clear();
+    h.c.SearchIndexDb.readVisitLedgerForExport = async () => { throw Error('not selected'); };
+    await run();
+    assert.ok(!files.some(f => /\/(Attachments|附属文件)\//.test(f.name)));
+  } finally { h.close(); }
+});
+
 test('both context-menu exporters round-trip only selected cards through ZIP and folder readers', async () => {
   const h = harness();
   try {
+    enableAttachments(h, { visit: true });
     const main = { type: 'permanent-section', id: 'permanent-section' };
     const b = { type: 'permanent-section', id: 'permanent-section-copy-b' };
     const c = { type: 'permanent-section', id: 'permanent-section-copy-c' };
@@ -243,6 +357,9 @@ test('both context-menu exporters round-trip only selected cards through ZIP and
         const manifest = exported.find(file => file.name.endsWith('.canvas'));
         const readJson = file => JSON.parse(new TextDecoder().decode(file.data));
         const canvas = readJson(manifest);
+        const attachments = exported.filter(file => file.name.includes('/附属文件/'));
+        assert.equal(attachments.length, 1);
+        assert.equal(readJson(attachments[0]).stores.visitStats.records[0].id, 'sync-book');
         assert.equal(canvas.packageScope, 'subset');
         assert.deepEqual(canvas.nodes.map(n => n.id).sort(), (grouped ? [...members, group] : members).map(n => n.id).sort());
         const primary = canvas.nodes.find(node => node.id === main.id);
@@ -477,7 +594,9 @@ test('complete exports omit scope and round-trip through folder and ZIP imports'
     h.c.CanvasProtocolBridge.buildExportSandbox = async () => structuredClone(snapshot);
     h.c.CanvasProtocolBridge.processExportSandboxForExport = () => {};
     h.c.__readPermanentSectionCopies = () => [{ id: 'newer-copy', left: 500, top: 500 }];
+    enableAttachments(h);
     const bundle = h.c.__buildBcsObsidianPackageFilesFromSnapshot(snapshot, { exportRoot: 'sample', isEn: true });
+    assert.ok(!bundle.files.some(f => /\/(Attachments|附属文件)\//.test(f.name)));
     assert.deepEqual(JSON.parse(new TextDecoder().decode(bundle.files.find(f => f.name.endsWith('.canvas')).data)).nodes.map(n => n.id), ['permanent-section']);
     h.c.__readPermanentSectionCopies = () => [];
     const folderFiles = new h.c.Map(bundle.files.map(file => [file.name, file.data]));
@@ -487,19 +606,45 @@ test('complete exports omit scope and round-trip through folder and ZIP imports'
 
     let zipBlob;
     h.c.URL.createObjectURL = blob => { zipBlob = blob; return 'blob:export-test'; };
-    const exporting = h.c.exportCanvasPackage();
-    await new Promise(resolve => setImmediate(resolve));
-    const pathInput = h.c.document.getElementById('canvasExportVaultPrefixInput');
-    assert.ok(pathInput, 'local export asks for its package path');
-    pathInput.value = 'sample';
-    h.c.document.getElementById('canvasExportVaultPrefixOk').click();
-    await exporting;
+    await h.c.exportCanvasPackage({ vaultPrefix: 'Personal/Bookmarks/sample' });
+    assert.equal(h.c.document.getElementById('canvasExportVaultPrefixDialog'), null);
     assert.ok(zipBlob, 'local export generated a ZIP');
+    const entries = await h.c.__unzipStore(await zipBlob.arrayBuffer());
+    const canvas = JSON.parse(new TextDecoder().decode(entries.get('sample/sample.canvas')));
+    assert.ok(canvas.nodes.find(n => n.id === 'permanent-section').file.startsWith('Personal/Bookmarks/sample/'));
+    for (const [name, kind] of [['访问统计账本', 'visitStats'], ['时间追踪账本', 'timeTracking']]) {
+      const bytes = entries.get('sample/附属文件/' + name + '.json');
+      const ledger = JSON.parse(new TextDecoder().decode(bytes));
+      const records = ledger.stores[kind].records;
+      assert.equal(records.find(r => r.canonicalUrl === 'example.test').id, 'sync-book');
+      assert.equal(records.find(r => r.canonicalUrl === 'old.test').id, undefined);
+      assert.equal(ledger.sectionMeta.scope.packageScope, undefined);
+    }
+    const folderWithAttachments = await h.c.parseCanvasPackageFromFolderFiles(entries, 'sample');
+    assert.equal(folderWithAttachments.tempState.sections.length, 0);
     const zip = await h.c.parseCanvasPackageFromZipFile({ name: 'sample.zip', arrayBuffer: () => zipBlob.arrayBuffer() });
     assert.equal(Object.hasOwn(JSON.parse(zip.storage['bcs:canvas']), 'packageScope'), false);
     assert.equal(zip.storage['bcs:perm:main'].tree.children[0].children[0].url, 'https://example.test');
     for (const parsed of [folder, zip]) {
       assert.equal(h.c.__remapImportedData(parsed.tempState, parsed.storage, parsed.primaryState).remappedNodes.tempSections.length, 1);
+    }
+    h.c.__ensurePermanentSectionCopyDisplayIndexes = () => [{ id: 'b', displayIndex: 1 }];
+    h.c.__resolvePermanentViewShell = () => ({ id: 'b', displayIndex: 1 });
+    h.c.__collectPermanentViewDescriptionMarkdown = () => 'Copy';
+    await h.c.exportCanvasPackage({ vaultPrefix: 'Personal/Bookmarks/sample' });
+    const withCopy = await h.c.__unzipStore(await zipBlob.arrayBuffer());
+    const anchor = [...withCopy].filter(([name]) => name.endsWith('.json') && !name.includes('/附属文件/'))
+      .map(([, bytes]) => JSON.parse(new TextDecoder().decode(bytes))).find(row => row.anchorOnly);
+    assert.equal(anchor.inheritFrom, canvas.nodes.find(n => n.id === 'permanent-section').file);
+    h.c.currentLang = 'en';
+    await h.c.exportCanvasPackage({ vaultPrefix: 'Personal/Bookmarks/sample' });
+    const english = await h.c.__unzipStore(await zipBlob.arrayBuffer());
+    assert.ok(![...english.keys()].some(name => name.includes('/附属文件/')));
+    for (const name of ['visit', 'time-tracking']) {
+      const bytes = english.get('sample/Attachments/bookmark-canvas-' + name + '-ledger.json');
+      const ledger = JSON.parse(new TextDecoder().decode(bytes));
+      assert.match(ledger.sectionMeta.exportInfo, /Each record covers one canonical URL/);
+      assert.match(ledger.limitations[0], /read-only snapshot/);
     }
   } finally { h.close(); }
 });

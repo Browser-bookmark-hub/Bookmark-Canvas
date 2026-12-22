@@ -19,9 +19,12 @@ All section JSONs in this package are tree-structured. Do not feed large files i
 ├── Permanent/                                  (corresponds to real browser bookmark tree snapshot)
 │   ├── A-PermanentBookmarks.json               (primary permanent section slot A, canonical source of truth)
 │   └── B-PermanentBookmarks.json               (optional copy-anchor slot B, view/description only)
-└── Temporary/                                  (bookmark sandbox for deductions and staged research)
-    ├── General Chain/                          (chained derivation sandboxes: A-1, A-2, A-1-1, B-1)
-    └── Special temporary/                      (feature sandboxes created on demand: AI recommendations, search, import)
+├── Temporary/                                  (bookmark sandbox for deductions and staged research)
+│   ├── General Chain/                          (chained derivation sandboxes: A-1, A-2, A-1-1, B-1)
+│   └── Special temporary/                      (feature sandboxes created on demand: AI recommendations, search, import)
+└── Attachments/                                (optional manual export attachments)
+    ├── bookmark-canvas-visit-ledger.json
+    └── bookmark-canvas-time-tracking-ledger.json
 ```
 
 -----------------------------------------------------------------------------
@@ -245,6 +248,8 @@ All section JSONs in this package are tree-structured. Do not feed large files i
 ```
 
 ### 2.6 Copying and Importing External Spatial and Temporal Context
+
+Manual ZIPs may include the two ledger files shown under `Attachments/`. Treat each as a read-only snapshot in the standalone ledger format. Never edit, write back, link as canvas nodes or include these ledgers in GitHub sync. Canvas imports skip them. Ignore unknown attachments. Subsets (`packageScope: "subset"`) link only IDs present in the package. Activity is shared by canonical URL, may include historical variants and title aliases, and cannot be attributed to a specific card. Full exports can include historical records without a current bookmark.
 
 Read the timezone and each metric’s own range. Current sessions use current-session. Lifetime metrics use null. Ledger recentDays bounds are observed local day numbers, start inclusive and end exclusive. Null means no daily detail. Missing days or metrics do not imply zero.
 
