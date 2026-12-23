@@ -366,8 +366,8 @@ function buildTrendProtocol({ exportRows, identity, kind, objectName, url, captu
     }, {
         capturedAt, ranges: { visitCountRange: range, wakeCountRange: range, activeTimeRange: range },
         scope: { kind: 'usage-trend', objectType, origin, period, uniqueUrls: data.count, partialVisits: data.partialVisits, availability: data.availability },
-        guide: t('searchMeta.daily 为本地逐日访问次数、唤醒次数和综合毫秒。日期含起点，不含终点。多个 ID 共用一份统计。',
-            'searchMeta.daily lists visits, wakes and weighted milliseconds per local day. Start inclusive, end exclusive. Linked IDs share one series.')
+        guide: t('searchMeta.daily 为本地逐日访问次数、唤醒次数和综合毫秒。趋势 ranges 用 UTC 零点毫秒编码本地日期，请按 UTC 读取年月日，勿再次转换时区。含起始日，不含结束日。多个 ID 共用一份统计。',
+            'searchMeta.daily lists visits, wakes and weighted milliseconds per local day. Trend ranges encode local dates as UTC midnight milliseconds. Read the UTC date without a timezone conversion. Start inclusive, end exclusive. Linked IDs share one series.')
             + t(' availability 描述本次读取结果，不保证覆盖整个期间。null 表示不可用。', ' availability describes this read and does not guarantee historical coverage. Null means unavailable.')
             + (warning ? ' ' + warning : '')
     });

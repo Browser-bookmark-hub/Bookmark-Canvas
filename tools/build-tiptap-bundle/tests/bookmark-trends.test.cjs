@@ -106,7 +106,20 @@ test('read-only trend uses local labels, available zeros and unavailable nulls w
         assert.equal(result.items[0].id, 'id-a');
         assert.deepEqual(result.items[0].searchMeta.daily, [{ date: today, visits: 0, wakes: null, activeTimeMs: null }]);
         assert.equal(result.sectionMeta.scope.availability.tracking, 'unavailable');
-        assert.equal(result.sectionMeta.ranges.activeTimeRange.end, (day + 1) * DAY_MS);
+        assert.match(result.sectionMeta.guide, /UTC midnight/);
+        const start = new Date((day - 6) * DAY_MS).toISOString().slice(0, 10);
+        const week = await readTrendProtocol({ ...options, start, zh: true });
+        assert.match(week.sectionMeta.guide, /UTC 零点/);
+        const daily = week.items[0].searchMeta.daily;
+        assert.equal(daily.length, 7);
+        assert.equal(daily[0].date, start);
+        assert.equal(daily.at(-1).date, today);
+        for (const field of ['visitCountRange', 'wakeCountRange', 'activeTimeRange']) {
+            assert.deepEqual(week.sectionMeta.ranges[field], {
+                start: Date.parse(start + 'T00:00:00Z'),
+                end: Date.parse(today + 'T00:00:00Z') + DAY_MS
+            });
+        }
         await assert.rejects(readTrendProtocol({ ...options, start: '2026-02-30' }), /dates/);
         await assert.rejects(readTrendProtocol({ ...options, start: '2000-01-01' }), /90/);
     } finally { global.window = prior; }
