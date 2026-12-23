@@ -132,6 +132,8 @@ test('information exports include collapsed descendants, hierarchy and statistic
     assert.match(helpDialog.textContent, /导入时不会保留/);
     helpDialog.querySelector('.info-manage-close-btn').click();
     assert.equal(f.window.document.querySelector('.canvas-export-help-dialog'), null);
+    assert.throws(() => f.window.CanvasInfoMetrics.readOverview('temp-section', 'other'), /Open/);
+    const viaResearch = await f.window.CanvasInfoMetrics.readOverview('temp-section', 's');
     assert.equal(downloads.length, 0);
     exportControl.querySelectorAll('.canvas-info-export-btn')[0].click();
     await waitFrame();
@@ -140,6 +142,7 @@ test('information exports include collapsed descendants, hierarchy and statistic
     exportControl.querySelectorAll('.canvas-info-export-btn')[1].click();
     await waitFrame();
     const json = JSON.parse(downloads[0].content);
+    assert.deepEqual(JSON.parse(JSON.stringify(viaResearch)), json);
     assert.equal(json.sectionType, 'temporary');
     for (const key of ['id', 'label', 'title', 'tempKind', 'source', 'lineageScope']) {
       assert.equal(json[key], original[key], key);

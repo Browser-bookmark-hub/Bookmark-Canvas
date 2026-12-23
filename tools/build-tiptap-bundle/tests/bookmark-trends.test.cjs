@@ -88,3 +88,26 @@ test('trend CSV headers localize metric column names and period labels in Chines
         ['date', 'visits (Last 7 days)', 'wakes (Last 7 days)', 'activeTimeMs (Last 7 days)']
     );
 });
+
+test('read-only trend uses local labels, available zeros and unavailable nulls without opening the chart', async () => {
+    const { readTrendProtocol } = await trendView;
+    const { localDay, DAY_MS } = await accounting;
+    const day = localDay(Date.now());
+    const today = new Date(day * DAY_MS).toISOString().slice(0, 10);
+    const options = { start: today, end: today, node: { url: 'https://a.test', title: 'A' }, identity: { id: 'id-a' } };
+    const prior = global.window;
+    try {
+        global.window = {
+            CanvasExportInfo: { addToProtocol: (protocol, meta) => ({ ...protocol, sectionMeta: meta }) },
+            HistoryStatsService: { normalizeHistoryUrl: u => u, getSingleUrlVisitDays: async () => new Map() },
+            TimeTrackingClient: { readDays: async () => { throw Error('unavailable'); } }
+        };
+        const result = await readTrendProtocol(options);
+        assert.equal(result.items[0].id, 'id-a');
+        assert.deepEqual(result.items[0].searchMeta.daily, [{ date: today, visits: 0, wakes: null, activeTimeMs: null }]);
+        assert.equal(result.sectionMeta.scope.availability.tracking, 'unavailable');
+        assert.equal(result.sectionMeta.ranges.activeTimeRange.end, (day + 1) * DAY_MS);
+        await assert.rejects(readTrendProtocol({ ...options, start: '2026-02-30' }), /dates/);
+        await assert.rejects(readTrendProtocol({ ...options, start: '2000-01-01' }), /90/);
+    } finally { global.window = prior; }
+});

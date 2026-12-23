@@ -9816,6 +9816,8 @@
   }
 
   global.CanvasSidebarDirectory = {
+    // Build from current state without selecting a node or populating the UI index.
+    readDirectory: () => buildDirectoryData({ enableGroupDelete: false }),
     init,
     refresh,
     isEntityPinned,

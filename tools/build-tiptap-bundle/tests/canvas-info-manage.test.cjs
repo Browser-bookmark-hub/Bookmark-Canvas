@@ -435,6 +435,14 @@ test('Info & Tracking modal renders origin banner, live sessions, multi-mode ran
     assert.doesNotMatch(summary.textContent, /追踪数据|长期累计/);
     assert.match(maintenanceSectionInit.textContent, /废弃记录/);
 
+    const preferencesBefore = JSON.stringify(window.localStorage);
+    for (const kind of ['live', 'ranking']) {
+      const result = await window.CanvasInfoManage.readTracking(kind);
+      assert.equal(result.sectionMeta.scope.kind, kind === 'live' ? 'current-session' : 'ranking');
+      assert.ok(result.items.length);
+    }
+    assert.equal(JSON.stringify(window.localStorage), preferencesBefore);
+
     // 2. Currently Tracking live table & click-to-switch-tab
     const liveRow = modal.querySelector('.info-manage-live-row');
     assert.ok(liveRow);

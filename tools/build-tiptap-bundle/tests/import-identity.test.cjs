@@ -1450,3 +1450,93 @@ test('canvas arrow defaults and explicit ends survive package import and re-expo
     }), [[undefined, undefined], ['arrow', undefined], [undefined, 'none']]);
   } finally { h.close(); }
 });
+
+test('Canvas research only reads exact cards and scoped ledgers, with no flush, persistence or download', async () => {
+  const h = harness();
+  const { c, state } = h;
+  try {
+    const writes = [];
+    const section = { id: 'alpha', label: 'A', title: 'Shared title', descriptionMd: 'Sample', items: [
+      { id: 'one', title: 'First', url: 'https://example.test/a' },
+      { id: 'two', title: 'Second', url: 'https://example.test/a' }
+    ] };
+    state.tempSections = [section, { id: 'beta', title: 'Shared title', items: [
+      { id: 'three', title: 'Other', url: 'https://other.test/' }
+    ] }];
+    const before = plain(state);
+    Object.assign(c, {
+      chrome: { runtime: { getManifest: () => ({ version: 'test' }) } },
+      getTempSectionLabel: x => x.label, getBlankNodeDefaultSize: () => ({ width: 100, height: 100 }),
+      __readPermanentSectionCopies: () => [],
+      CanvasSidebarDirectory: { readDirectory: () => state.tempSections.map(({ id, title }) => ({
+        title, preview: 'secret preview', target: { kind: 'temp-section', sectionId: id }
+      })) },
+      SearchIndexDb: {
+        readVisitLedgerForExport: async () => ({ record: { meta: { schemaVersion: 5, savedAt: 123 },
+          variants: [], archiveItems: [], knownTargets: [], missingTargets: [],
+          dayBuckets: [[20000, [['example.test/a', 4, 100], ['other.test/', 2, 110]]]] } }),
+        getTimeTrackingRecordsForUrls: async urls => [...urls].map(canonicalUrl => ({
+          canonicalUrl, archive: [0, 0, 0, 0], recentDays: { 20000: [2000, 300, 0, 100] }
+        }))
+      }
+    });
+    for (const name of ['saveTempNodes', 'savePermanentSectionPosition', '__flushMdEditorsForExport',
+      '__downloadCanvasZipPackage', '__ensurePermanentSectionCopyDisplayIndexes']) c[name] = () => writes.push(name);
+    vm.runInContext('let __canvasResearchReady = true;', c);
+    for (const file of ['tracking/canonical_url.js', 'canvas_export_info.js', 'canvas_info_manage.js', 'canvas_research.js']) {
+      vm.runInContext(read(file), c);
+    }
+    const { query } = c.BookmarkCanvasResearch;
+    const list = await query({ op: 'directory', text: 'shared', limit: 1 });
+    assert.equal(list.data.total, 2);
+    assert.equal(list.data.nextOffset, 1);
+    assert.ok(!JSON.stringify(list).includes('secret preview'));
+    const target = { op: 'read', kind: 'temp-section', id: 'alpha' };
+    assert.match((await query({ ...target, id: 'unknown' })).error, /Unknown/);
+    assert.match((await query({ ...target, kind: 'card-group' })).error, /Unknown/);
+    assert.match((await query({ ...target, op: 'trend', itemId: 'three' })).error, /item ID/);
+    const ordinary = await query(target);
+    assert.equal(ordinary.error, undefined);
+    assert.equal(ordinary.data.files.length, 2);
+    assert.equal(ordinary.data.files[0].text, c.__packageTempSectionJson(section, null));
+    assert.deepEqual(JSON.parse(ordinary.data.files[1].text).nodes.map(n => n.id), ['alpha']);
+    assert.deepEqual(plain(ordinary.request), target);
+    assert.match((await query({op: 'full', id: 'alpha'})).error, /Unsupported/);
+    assert.match((await query({op: 'view', view: 'unknown'})).error, /Unknown/);
+    assert.match((await query({op: 'view', view: 'live'})).error, /Open/);
+    c.__readPermanentResearchPayload = async () => ({
+      format: 'bookmark-canvas-section', sectionType: 'permanent', slot: 'A', tree: { children: [] }
+    });
+    const complete = await query({op: 'full'});
+    assert.equal(complete.error, undefined);
+    assert.equal(complete.data.files.length, 4);
+    const graph = JSON.parse(complete.data.files.find(f => f.name.endsWith('.canvas')).text);
+    assert.ok(!('packageScope' in graph));
+    for (const id of ['alpha', 'beta']) assert.ok(graph.nodes.some(n => n.id === id));
+    const withStats = await query({ ...target, ledgers: ['time', 'visit'] });
+    assert.equal(withStats.error, undefined);
+    assert.equal(withStats.data.files.length, 4);
+    assert.ok(!JSON.stringify(withStats).includes('other.test'));
+    for (const [index, kind] of ['visit', 'time'].entries()) {
+      const single = await query({ ...target, op: 'ledger', ledgers: [kind] });
+      const file = JSON.parse(withStats.data.files[2 + index].text);
+      assert.deepEqual(plain(single.data.stores), file.stores);
+      const rows = file.stores[file.ledger].records;
+      assert.equal(rows.length, 1);
+      assert.deepEqual(rows[0].bookmarks, [{ id: 'one' }, { id: 'two' }]);
+      assert.equal(file.sectionMeta.scope.packageScope, 'subset');
+    }
+    assert.deepEqual(writes, []);
+    assert.deepEqual(plain(state), before);
+
+    section.descriptionMd = '文🙂'.repeat(100000);
+    const first = await query(target);
+    assert.ok(first.cursor);
+    section.descriptionMd = 'edited after capture';
+    const last = await query({ op: 'next', cursor: first.cursor });
+    assert.equal(last.cursor, null);
+    const captured = JSON.parse(first.chunk + last.chunk);
+    assert.equal(JSON.parse(captured.data.files[0].text).descriptionMd, '文🙂'.repeat(100000));
+    assert.match((await query({ op: 'next', cursor: first.cursor })).error, /cursor/);
+  } finally { h.close(); }
+});

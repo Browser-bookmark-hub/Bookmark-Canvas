@@ -249,6 +249,8 @@ All section JSONs in this package are tree-structured. Do not feed large files i
 
 ### 2.6 Copying and Importing External Spatial and Temporal Context
 
+If files are insufficient, use the host’s authorized CDP connection to query `window.BookmarkCanvasResearch` on the Canvas page or request the missing export.
+
 Manual ZIPs may include the two ledger files shown under `Attachments/`. Treat each as a read-only snapshot in the standalone ledger format. Never edit, write back, link as canvas nodes or include these ledgers in GitHub sync. Canvas imports skip them. Ignore unknown attachments. Subsets (`packageScope: "subset"`) link only IDs present in the package. Activity is shared by canonical URL, may include historical variants and title aliases, and cannot be attributed to a specific card. Full exports can include historical records without a current bookmark.
 
 Read the timezone and each metric’s own range. Current sessions use current-session. Lifetime metrics use null. Ledger recentDays bounds are observed local day numbers, start inclusive and end exclusive. Null means no daily detail. Missing days or metrics do not imply zero.

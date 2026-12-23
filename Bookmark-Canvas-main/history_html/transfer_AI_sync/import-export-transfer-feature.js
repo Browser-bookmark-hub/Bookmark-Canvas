@@ -3969,18 +3969,53 @@ function __packageTempSectionJson(section, ledgers) {
     return __buildCanvasSectionJsonCodeBlock(payload) + '\n';
 }
 
-async function __exportCanvasSubsetPackage(rawMembers, options = {}) {
-    const { isEn } = __getLang();
-    const state = (typeof CanvasState !== 'undefined') ? CanvasState : null;
-    if (!state) {
-        throw new Error(isEn ? 'Canvas state unavailable.' : '画布状态不可用。');
+async function __getSubsetPermanentPayload(isEn) {
+    let exportSandbox = null;
+    try {
+        const bridge = (typeof window !== 'undefined') ? window.CanvasProtocolBridge : null;
+        if (bridge && typeof bridge.buildExportSandbox === 'function') {
+            exportSandbox = await bridge.buildExportSandbox({ reason: 'subset-export' });
+            if (exportSandbox && typeof bridge.processExportSandboxForExport === 'function') {
+                bridge.processExportSandboxForExport(exportSandbox);
+            }
+        }
+    } catch (e) {
+        console.warn('[Subset Export] sandbox pipeline failed:', e);
     }
+    const usingSandboxPerm = !!(exportSandbox && exportSandbox.permMain);
+    const permanentContent = usingSandboxPerm
+        ? exportSandbox.permMain
+        : await __ensurePermanentMainContentInBcs();
+    if (!(permanentContent && permanentContent.tree)) {
+        throw new Error(isEn ? 'Permanent JSON source unavailable.' : '永久栏目 JSON 真相源不可用。');
+    }
+    return __buildPermanentMainSyncPayload(permanentContent, {
+        idsAlreadySyncIds: usingSandboxPerm
+    });
+}
 
-    try { __flushMdEditorsForExport(); } catch (_) { }
-    try { saveTempNodes(); } catch (_) { }
-    try { savePermanentSectionPosition(); } catch (_) { }
+async function __readPermanentResearchPayload() {
+    const status = await __getCanvasPermanentBookmarkDirtyStateFromBackground();
+    if (!status?.success || status.dirty || status.syncLease) throw new Error('Permanent tree unavailable or pending refresh');
+    const content = await __readPermanentMainContentFromBcs({
+        requireStoredIdentityMap: true, skipIdentityMapHeal: true
+    });
+    const payload = content && __buildPermanentMainSyncPayload(content);
+    if (!payload) throw new Error('Permanent tree or stored sync IDs unavailable');
+    return payload;
+}
 
-    const subset = __normalizeCanvasSubsetMembers(rawMembers, {
+// Only the manual caller flushes editors, persists state, adds guides and downloads.
+async function __buildCanvasSubsetFiles(rawMembers, options, research = null) {
+    const { isEn } = __getLang();
+    const state = CanvasState;
+    const full = research?.full === true;
+    const subset = full ? {
+        permanentMain: true,
+        permanentCopyIds: new Set(__readPermanentSectionCopies().map(copy => String(copy.id))),
+        tempIds: new Set(state.tempSections.map(section => section.id)),
+        mdIds: new Set(state.mdNodes.map(node => node.id))
+    } : __normalizeCanvasSubsetMembers(rawMembers, {
         includeMdId: options && options.includeMdId
     });
     const selectedTempSections = (state.tempSections || []).filter((section) => section && subset.tempIds.has(section.id));
@@ -3996,45 +4031,24 @@ async function __exportCanvasSubsetPackage(rawMembers, options = {}) {
     const rawLabel = String(options && options.label || '').trim();
     const labelStem = __sanitizeFilename(rawLabel || (isEn ? 'group' : '组')).replace(/[. ]+$/g, '').trim() || (isEn ? 'group' : '组');
     const exportRootBase = isEn ? `bookmark-canvas-${labelStem}` : `书签画布-${labelStem}`;
-    const exportRoot = `${exportRootBase}-${ymd}-${hms}`;
-    const downloadFolder = typeof getCanvasExportDownloadFolder === 'function'
-        ? getCanvasExportDownloadFolder()
-        : [getCanvasExportRootFolder(), getCanvasExportFolder()].filter(Boolean).join('/');
+    // Time belongs to the capture receipt. Keep internal references stable across reads.
+    const exportRoot = research ? 'Bookmark Canvas' : `${exportRootBase}-${ymd}-${hms}`;
     const exportFormat = 'json';
     const files = [];
     const pushFile = (name, text) => files.push({ name, data: __toUint8(text) });
 
-    const ledgers = __createPackageLedgers(__getLedgerPreferences(), true, isEn);
+    const ledgers = __createPackageLedgers(research ? research.preferences : __getLedgerPreferences(), !full, isEn);
     const includePermanentFile = subset.permanentMain || subset.permanentCopyIds.size > 0;
     let permanentMdRel = '';
     let permanentCanvasPath = '';
     if (includePermanentFile) {
-        let exportSandbox = null;
-        try {
-            const bridge = (typeof window !== 'undefined') ? window.CanvasProtocolBridge : null;
-            if (bridge && typeof bridge.buildExportSandbox === 'function') {
-                exportSandbox = await bridge.buildExportSandbox({ reason: 'subset-export' });
-                if (exportSandbox && typeof bridge.processExportSandboxForExport === 'function') {
-                    bridge.processExportSandboxForExport(exportSandbox);
-                }
-            }
-        } catch (e) {
-            console.warn('[Subset Export] sandbox pipeline failed:', e);
-        }
-        const usingSandboxPerm = !!(exportSandbox && exportSandbox.permMain);
-        const permanentContent = usingSandboxPerm
-            ? exportSandbox.permMain
-            : await __ensurePermanentMainContentInBcs();
-        if (!(permanentContent && permanentContent.tree)) {
-            throw new Error(isEn ? 'Permanent JSON source unavailable.' : '永久栏目 JSON 真相源不可用。');
-        }
-        const permanentSyncPayload = __buildPermanentMainSyncPayload(permanentContent, {
-            idsAlreadySyncIds: usingSandboxPerm
-        });
+        const permanentSyncPayload = research
+            ? await __readPermanentResearchPayload()
+            : await __getSubsetPermanentPayload(isEn);
         if (!permanentSyncPayload) {
             throw new Error(isEn ? 'Cannot export permanent section ids.' : '无法导出永久栏目 ID。');
         }
-        permanentSyncPayload.packageScope = 'subset';
+        if (!full) permanentSyncPayload.packageScope = 'subset';
         ledgers?.collect([permanentSyncPayload.tree]);
         permanentMdRel = __buildPermanentSectionMarkdownRelativePath(1, isEn, exportFormat);
         permanentCanvasPath = __joinObsidianExportPath(exportRoot, permanentMdRel);
@@ -4045,12 +4059,17 @@ async function __exportCanvasSubsetPackage(rawMembers, options = {}) {
     const copyPathById = {};
     if (subset.permanentCopyIds.size > 0) {
         let copies = [];
-        try { copies = __ensurePermanentSectionCopyDisplayIndexes(); } catch (_) { copies = []; }
+        if (research) {
+            copies = __readPermanentSectionCopies();
+        } else {
+            try { copies = __ensurePermanentSectionCopyDisplayIndexes(); } catch (_) { copies = []; }
+        }
         subset.permanentCopyIds.forEach((copyId) => {
             if (!copyId) return;
             const matchedCopy = Array.isArray(copies)
                 ? copies.find((copy) => copy && String(copy.id || '') === copyId)
                 : null;
+            if (research && !matchedCopy) throw new Error('Permanent copy unavailable');
             const idx = __normalizePositiveInt(matchedCopy && matchedCopy.displayIndex) || 1;
             const copyMdRel = __buildPermanentSectionMarkdownRelativePath(idx + 1, isEn, exportFormat);
             copyFileMap[copyId] = copyMdRel;
@@ -4111,9 +4130,29 @@ async function __exportCanvasSubsetPackage(rawMembers, options = {}) {
         });
 
     const canvasFileName = `${exportRoot}.canvas`;
-    canvasData.packageScope = 'subset';
+    if (!full) canvasData.packageScope = 'subset';
     pushFile(`${exportRoot}/${canvasFileName}`, __formatObsidianCanvasJson(canvasData));
 
+    return { files, ledgers, exportRoot, permanentMdRel, exportFormat };
+}
+
+async function __exportCanvasSubsetPackage(rawMembers, options = {}) {
+    const { isEn } = __getLang();
+    const state = (typeof CanvasState !== 'undefined') ? CanvasState : null;
+    if (!state) {
+        throw new Error(isEn ? 'Canvas state unavailable.' : '画布状态不可用。');
+    }
+
+    try { __flushMdEditorsForExport(); } catch (_) { }
+    try { saveTempNodes(); } catch (_) { }
+    try { savePermanentSectionPosition(); } catch (_) { }
+
+    const downloadFolder = typeof getCanvasExportDownloadFolder === 'function'
+        ? getCanvasExportDownloadFolder()
+        : [getCanvasExportRootFolder(), getCanvasExportFolder()].filter(Boolean).join('/');
+    const { files, ledgers, exportRoot, permanentMdRel, exportFormat } =
+        await __buildCanvasSubsetFiles(rawMembers, options);
+    const pushFile = (name, text) => files.push({ name, data: __toUint8(text) });
     const guideNames = __getExportGuideNamesFromStorage();
     const guide = await __buildExportGuide(
         guideNames,

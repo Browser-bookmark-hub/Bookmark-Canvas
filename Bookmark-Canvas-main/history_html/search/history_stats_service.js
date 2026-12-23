@@ -3346,15 +3346,15 @@
     }
 
     // The card's daily values can be consumed once, only by the exact same URL.
-    async function getVisitDays(target, dayNumber = getDayNum, signal, onPartial) {
+    async function getVisitDays(target, dayNumber = getDayNum, signal, onPartial, { readOnly = false } = {}) {
         signal?.throwIfAborted();
-        if (dayNumber === getDayNum && cardDays && target === cardDays.url) {
+        if (!readOnly && dayNumber === getDayNum && cardDays && target === cardDays.url) {
             const { at, days } = cardDays;
             cardDays = null;
             const now = Date.now();
             if (now >= at && now - at <= CARD_DAYS_TTL_MS && getDayNum(now) === getDayNum(at)) return days;
         }
-        const read = { ...visitRead(signal), dayNumber };
+        const read = { ...visitRead(signal), dayNumber, readOnly };
         const days = Array.isArray(target)
             ? await getFolderHistoryStats(target, read)
             : (await readSingleUrlVisits(target, read)).bucketed.dayBuckets;
@@ -3584,7 +3584,9 @@
                 }
             }
             read.signal?.throwIfAborted();
-            if (isValidV5RawSnapshot(rawSnapshot)) {
+            // Research can use the raw snapshot below. Restoring the live cache can
+            // reconcile and persist the entire visit ledger during a folder query.
+            if (!read.readOnly && isValidV5RawSnapshot(rawSnapshot)) {
                 try {
                     await ensureMemoryLoaded({ awaitSync: true });
                     restored = true;

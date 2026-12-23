@@ -28,7 +28,7 @@ export function bookmarkDays(today, visits, tracking, canonical) {
     return rows;
 }
 
-export async function readBookmarkDays(url, loadFolder, signal) {
+export async function readBookmarkDays(url, loadFolder, signal, options = {}) {
     const service = window.HistoryStatsService;
     const folder = loadFolder ? await loadFolder() : null;
     signal?.throwIfAborted();
@@ -42,8 +42,8 @@ export async function readBookmarkDays(url, loadFolder, signal) {
     const availability = { visits: 'complete', tracking: 'complete' };
     const onPartial = () => { availability.visits = 'partial'; };
     async function readVisits() {
-        const days = await (folder ? service.getFolderVisitDays(leaves, undefined, signal, onPartial)
-            : service.getSingleUrlVisitDays(url, undefined, signal, onPartial));
+        const days = await (folder ? service.getFolderVisitDays(leaves, undefined, signal, onPartial, options)
+            : service.getSingleUrlVisitDays(url, undefined, signal, onPartial, options));
         if (typeof days?.get !== 'function') throw new Error('Visit history unavailable');
         return days;
     }

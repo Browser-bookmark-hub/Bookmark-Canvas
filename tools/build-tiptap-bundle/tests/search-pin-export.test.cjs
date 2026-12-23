@@ -62,7 +62,7 @@ function createHarness() {
     'escapeMarkdownLinkTitleText', 'escapeCsvCellText', 'buildSearchMarkdownHeaderLines', 'buildSearchMarkdownGuideLines',
     'isSearchResultFolderCandidate', 'buildSearchTableMarkdown', 'buildSearchTableCsv',
     'buildSearchGridMarkdownList', 'attachSearchMetaToJsonPayloadItem',
-    'buildSearchExportJsonProtocol', 'handleSearchExportAction',
+    'buildSearchExportJsonProtocol', 'verifySearchStatistics', 'readCanvasSearchProtocol', 'handleSearchExportAction',
   ];
   vm.runInContext(`let isSearchExportActionInProgress = false;\n${names.map(name => extract(searchSource, name)).join('\n')}`, context);
   context.canvasSearchTabulatorInstance = {
@@ -641,5 +641,25 @@ test('CSV retains all original IDs on a merged search row and supports hiding th
     assert.match(domainCsv, /,$/);
     h.context.getSearchExportTableExcludedColsSet = () => new Set(['originalId']);
     assert.doesNotMatch(h.context.buildSearchTableCsv([merged], true, opts), /原始ID|syncId_demo/);
+  } finally { h.close(); }
+});
+
+test('read-only search requires visible results and refuses stale statistics without refreshing the UI', async () => {
+  const h = createHarness();
+  try {
+    const c = h.context;
+    c.getSearchResultsPanel = () => null;
+    await assert.rejects(c.readCanvasSearchProtocol(), /Open/);
+    c.getSearchResultsPanel = () => ({ classList: { contains: () => true }, dataset: {} });
+    c.collectBookmarkExportTargetContext = async (_, options) => {
+      assert.ok(options.readOnly && options.preserveIds);
+      return { ...h.protocolContext(), exportSnapshot: { timeRevision: 3 } };
+    };
+    c.downloadSearchExportTextFile = () => assert.fail('unexpected download');
+    const reply = await c.readCanvasSearchProtocol();
+    assert.equal(reply.items[0].title, h.row.title);
+    assert.equal(reply.searchMeta.query, '示例');
+    h.window.TimeTrackingClient = { command: async () => ({ revision: 4 }), release: () => assert.fail('refresh') };
+    await assert.rejects(c.readCanvasSearchProtocol(), /statistics changed/);
   } finally { h.close(); }
 });

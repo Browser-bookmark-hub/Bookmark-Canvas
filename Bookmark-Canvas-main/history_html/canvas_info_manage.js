@@ -1408,16 +1408,18 @@
         return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
     }
 
-    async function executeExport(kind, format, limitInput) {
+    async function executeExport(kind, format, limitInput, readOnly = false) {
+        const original = rankingExport;
         if (!rankingExport) return;
         const { liveRows, rows: rankingRows, rankingState, bounds, nowTs, visitMap } = rankingExport;
         const sourceRows = kind === 'live' ? liveRows : rankingRows;
         const hasVisits = row => visitMap && (row.kind === 'folder' || row.kind === 'domain' || visitMap.has(row.canonicalUrl));
         if (!sourceRows.length) {
+            if (readOnly) throw new Error('No tracking records available');
             setStatus(t('当前没有可导出的记录', 'No records available to export'), true);
             return;
         }
-        const maxCount = limitInput === 'all' ? sourceRows.length : saveExportLimit(limitInput);
+        const maxCount = limitInput === 'all' ? sourceRows.length : readOnly ? Number(limitInput) : saveExportLimit(limitInput);
         const rows = sourceRows.slice(0, maxCount);
         const nowStr = new Date().toLocaleString();
         const tagLabel = kind === 'live'
@@ -1606,6 +1608,10 @@
                         kind: 'ranking', entity: rankingState.entity, metric: rankingState.metric,
                         query: rankingState.query, selection: limitInput === 'all' ? 'all' : 'top', limit: maxCount
                     } });
+            }
+            if (readOnly) {
+                if (!dialog?.open || original !== rankingExport) throw new Error('Tracking view changed');
+                return protocol;
             }
             const ok = await downloadFileCompat(JSON.stringify(protocol, null, 2), `${filePrefix}-${stamp}.json`, 'application/json;charset=utf-8');
             setStatus(ok === false ? t('导出已取消或失败', 'Export cancelled or failed') : t(`已导出 JSON（可直接拖入画布，共 ${rows.length} 项）`, `Exported JSON (${rows.length} items, draggable onto canvas)`), ok === false);
@@ -3037,4 +3043,13 @@
     document.addEventListener('DOMContentLoaded', languageChanged);
     root.CanvasLedgerExport = { buildLedgerSnapshot, ledgerFileStem };
     root.CanvasInfoManage = { open };
+    root.CanvasInfoManage.readTracking = kind => {
+        if (!['live', 'ranking'].includes(kind) || !dialog?.open || !rankingExport || busy ||
+            !dialog.querySelector('[data-section="ranking"]')?.open) {
+            throw new Error('Open the tracking ranking panel and wait for loading');
+        }
+        const limit = rankingExport.rankingState.limit;
+        if (limit !== 'all' && !(Number(limit) > 0)) throw new Error('Invalid tracking limit');
+        return executeExport(kind, 'json-meta', limit, true);
+    };
 })(window);

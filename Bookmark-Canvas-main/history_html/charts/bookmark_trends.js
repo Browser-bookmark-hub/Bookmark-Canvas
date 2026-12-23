@@ -340,6 +340,60 @@ export function selectTrendRows(snapshot, selectedRange) {
     return Number.isInteger(days) && days > 0 ? rows.slice(-days) : rows.slice();
 }
 
+function trendWarning(data, t) {
+    return [
+        data.availability?.visits === 'partial' && t('部分访问记录读取失败，仅显示已读取的次数。', 'Some visits could not be read. Only available visits are shown.'),
+        data.availability?.visits === 'unavailable' && t('访问记录读取失败，访问次数不可用。', 'Visit counts are unavailable because history could not be read.'),
+        data.availability?.tracking === 'unavailable' && t('时间追踪读取失败，唤醒次数与综合时长不可用。', 'Wakes and composite time are unavailable because tracking could not be read.')
+    ].filter(Boolean).join(' ');
+}
+
+function trendExportRows(rows) {
+    return rows.map(row => ({ date: localDateValue(row.date), visits: row.visits, wakes: row.wakes, activeTimeMs: row.time }));
+}
+
+function buildTrendProtocol({ exportRows, identity, kind, objectName, url, capturedAt, origin, period, data, warning, t }) {
+    const objectType = identity.sourceSectionId ? 'section' : kind;
+    // The chart labels local calendar days. Encode the labels at UTC midnight, including across DST.
+    const range = { start: Date.parse(exportRows[0].date), end: Date.parse(exportRows.at(-1).date) + DAY_MS };
+    const item = { ...identity, objectType, type: kind === 'bookmark' ? 'bookmark' : 'folder',
+        title: objectName, url: kind === 'bookmark' ? url : '', searchMeta: { daily: exportRows } };
+    return window.CanvasExportInfo.addToProtocol({
+        format: 'bookmark-canvas-section', schemaVersion: 2, sectionType: 'temporary',
+        id: 'trend-export-' + Date.now(), title: objectName, source: 'usage-trend',
+        ...(identity.identityStatus ? { sectionMeta: { identityStatus: identity.identityStatus } } : {}),
+        items: [item]
+    }, {
+        capturedAt, ranges: { visitCountRange: range, wakeCountRange: range, activeTimeRange: range },
+        scope: { kind: 'usage-trend', objectType, origin, period, uniqueUrls: data.count, partialVisits: data.partialVisits, availability: data.availability },
+        guide: t('searchMeta.daily 为本地逐日访问次数、唤醒次数和综合毫秒。日期含起点，不含终点。多个 ID 共用一份统计。',
+            'searchMeta.daily lists visits, wakes and weighted milliseconds per local day. Start inclusive, end exclusive. Linked IDs share one series.')
+            + t(' availability 描述本次读取结果，不保证覆盖整个期间。null 表示不可用。', ' availability describes this read and does not guarantee historical coverage. Null means unavailable.')
+            + (warning ? ' ' + warning : '')
+    });
+}
+
+// Use the same daily query and serializer as the chart, without opening a dialog.
+export async function readTrendProtocol({ node, identity, start, end, zh }) {
+    if (typeof start !== 'string' || typeof end !== 'string' || !parseDateValue(start) || !parseDateValue(end) || start > end) {
+        throw new Error('Expected inclusive local dates YYYY-MM-DD');
+    }
+    const today = localDay(Date.now());
+    if (Date.parse(start) < (today - 89) * DAY_MS || Date.parse(end) > today * DAY_MS) {
+        throw new Error('Trend dates must be within the last 90 local days');
+    }
+    const kind = node.url ? 'bookmark' : 'folder';
+    const data = await readBookmarkDays(node.url, kind === 'folder' ? async () => node : null, undefined, { readOnly: true });
+    const rows = selectTrendRows(data.rows, { preset: 'custom', start, end });
+    if (!rows.length || localDateValue(rows[0].date) !== start || localDateValue(rows.at(-1).date) !== end) {
+        throw new Error('No matching daily window');
+    }
+    const t = (cn, en) => zh ? cn : en;
+    return buildTrendProtocol({ exportRows: trendExportRows(rows), identity, kind, objectName: node.title || node.url || '',
+        url: node.url, capturedAt: new Date().toISOString(), origin: 'canvas-research',
+        period: start + t('至', ' – ') + end, data, warning: trendWarning(data, t), t });
+}
+
 export async function openBookmarkTrends({ url, title, favicon, loadFolder, loadDomain, lang, initialDays, initialRange, onClose, identityRefs = [], getIdentity, origin }, signal) {
     const kind = loadDomain ? 'domain' : loadFolder ? 'folder' : 'bookmark';
     const loadGroup = loadDomain ? async () => ({ children: await loadDomain() }) : loadFolder;
@@ -507,11 +561,7 @@ export async function openBookmarkTrends({ url, title, favicon, loadFolder, load
     });
     setRangeButtonState();
 
-    const warning = [
-        data.availability?.visits === 'partial' && t('部分访问记录读取失败，仅显示已读取的次数。', 'Some visits could not be read. Only available visits are shown.'),
-        data.availability?.visits === 'unavailable' && t('访问记录读取失败，访问次数不可用。', 'Visit counts are unavailable because history could not be read.'),
-        data.availability?.tracking === 'unavailable' && t('时间追踪读取失败，唤醒次数与综合时长不可用。', 'Wakes and composite time are unavailable because tracking could not be read.')
-    ].filter(Boolean).join(' ');
+    const warning = trendWarning(data, t);
     const exportName = () => trendExportName(rows, objectName, kind, zh);
     const selectedRangeLabel = () => {
         if (selectedRange.preset === 'custom') return `${selectedRange.start}${zh ? '至' : ' – '}${selectedRange.end}`;
@@ -521,8 +571,7 @@ export async function openBookmarkTrends({ url, title, favicon, loadFolder, load
     };
     async function exportCurrent(format) {
         if (!rows?.length) return;
-        const date = row => localDateValue(row.date);
-        const exportRows = rows.map(row => ({ date: date(row), visits: row.visits, wakes: row.wakes, activeTimeMs: row.time }));
+        const exportRows = trendExportRows(rows);
         const period = selectedRangeLabel();
         const filename = exportName() + '.' + format;
         const info = window.CanvasExportInfo;
@@ -532,23 +581,8 @@ export async function openBookmarkTrends({ url, title, favicon, loadFolder, load
         const objectType = identity.sourceSectionId ? 'section' : kind;
         let content;
         if (format === 'json') {
-            // The chart labels local calendar days. Encode the labels at UTC midnight, including across DST.
-            const range = { start: Date.parse(exportRows[0].date), end: Date.parse(exportRows.at(-1).date) + DAY_MS };
-            const item = { ...identity, objectType, type: kind === 'bookmark' ? 'bookmark' : 'folder',
-                title: objectName, url: kind === 'bookmark' ? url : '', searchMeta: { daily: exportRows } };
-            const protocol = info.addToProtocol({
-                format: 'bookmark-canvas-section', schemaVersion: 2, sectionType: 'temporary',
-                id: 'trend-export-' + Date.now(), title: objectName, source: 'usage-trend',
-                ...(identity.identityStatus ? { sectionMeta: { identityStatus: identity.identityStatus } } : {}),
-                items: [item]
-            }, {
-                capturedAt, ranges: { visitCountRange: range, wakeCountRange: range, activeTimeRange: range },
-                scope: { kind: 'usage-trend', objectType, origin, period, uniqueUrls: data.count, partialVisits: data.partialVisits, availability: data.availability },
-                guide: t('searchMeta.daily 为本地逐日访问次数、唤醒次数和综合毫秒。日期含起点，不含终点。多个 ID 共用一份统计。',
-                    'searchMeta.daily lists visits, wakes and weighted milliseconds per local day. Start inclusive, end exclusive. Linked IDs share one series.')
-                    + t(' availability 描述本次读取结果，不保证覆盖整个期间。null 表示不可用。', ' availability describes this read and does not guarantee historical coverage. Null means unavailable.')
-                    + (warning ? ' ' + warning : '')
-            });
+            const protocol = buildTrendProtocol({ exportRows, identity, kind, objectName, url,
+                capturedAt, origin, period, data, warning, t });
             content = JSON.stringify(protocol, null, 2);
         } else {
             const extra = zh ? ['对象类型', '原始ID', '关联状态', '访问数据不完整', '访问读取状态', '追踪读取状态']

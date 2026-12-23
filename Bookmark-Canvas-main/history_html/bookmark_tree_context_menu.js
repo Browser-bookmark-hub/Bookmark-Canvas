@@ -8988,6 +8988,13 @@ window.addEventListener('canvas-history-stats-updated', () => {
     if (contextSubmenu?.classList.contains('is-info-submenu') && contextSubmenu.style.display !== 'none') contextSubmenu.__refreshInfoStats?.();
 });
 
+// Export only the visible card. Browser-local IDs are never permanent sync IDs.
+window.readCanvasInfoCard = () => {
+    if (!contextSubmenu?.classList.contains('is-info-submenu') || contextSubmenu.style.display === 'none'
+        || !contextSubmenu.__readInfoCard) throw new Error('Open Info & Notes and wait for the card');
+    return contextSubmenu.__readInfoCard();
+};
+
 async function renderInfoSubmenu(context) {
     if (!contextSubmenu) return;
 
@@ -9488,12 +9495,49 @@ async function renderInfoSubmenu(context) {
         repositionSubmenu();
         window.CanvasInfoMetrics?.warmTrends?.(requestToken.signal);
 
+        let snapshot = data;
+        let capturedAt = new Date();
+        contextSubmenu.__readInfoCard = () => {
+            if (requestToken.signal.aborted || contextSubmenu.__activeInfoToken !== requestToken) {
+                throw new Error('Info card changed');
+            }
+            const end = Date.UTC(capturedAt.getFullYear(), capturedAt.getMonth(), capturedAt.getDate() + 1);
+            const range = { start: end - usageDays * 86400000, end };
+            const stats = snapshot.folderStats || snapshot.historyStats;
+            const searchMeta = { path: data.fullPath, visitStatus: stats?.visitStatus,
+                trackingUnavailable: !stats || stats.trackingUnavailable };
+            if (stats && stats.visitStatus !== 'unavailable') {
+                searchMeta.visitCount = stats.totalVisits ?? stats.visitCount;
+                searchMeta.lastVisitTime = stats.lastVisitTime;
+            }
+            if (stats && !stats.trackingUnavailable) {
+                searchMeta.wakeCount = stats.totalWakes ?? stats.wakeCount;
+                searchMeta.activeTimeMs = stats.totalActiveTimeMs ?? stats.activeTimeMs;
+                searchMeta.lastActiveTime = stats.lastActiveTime;
+            }
+            const item = { id: isTemporary ? data.id : 'chrome-local-' + data.id, type: data.url ? 'bookmark' : 'folder',
+                title: data.title, url: data.url, dateAdded: data.dateAdded, dateGroupModified: data.dateGroupModified,
+                tags: data.tags, note: data.note, noteColor: data.noteColor, children: [], searchMeta };
+            return window.CanvasExportInfo.addToProtocol({
+                format: 'bookmark-canvas-section', schemaVersion: 2, sectionType: 'temporary',
+                id: 'info-' + item.id, title: data.title, source: 'info-card', isSnapshot: true, items: [item]
+            }, {
+                capturedAt: capturedAt.toISOString(), scope: { kind: 'info-card', target: data.target, descendantsIncluded: false },
+                ranges: { visitCountRange: range, wakeCountRange: range, activeTimeRange: range },
+                guide: ['Info & Notes snapshot. Folder statistics cover descendants. Permanent IDs are browser-local.',
+                    ...window.CanvasExportInfo.metricGuide(lang === 'zh_CN', new Set(['visitCount', 'wakeCount', 'activeTime']))].join(' ')
+            });
+        };
+        requestToken.signal.addEventListener('abort', () => { delete contextSubmenu.__readInfoCard; }, { once: true });
+
         // Refresh just the statistics so editing a note never loses focus.
         let revision = 0;
         contextSubmenu.__refreshInfoStats = async () => {
             const current = ++revision;
             const result = await loadStats();
             if (current !== revision || contextSubmenu.__activeInfoToken !== requestToken) return;
+            snapshot = result;
+            capturedAt = new Date();
             contextSubmenu.querySelector('.info-card-stats').innerHTML = renderStats(data, result);
             repositionSubmenu();
         };

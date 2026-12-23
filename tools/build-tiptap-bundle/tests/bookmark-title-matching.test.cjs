@@ -1075,3 +1075,17 @@ test('info cards count only selected local days, keeping the actual last visit a
         assert.equal((await folder(0)).totalVisits, 5);
     }
 });
+
+test('read-only folder trends leave the cold visit snapshot unchanged', async () => {
+    const source = fixture();
+    source.add(savedUrl, title, 3 * DAY);
+    await source.refresh();
+    const before = source.snapshot();
+    const cold = fixture([saved], before);
+    cold.advance(3600000);
+    for (const [url, row] of source.items) cold.items.set(url, structuredClone(row));
+    cold.add(savedUrl);
+    const days = await cold.stats.getFolderVisitDays([saved, saved], undefined, undefined, undefined, { readOnly: true });
+    assert.equal([...days.values()].reduce((n, tuple) => n + tuple[0], 0), 2);
+    assert.deepEqual(cold.snapshot(), before);
+});

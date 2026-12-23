@@ -32729,7 +32729,9 @@ function __applyCanvasTempStateObject(state, options = {}) {
     } catch (_) { }
 }
 
+let __canvasResearchReady = false;
 function __finalizeTempNodesLoad({ loadedFromStorage }) {
+    __canvasResearchReady = true;
     // 根据已有ID刷新计数
     refreshTempSectionCounters();
     __refreshCanvasNodeCounters();

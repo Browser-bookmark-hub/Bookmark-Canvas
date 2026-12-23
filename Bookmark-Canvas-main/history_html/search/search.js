@@ -5805,7 +5805,12 @@ async function collectBookmarkExportTargetContext(targetCountOverride = null, op
                 ? (canvasSearchTabulatorInstance.getData('active') || [])
                 : [];
             if (!isTargetCount || targetCount > currentActiveRows.length) {
-                if (typeof ensureAllCanvasSearchTabulatorDataLoaded === 'function') {
+                if (options?.readOnly) {
+                    const pending = canvasSearchTabulatorPendingState;
+                    if (pending && pending.loadedCount < pending.totalResults?.length) {
+                        throw new Error('Load the remaining search rows or choose a smaller selection');
+                    }
+                } else if (typeof ensureAllCanvasSearchTabulatorDataLoaded === 'function') {
                     ensureAllCanvasSearchTabulatorDataLoaded();
                 }
             }
@@ -7487,6 +7492,34 @@ async function locateNewlyCreatedMdNode(nodeId) {
 
 let isSearchExportActionInProgress = false;
 
+async function readCanvasSearchProtocol() {
+    const visible = () => getSearchResultsPanel()?.classList.contains('visible')
+        && getSearchResultsPanel().dataset.panelType !== 'canvas-suggestions';
+    if (!visible() || isSearchExportActionInProgress) throw new Error('Open the search results first');
+    const context = await collectBookmarkExportTargetContext(null, { needTempItems: true, preserveIds: true, readOnly: true });
+    if (!context?.visualRows.length || !context.tempItems.length) throw new Error('No search results available');
+    const protocol = await buildSearchExportJsonProtocol(context);
+    if (!visible() || searchUiState._awaitingHistoryStatsRender ||
+        String(searchUiState.query || '').trim() !== context.query) throw new Error('Search changed');
+    if (getSearchExportJsonMode() === 'rich') await verifySearchStatistics(context, true);
+    return protocol;
+}
+window.readCanvasSearchProtocol = readCanvasSearchProtocol;
+
+async function verifySearchStatistics(context, readOnly) {
+    if (!window.TimeTrackingClient) return;
+    const [current, visits] = await Promise.all([
+        window.TimeTrackingClient.command({ command: 'read', revision: context.exportSnapshot.timeRevision }),
+        window.SearchIndexDb?.getBookmarkVisitMeta?.()
+    ]);
+    if (current.revision !== context.exportSnapshot.timeRevision || (visits?.savedAt || 0) !== (context.exportSnapshot.visitRevision || 0)) {
+        if (readOnly) throw new Error('Search statistics changed. Refresh and retry.');
+        window.TimeTrackingClient.release();
+        window.dispatchEvent(new CustomEvent('canvas-history-stats-updated'));
+        throw new Error(context.isZh ? '统计已变化，已刷新搜索，请重新导出。' : 'Statistics changed. Search refreshed; please export again.');
+    }
+}
+
 async function handleSearchExportAction(actionType) {
     if (isSearchExportActionInProgress) return;
     isSearchExportActionInProgress = true;
@@ -7507,18 +7540,7 @@ async function handleSearchExportAction(actionType) {
         context.exportSnapshot ||= getSearchExportSnapshot();
         const exportIncludesStats = actionType !== 'create-special'
             && !((actionType === 'copy-json' || actionType === 'export-json') && getSearchExportJsonMode() === 'native');
-        const verifyStatistics = async () => {
-            if (!exportIncludesStats || !window.TimeTrackingClient) return;
-            const [current, visits] = await Promise.all([
-                window.TimeTrackingClient.command({ command: 'read', revision: context.exportSnapshot.timeRevision }),
-                window.SearchIndexDb?.getBookmarkVisitMeta?.()
-            ]);
-            if (current.revision !== context.exportSnapshot.timeRevision || (visits?.savedAt || 0) !== (context.exportSnapshot.visitRevision || 0)) {
-                window.TimeTrackingClient.release();
-                window.dispatchEvent(new CustomEvent('canvas-history-stats-updated'));
-                throw new Error(isZh ? '统计已变化，已刷新搜索，请重新导出。' : 'Statistics changed. Search refreshed; please export again.');
-            }
-        };
+        const verifyStatistics = () => exportIncludesStats && verifySearchStatistics(context, false);
         await verifyStatistics();
         if (!context.visualRows.length || (needTempItems && !context.tempItems.length)) {
             showCanvasToastSafe(isZh ? '没有可用的搜索结果' : 'No available search results', 'warning', 1800);

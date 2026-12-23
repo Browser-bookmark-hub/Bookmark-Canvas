@@ -199,6 +199,14 @@
         }
     }
 
+    const overviewReaders = new Map();
+
+    function readOverview(kind, id) {
+        const reader = overviewReaders.get(kind + ':' + id);
+        if (!reader) throw new Error('Open the information overview for this section first');
+        return reader();
+    }
+
     function attach(card) {
         if (!card || !card.querySelector('.bookmark-tree')) return () => {};
         const lifetime = new AbortController();
@@ -874,7 +882,8 @@
 
         // Read the underlying section, not the rendered rows: collapsed or lazy
         // branches are not necessarily present in the information-view DOM.
-        async function exportOverview(format) {
+        async function exportOverview(format, readOnly = false) {
+            const original = metricsSnapshot;
             if (!metricsSnapshot || status !== 'ready' || windowStatus !== 'ready' || Object.values(metricUnavailable).some(Boolean)) {
                 throw new Error(isEn ? 'Statistics are loading or unavailable.' : '统计数据仍在加载或所选时间范围不可用。');
             }
@@ -983,8 +992,15 @@
                 isEn ? 'Folder visit, wake and composite-time statistics aggregate unique descendant URLs. The metrics can use different periods. dateAdded is the creation time as a Unix timestamp in milliseconds; searchMeta.dateAdded is readable text. lastVisitTime is the latest visit in Unix milliseconds, or the latest among a folder’s descendants (0 means no record). Creation may have only date precision.' : '文件夹的访问次数、唤醒次数和综合时长汇总所有后代书签，同一网址只计算一次。各指标的统计范围可不同。dateAdded 是创建时间的 Unix 毫秒时间戳，searchMeta.dateAdded 是便于阅读的文字；lastVisitTime 是最近访问的 Unix 毫秒时间戳，文件夹取后代网址中最近一次，0 表示无记录。创建时间可能只有日期精度。',
                 isEn ? 'capturedAt is the UTC snapshot time. Statistics are local snapshots, may be affected by tracking pauses or clearing, and do not update automatically; bookmark JSON import does not retain extra analysis fields or restore the statistics ledger.' : 'capturedAt 是 UTC 快照时间。统计来自本机已有记录，会受追踪暂停或数据清理影响，不会自动更新；书签 JSON 导入不会保留用于分析的额外字段，也不会恢复统计账本。'
             ].join('\n');
+            if (format === 'json') {
+                protocol = root.CanvasExportInfo.addToProtocol(protocol, { guide: jsonGuide, capturedAt, ranges: metricRanges });
+                if (readOnly) {
+                    if (closed || !card.isConnected || original !== metricsSnapshot) throw new Error('Overview changed');
+                    return protocol;
+                }
+            }
             const content = format === 'json'
-                ? JSON.stringify(root.CanvasExportInfo.addToProtocol(protocol, { guide: jsonGuide, capturedAt, ranges: metricRanges }), null, 2)
+                ? JSON.stringify(protocol, null, 2)
                 : '\uFEFF' + [headers, ...csvRows].map(row => row.map(csvCell).join(',')).join('\r\n');
             const filename = `bookmark-canvas-information-${Date.now()}.${format}`;
             if (typeof root.downloadSearchExportTextFile !== 'function') throw new Error(isEn ? 'Download unavailable.' : '下载功能不可用。');
@@ -1644,7 +1660,13 @@
             })();
         }
 
+        const origin = overviewOrigin();
+        const key = origin.sectionId ? 'temp-section:' + origin.sectionId
+            : origin.copyId ? 'permanent-copy:' + origin.copyId : 'permanent-main:permanent-section';
+        const reader = () => exportOverview('json', true);
+        overviewReaders.set(key, reader);
         return () => {
+            if (overviewReaders.get(key) === reader) overviewReaders.delete(key);
             closed = true;
             lifetime.abort();
             generation++;
@@ -1666,5 +1688,5 @@
         };
     }
 
-    root.CanvasInfoMetrics = { trendColors, attach, warmTrends, openTrends, get loadingTrends() { return !!pendingTrends && !pendingTrends.signal.aborted; } };
+    root.CanvasInfoMetrics = { readOverview, trendColors, attach, warmTrends, openTrends, get loadingTrends() { return !!pendingTrends && !pendingTrends.signal.aborted; } };
 })(window);
