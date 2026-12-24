@@ -16183,8 +16183,37 @@ function __renderMdNodeImpl(node, options = {}) {
         }
         return cand;
     };
-    editor.innerHTML = __buildTiptapObservationDom(initialMdSource, !initialMdSource.trim() ? node.html : null);
-    try { __postProcessCanvasObservationDom(editor); } catch (_) { }
+    function renderObservation(source, html = null, fromTiptap = false) {
+        editor.innerHTML = __buildTiptapObservationDom(source, html, fromTiptap);
+        // Chromium can spend seconds laying out one long run of mixed CJK and emoji.
+        // Adjacent text nodes bound that work without changing the HTML or line breaks.
+        const longRun = 4096;
+        const chunkSize = 1024;
+        if (source.length > longRun && typeof Intl.Segmenter === 'function') {
+            const walker = document.createTreeWalker(editor, NodeFilter.SHOW_TEXT);
+            let segmenter;
+            for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+                if (node.length <= longRun) continue;
+                segmenter ??= new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+                const text = node.data;
+                const segments = segmenter.segment(text);
+                const fragment = document.createDocumentFragment();
+                let start = 0;
+                while (start + chunkSize < text.length) {
+                    const part = segments.containing(start + chunkSize - 1);
+                    const end = part.index + part.segment.length;
+                    if (end === text.length) break;
+                    fragment.append(text.slice(start, end));
+                    start = end;
+                }
+                // Keep the walker on the original node so it skips the chunks just inserted.
+                node.data = text.slice(start);
+                node.before(fragment);
+            }
+        }
+        try { __postProcessCanvasObservationDom(editor); } catch (_) { }
+    }
+    renderObservation(initialMdSource, !initialMdSource.trim() ? node.html : null);
 
     editor.blur = () => {
         const inst = getLiveTiptap();
@@ -16611,7 +16640,7 @@ function __renderMdNodeImpl(node, options = {}) {
                 tiptapInstance = null;
                 editor.__tiptapInstance = null;
                 el.__tiptapInstance = null;
-                editor.innerHTML = __buildTiptapObservationDom(__deriveMdNodeMarkdownSource(node) || (typeof node.text === 'string' ? node.text : ''));
+                renderObservation(__deriveMdNodeMarkdownSource(node) || (typeof node.text === 'string' ? node.text : ''));
             }
         }
 
@@ -16682,12 +16711,11 @@ function __renderMdNodeImpl(node, options = {}) {
                 const renderSource = (typeof finalMd === 'string')
                     ? finalMd
                     : (__deriveMdNodeMarkdownSource(node) || (typeof node.text === 'string' ? node.text : ''));
-                editor.innerHTML = __buildTiptapObservationDom(
+                renderObservation(
                     renderSource,
                     typeof finalMd === 'string' ? finalHtml : null,
                     typeof finalMd === 'string'
                 );
-                try { __postProcessCanvasObservationDom(editor); } catch (_) { }
                 editor.scrollTop = savedScrollTop;
                 editor.scrollLeft = savedScrollLeft;
                 requestAnimationFrame(() => {
@@ -17694,7 +17722,7 @@ function locateAndZoomToMdNode(nodeId, targetZoom = null) {
 async function createMdNode(x, y, text = '', options = {}) {
     const baseSize = getBlankNodeDefaultSize();
     const defaultColor = getBlankNodeDefaultColor();
-    const id = `md-node-${++CanvasState.mdNodeCounter}`;
+    const id = options.prepareOnly ? __createImportIdentities(CanvasState).id('md-node-') : `md-node-${++CanvasState.mdNodeCounter}`;
     const nativeText = __repairLegacyCanvasMarkdownSource(String(text == null ? '' : text));
     const customW = (options && Number.isFinite(options.width) && options.width > 0) ? Math.round(options.width) : baseSize.width;
     const customH = (options && Number.isFinite(options.height) && options.height > 0) ? Math.round(options.height) : baseSize.height;
@@ -17717,6 +17745,7 @@ async function createMdNode(x, y, text = '', options = {}) {
         colorHex: defaultColor || null,
         createdAt: Date.now()
     };
+    if (options.prepareOnly) return node;
     CanvasState.mdNodes.push(node);
     renderMdNode(node);
     scheduleBoundsUpdate();

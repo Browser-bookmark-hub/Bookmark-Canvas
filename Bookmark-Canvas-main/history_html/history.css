@@ -4715,6 +4715,45 @@ body.sidebar-resizing * {
     gap: 1px;
 }
 
+.canvas-import-row {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding-inline: 8px;
+}
+
+.canvas-import-row button {
+    background: transparent;
+    color: var(--text-secondary);
+    font: inherit;
+    padding: 4px;
+    border: 0;
+    border-radius: 4px;
+    cursor: pointer;
+}
+
+.canvas-import-row .canvas-import-locate {
+    flex: 1;
+    text-align: start;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.canvas-import-row button:hover {
+    background: color-mix(in srgb, var(--text-secondary) 12%, transparent);
+    color: var(--text-primary);
+}
+
+.canvas-import-row.is-stale .canvas-import-locate {
+    opacity: 0.6;
+    text-decoration: line-through;
+}
+
+.sidebar.mini .canvas-import-row {
+    display: none;
+}
+
 .canvas-dir-root>.canvas-dir-folder+.canvas-dir-folder {
     margin-top: 4px;
     padding-top: 4px;

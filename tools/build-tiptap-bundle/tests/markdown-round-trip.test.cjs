@@ -189,3 +189,31 @@ test('repeated parsing keeps plugin rules constant', () => {
   for (let i = 0; i < 25; i++) instance.setMarkdown('==mark==\n\n- [ ] task');
   assert.deepEqual(counts(), before);
 });
+
+test('long Markdown display runs preserve graphemes, inline formatting and source across editing', () => {
+  const text = '中'.repeat(1023) + '👩🏽‍💻' + 'e\u0301中文🚀'.repeat(900);
+  const source = `**${text}** and *${text}*\n\nshort`;
+  const { element, node } = runtime.window.createBlankFixture(source);
+  const check = () => {
+    const view = element.querySelector('.md-canvas-editor .ProseMirror');
+    assert.equal(view.innerHTML, engine.renderStaticHTML(source));
+    assert.equal(view.lastElementChild.childNodes.length, 1);
+    for (const item of view.querySelectorAll('strong, em')) {
+      assert.equal(item.textContent, text);
+      assert.ok(item.childNodes.length > 1);
+      const segments = new Intl.Segmenter().segment(text);
+      let offset = 0;
+      for (const child of item.childNodes) {
+        assert.equal(child.nodeType, 3);
+        assert.equal(segments.containing(offset).index, offset);
+        offset += child.length;
+      }
+    }
+    assert.equal(node.text, source);
+  };
+  check();
+  element.__enterEditMode();
+  assert.equal(element.__tiptapInstance.getMarkdown(), source);
+  element.__exitEditMode();
+  check();
+});

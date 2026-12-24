@@ -587,6 +587,7 @@ test('search.js fixes: theme color cache, domainChild select-all filter, URL des
       return true;
     }
     ${extractTopLevelBlock(searchSource, 'function resolveSearchExportMdColorStyle(')}
+    ${extractTopLevelBlock(searchSource, 'function getSearchSelectionRowId(')}
     ${extractTopLevelBlock(searchSource, 'function selectAllCanvasSearchResults(')}
     ${extractTopLevelBlock(searchSource, 'function formatSearchItemMarkdownTitleWithNoteColor(')}
   `);
@@ -756,6 +757,7 @@ test('collectBookmarkExportTargetContext(needTempItems=false) dedups selected pa
     function isSearchResultFolderCandidate() { return false; }
     function isSearchResultBookmarkOrGroupEntry(r) { return !!(r && !r.domainChild && !r.isChild); }
     async function buildDomainGroupFolderPayload() { buildPayloadCallCount++; return null; }
+    ${extractTopLevelBlock(searchSource, 'function getSearchSelectionRowId(')}
     ${extractTopLevelBlock(searchSource, 'function getOrderedSelectionRawEntries(')}
     ${extractTopLevelBlock(searchSource, 'function buildSearchExportScopeTitle(')}
     ${extractTopLevelBlock(searchSource, 'function collectScopedGridCandidatePool(')}

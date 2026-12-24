@@ -2993,7 +2993,7 @@ async function importHtmlBookmarks(html, importFileName = '', options = {}) {
     // 在当前视口中找一个空白位置
     const sectionMeta = { source: 'import-html-bookmarks', label: isEn ? 'Import' : '导入', tempKind: 'special' };
     const baseSize = getTempSectionBaseSize(sectionMeta);
-    const position = __resolveCanvasImportPlacement(baseSize.width, baseSize.height, options);
+    const position = options.prepareOnly ? { x: 0, y: 0 } : __resolveCanvasImportPlacement(baseSize.width, baseSize.height, options);
     const sectionId = identities.section(sectionMeta);
     const fileNameTitle = String(importFileName || '').replace(/[\r\n]/g, ' ').trim();
     const section = {
@@ -3016,6 +3016,7 @@ async function importHtmlBookmarks(html, importFileName = '', options = {}) {
 
     section.items = identities.items(items, sectionId);
 
+    if (options.prepareOnly) return { ok: true, section, count: totalCount };
     CanvasState.tempSections.push(section);
     renderTempNode(section);
     applyTempSectionAutoSizeIfNeeded(section);
@@ -3594,7 +3595,7 @@ async function importJsonBookmarks(json, importFileName = '', options = {}) {
             tempKind: 'special'
         };
     const baseSize = getTempSectionBaseSize(sectionMeta);
-    const position = __resolveCanvasImportPlacement(baseSize.width, baseSize.height, options);
+    const position = options.prepareOnly ? { x: 0, y: 0 } : __resolveCanvasImportPlacement(baseSize.width, baseSize.height, options);
     const sectionId = identities.section(sectionMeta);
     const fileNameTitle = String(importFileName || '').replace(/[\r\n]/g, ' ').trim();
     const protocolTitle = String(tempProtocolMeta && tempProtocolMeta.title || '').trim();
@@ -3631,6 +3632,7 @@ async function importJsonBookmarks(json, importFileName = '', options = {}) {
         section.description = __normalizeCanvasRichHtml(__coerceDescriptionSourceToHtml(protocolDescriptionMd));
     }
 
+    if (options.prepareOnly) return { ok: true, section, count: totalBookmarkCount };
     CanvasState.tempSections.push(section);
     renderTempNode(section);
     applyTempSectionAutoSizeIfNeeded(section);
@@ -5863,10 +5865,12 @@ async function importParsedCanvasPackageForTransfer(parsed, options = {}) {
             trigger: 'github-pull-snapshot'
         },
         {
+            prepareOnly: options.prepareOnly === true,
             deferRuntimeRender: !!(options && options.deferRuntimeRender === true),
             willReloadAfterImport: !!(options && options.willReloadAfterImport === true)
         }
     );
+    if (options.prepareOnly) return processResult;
     if (processResult && typeof processResult.then === 'function') {
         await processResult;
     }

@@ -62,7 +62,8 @@ function createHarness() {
     'escapeMarkdownLinkTitleText', 'escapeCsvCellText', 'buildSearchMarkdownHeaderLines', 'buildSearchMarkdownGuideLines',
     'isSearchResultFolderCandidate', 'buildSearchTableMarkdown', 'buildSearchTableCsv',
     'buildSearchGridMarkdownList', 'attachSearchMetaToJsonPayloadItem',
-    'buildSearchExportJsonProtocol', 'verifySearchStatistics', 'readCanvasSearchProtocol', 'handleSearchExportAction',
+    'getSearchSelectionRowId', '__hashSearchSelectionKeys', 'buildSearchViewScopeFromContext',
+    'buildSearchExportFilters', 'buildSearchExportJsonProtocol', 'verifySearchStatistics', 'readCanvasSearchProtocol', 'handleSearchExportAction',
   ];
   vm.runInContext(`let isSearchExportActionInProgress = false;\n${names.map(name => extract(searchSource, name)).join('\n')}`, context);
   context.canvasSearchTabulatorInstance = {
@@ -641,6 +642,45 @@ test('CSV retains all original IDs on a merged search row and supports hiding th
     assert.match(domainCsv, /,$/);
     h.context.getSearchExportTableExcludedColsSet = () => new Set(['originalId']);
     assert.doesNotMatch(h.context.buildSearchTableCsv([merged], true, opts), /原始ID|syncId_demo/);
+  } finally { h.close(); }
+});
+
+test('CDP search scope keeps the captured filters and sort order while the live UI changes', async () => {
+  const h = createHarness();
+  try {
+    const c = h.context;
+    c.getSearchResultsPanel = () => ({ classList: { contains: () => true }, dataset: {} });
+    const captured = { state: { onlyPinned: false, tableSorters: [{ column: 'title', dir: 'asc' }] } };
+    h.window.CanvasSearchFilters = {
+      snapshot: () => ({ state: { onlyPinned: true, tableSorters: [{ column: 'title', dir: 'desc' }] } }),
+    };
+    c.collectBookmarkExportTargetContext = async () => ({
+      ...h.protocolContext(), isTableView: true, filter: 'bookmark',
+      exportSnapshot: { limit: 5 }, filterSnapshot: captured,
+    });
+    const rich = await c.readCanvasSearchProtocol({ withViewScope: true });
+    assert.equal(rich.protocol.searchMeta.filters.onlyPinned, false);
+    assert.deepEqual(rich.viewScope.filters, rich.protocol.searchMeta.filters);
+    assert.equal(rich.viewScope.filters.tableSorters[0].dir, 'asc');
+    c.jsonMode = 'native';
+    const native = await c.readCanvasSearchProtocol({ withViewScope: true });
+    assert.equal(native.protocol.searchMeta, undefined);
+    assert.deepEqual(native.viewScope.filters, rich.viewScope.filters);
+    assert.equal(native.viewScope.limit, 5);
+    assert.equal(native.viewScope.objectType, 'bookmark');
+  } finally { h.close(); }
+});
+
+test('CDP selection scope uses the same ID for a raw folder and its table wrapper', () => {
+  const h = createHarness();
+  try {
+    const digest = row => h.context.buildSearchViewScopeFromContext({
+      isSel: true, visualRows: [row], exportSnapshot: {},
+    }).selectionDigest;
+    const folder = id => ({ rawItem: { type: 'folder', id } });
+    assert.notEqual(digest(folder('A')), digest(folder('B')));
+    assert.equal(digest(folder(' A ')), digest({ id: 'A' }));
+    assert.equal(digest({ id: 'A', rawItem: { id: 'B' } }), digest({ id: 'A' }));
   } finally { h.close(); }
 });
 

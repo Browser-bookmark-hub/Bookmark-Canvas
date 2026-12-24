@@ -3,6 +3,8 @@
     'use strict';
     const apiVersion = 1;
     const chunkSize = 256 * 1024;
+    const maxPending = 8;
+    const encoder = new TextEncoder();
     const parameters = new Map([
         ['directory', ['text', 'offset', 'limit']],
         ['full', ['ledgers']],
@@ -12,31 +14,82 @@
         ['trend', ['kind', 'id', 'itemId', 'start', 'end']],
         ['next', ['cursor']]
     ]);
-    let pending = null;
+    const pending = new Map();
 
-    // Keep one immutable result briefly. A cursor cannot continue a different snapshot.
-    function next(cursor) {
-        if (!pending || cursor !== pending.cursor || Date.now() >= pending.expires) {
-            throw new Error('Invalid or expired cursor. Repeat the original query.');
-        }
-        let end = pending.offset + chunkSize;
-        if (/[\uD800-\uDBFF]/.test(pending.text.charAt(end - 1))) end--;
-        const chunk = pending.text.slice(pending.offset, end);
-        pending.offset = end;
-        if (end >= pending.text.length) {
-            clearTimeout(pending.timer);
-            pending = null;
-        } else pending.cursor = crypto.randomUUID();
-        return { apiVersion, chunk, cursor: pending?.cursor ?? null };
+    async function sha256Hex(bytes) {
+        const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+        return Array.from(hash, b => b.toString(16).padStart(2, '0')).join('');
     }
 
-    function deliver(result) {
+    function dropPending(cursor) {
+        const entry = pending.get(cursor);
+        if (!entry) return;
+        clearTimeout(entry.timer);
+        pending.delete(cursor);
+    }
+
+    // Keep immutable chunked results briefly with transfer integrity metadata.
+    // Each cursor can only continue its own snapshot.
+    function next(cursor) {
+        const entry = typeof cursor === 'string' ? pending.get(cursor) : null;
+        if (!entry || Date.now() >= entry.expires) {
+            if (entry) dropPending(cursor);
+            throw new Error('Invalid or expired cursor. Repeat the original query.');
+        }
+        pending.delete(cursor);
+        let end = entry.offset + chunkSize;
+        if (/[\uD800-\uDBFF]/.test(entry.text.charAt(end - 1))) end--;
+        const chunk = entry.text.slice(entry.offset, end);
+        const chunkBytes = encoder.encode(chunk).length;
+        const sequence = entry.sequence++;
+        const byteOffset = entry.byteOffset;
+        entry.offset = end;
+        entry.byteOffset += chunkBytes;
+        let nextCursor = null;
+        if (end >= entry.text.length) {
+            clearTimeout(entry.timer);
+        } else {
+            nextCursor = crypto.randomUUID();
+            entry.cursor = nextCursor;
+            pending.set(nextCursor, entry);
+        }
+        return {
+            apiVersion,
+            transferId: entry.transferId,
+            sequence,
+            offset: byteOffset,
+            chunkBytes,
+            totalBytes: entry.totalBytes,
+            sha256: entry.sha256,
+            chunk,
+            cursor: nextCursor
+        };
+    }
+
+    async function deliver(result) {
         const text = JSON.stringify(result);
         if (text.length <= chunkSize) return result;
-        if (pending) clearTimeout(pending.timer);
-        pending = { text, offset: 0, cursor: crypto.randomUUID(), expires: Date.now() + 60000,
-            timer: setTimeout(() => { pending = null; }, 60000) };
-        return next(pending.cursor);
+        const bytes = encoder.encode(text);
+        const sha256 = await sha256Hex(bytes);
+        const now = Date.now();
+        for (const [key, entry] of pending) {
+            if (now >= entry.expires) dropPending(key);
+        }
+        while (pending.size >= maxPending) {
+            const oldest = pending.keys().next().value;
+            if (!oldest) break;
+            dropPending(oldest);
+        }
+        const cursor = crypto.randomUUID();
+        const entry = {
+            transferId: crypto.randomUUID(),
+            text, offset: 0, byteOffset: 0, sequence: 0,
+            totalBytes: bytes.length, sha256,
+            cursor, expires: now + 60000,
+            timer: setTimeout(() => { dropPending(entry.cursor); }, 60000)
+        };
+        pending.set(cursor, entry);
+        return next(cursor);
     }
 
     function directory() {
@@ -72,7 +125,7 @@
         if (typeof text !== 'string' || !Number.isSafeInteger(offset) || offset < 0 ||
             !Number.isInteger(limit) || limit < 1 || limit > 200) throw new Error('Invalid directory query');
         const needle = text.toLowerCase();
-        const matches = entries.filter(row => row.path.some(part => part.toLowerCase().includes(needle)));
+        const matches = !needle ? entries : entries.filter(row => row.path.some(part => part.toLowerCase().includes(needle)));
         return { items: matches.slice(offset, offset + limit), total: matches.length,
             nextOffset: offset + limit < matches.length ? offset + limit : null };
     }
@@ -138,7 +191,7 @@
                     throw new Error('Specify the overview section kind and ID');
                 }
                 return window.CanvasInfoMetrics.readOverview(kind, id);
-            case 'search': return window.readCanvasSearchProtocol();
+            case 'search': return window.readCanvasSearchProtocol({ withViewScope: true });
             case 'ranking':
             case 'live': return window.CanvasInfoManage.readTracking(view);
             case 'info': return window.readCanvasInfoCard();
@@ -156,21 +209,35 @@
                 throw new Error('Unsupported parameter for ' + op);
             }
             if (op === 'next') return next(request.cursor);
-            if (!__canvasResearchReady || __canvasTempStateBcsLoadInProgress) throw new Error('Open the canvas and wait for loading');
+            const isFullCanvasPage = (typeof location === 'undefined'
+                || (location.protocol === 'chrome-extension:' && location.pathname === '/history_html/history.html'))
+                && (typeof window.top === 'undefined' || window.top === window)
+                && (typeof __getCanvasViewPartitionKey !== 'function' || __getCanvasViewPartitionKey() === 'page');
+            const realtimeSyncing = typeof __canvasTempStateRealtimeSyncApplying !== 'undefined' && __canvasTempStateRealtimeSyncApplying;
+            if (!isFullCanvasPage || !__canvasResearchReady || __canvasTempStateBcsLoadInProgress || realtimeSyncing) {
+                throw new Error('Open the full canvas and wait for loading');
+            }
             const agent = window.navigator?.userAgent || '';
             const result = { apiVersion, extensionVersion: chrome.runtime.getManifest().version,
                 extensionId: chrome.runtime.id, request: { ...request },
                 browserFamily: agent.includes('Edg/') ? 'Edge' : agent.includes('Chrome/') ? 'Chrome' : 'Chromium',
                 capturedAt: new Date().toISOString(), op };
-            if (op === 'full') return deliver({ ...result, data: await read(null, request) });
-            if (op === 'view') return deliver({ ...result, data: await readView(request) });
+            if (op === 'full') return await deliver({ ...result, data: await read(null, request) });
+            if (op === 'view') {
+                const rawView = await readView(request);
+                const hasWrappedScope = request.view === 'search' && rawView && typeof rawView === 'object'
+                    && 'protocol' in rawView && 'viewScope' in rawView;
+                const viewData = hasWrappedScope ? rawView.protocol : rawView;
+                const viewScope = hasWrappedScope ? rawView.viewScope : undefined;
+                return await deliver({ ...result, ...(viewScope ? { viewScope } : {}), data: viewData });
+            }
             const entries = directory();
-            if (op === 'directory') return deliver({ ...result, data: list(entries, request) });
+            if (op === 'directory') return await deliver({ ...result, data: list(entries, request) });
             const target = entries.find(row => row.kind === kind && row.id === id);
             if (!target) throw new Error('Unknown kind or ID. Check the current directory.');
             const selected = member(target);
             const data = op === 'trend' ? await trend(selected, request) : await read(selected, request);
-            return deliver({ ...result, target, data });
+            return await deliver({ ...result, target, data });
         } catch (error) {
             return { apiVersion, error: error.message || 'Canvas read failed' };
         }

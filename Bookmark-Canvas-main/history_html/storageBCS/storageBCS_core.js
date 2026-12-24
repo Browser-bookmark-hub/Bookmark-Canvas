@@ -5891,7 +5891,25 @@ function calculateUnifiedCanvasImportPlacement(targetWidth, targetHeight, option
         });
     } catch (_) { }
 
-    // 2.5 连线走廊（避免新卡片组直接横跨在相连两节点中间）
+    // 2.5 连线走廊（从对象边界起算，避免组对外连线误穿组内空地）
+    const resolveEdgeEndpoint = (node, other, side) => {
+        const cx = node.x + node.w / 2;
+        const cy = node.y + node.h / 2;
+        if (side === 'left') return { x: node.x, y: cy, nx: -1, ny: 0 };
+        if (side === 'right') return { x: node.x + node.w, y: cy, nx: 1, ny: 0 };
+        if (side === 'top') return { x: cx, y: node.y, nx: 0, ny: -1 };
+        if (side === 'bottom') return { x: cx, y: node.y + node.h, nx: 0, ny: 1 };
+        const dx = (other.x + other.w / 2) - cx;
+        const dy = (other.y + other.h / 2) - cy;
+        if (dx === 0 && dy === 0) return { x: cx, y: cy, nx: 0, ny: 0 };
+        const halfW = node.w / 2;
+        const halfH = node.h / 2;
+        const tx = dx !== 0 ? halfW / Math.abs(dx) : Infinity;
+        const ty = dy !== 0 ? halfH / Math.abs(dy) : Infinity;
+        const t = Math.min(tx, ty);
+        const len = Math.hypot(dx, dy) || 1;
+        return { x: cx + dx * t, y: cy + dy * t, nx: dx / len, ny: dy / len };
+    };
     const edgeSegments = [];
     try {
         (Array.isArray(CanvasState.edges) ? CanvasState.edges : []).forEach(edge => {
@@ -5899,17 +5917,26 @@ function calculateUnifiedCanvasImportPlacement(targetWidth, targetHeight, option
             const from = obstacleMap.get(edge.fromNode);
             const to = obstacleMap.get(edge.toNode);
             if (from && to) {
+                const start = resolveEdgeEndpoint(from, to, edge.fromSide);
+                const end = resolveEdgeEndpoint(to, from, edge.toSide);
                 edgeSegments.push({
-                    x1: from.x + from.w / 2,
-                    y1: from.y + from.h / 2,
-                    x2: to.x + to.w / 2,
-                    y2: to.y + to.h / 2
+                    x1: start.x,
+                    y1: start.y,
+                    nx1: start.nx,
+                    ny1: start.ny,
+                    x2: end.x,
+                    y2: end.y,
+                    nx2: end.nx,
+                    ny2: end.ny,
+                    fromNode: from.id,
+                    toNode: to.id
                 });
             }
         });
     } catch (_) { }
 
     const pad = Math.max(20, Math.round(24 / zoom));
+    const worldPad = 24;
     const rectOverlaps = (ax, ay, aw, ah, bx, by, bw, bh, m = pad) => {
         if (![ax, ay, aw, ah, bx, by, bw, bh].every(v => typeof v === 'number' && Number.isFinite(v))) return false;
         return !(
@@ -5951,18 +5978,57 @@ function calculateUnifiedCanvasImportPlacement(targetWidth, targetHeight, option
         return u1 <= u2;
     };
 
-    const isBoxFree = (x, y, w, h, m = pad, checkEdges = true) => {
+    const isBoxFree = (x, y, w, h, m = pad, checkEdges = true, edgeOptions = null) => {
         for (let i = 0; i < obstacles.length; i++) {
             const obs = obstacles[i];
             if (rectOverlaps(x, y, w, h, obs.x, obs.y, obs.w, obs.h, m)) return false;
         }
         if (checkEdges) {
+            const boundaryExclude = edgeOptions && edgeOptions.excludeBoundaryNodeIds instanceof Set
+                ? edgeOptions.excludeBoundaryNodeIds
+                : null;
             for (let i = 0; i < edgeSegments.length; i++) {
                 const seg = edgeSegments[i];
-                if (lineIntersectsRect(seg.x1, seg.y1, seg.x2, seg.y2, x, y, w, h, m)) return false;
+                let { x1, y1, x2, y2 } = seg;
+                if (boundaryExclude) {
+                    // When placing inside a group, an external edge attached to the group's
+                    // outer rim should not intrude into the group's interior through padding.
+                    const push = m + 1;
+                    const dx = x2 - x1;
+                    const dy = y2 - y1;
+                    const segLen = Math.hypot(dx, dy);
+                    if (boundaryExclude.has(seg.fromNode) && segLen > 0) {
+                        const dot = dx * (seg.nx1 || 0) + dy * (seg.ny1 || 0);
+                        if (dot >= 0) {
+                            if (segLen <= push) continue;
+                            const step = push / segLen;
+                            x1 += dx * step;
+                            y1 += dy * step;
+                        }
+                    }
+                    const rdx = x2 - x1;
+                    const rdy = y2 - y1;
+                    const rLen = Math.hypot(rdx, rdy);
+                    if (boundaryExclude.has(seg.toNode) && rLen > 0) {
+                        const dot = (-rdx) * (seg.nx2 || 0) + (-rdy) * (seg.ny2 || 0);
+                        if (dot >= 0) {
+                            if (rLen <= push) continue;
+                            const step = push / rLen;
+                            x2 -= rdx * step;
+                            y2 -= rdy * step;
+                        }
+                    }
+                }
+                if (lineIntersectsRect(x1, y1, x2, y2, x, y, w, h, m)) return false;
             }
         }
         return true;
+    };
+
+    // CDP previews use the same live obstacle set, without the manual overlap fallback.
+    if (options.inspectSpace) return {
+        viewport: { x: viewportLeft, y: viewportTop, w: viewportW, h: viewportH },
+        zoom, pad, worldPad, obstacles, obstacleMap, isBoxFree
     };
 
     // 显式指定坐标处理
@@ -6173,7 +6239,7 @@ async function __processImportedPackage(tempState, storage, primaryState, import
     const deferRuntimeRender = normalizedImportOptions.deferRuntimeRender === true
         || normalizedImportOptions.willReloadAfterImport === true;
     try {
-        if (__isCanonicalImportShadowAuditEnabled()) {
+        if (!normalizedImportOptions.prepareOnly && __isCanonicalImportShadowAuditEnabled()) {
             __runCanonicalImportShadowAudit('manual-import', tempState, storage, primaryState, {
                 source: (typeof normalizedImportMeta.source === 'string' && normalizedImportMeta.source.trim())
                     ? normalizedImportMeta.source.trim()
@@ -6191,7 +6257,7 @@ async function __processImportedPackage(tempState, storage, primaryState, import
     // 1. Conflict Resolution & ID Remapping
     // We must remap ALL IDs in the imported state to prevent collision with existing nodes.
     // Also converts the imported "permanent-section" into a "Snapshot Temp Section".
-    const { remappedNodes, remappedEdges } = __remapImportedData(tempState, storage, primaryState);
+    const { remappedNodes, remappedEdges, idMap } = __remapImportedData(tempState, storage, primaryState);
     // 2. Calculate Bounding Box of the imported batch
     const bounds = __calculateNodesBoundingBox(remappedNodes);
     const requestedCanvasPosition = (() => {
@@ -6275,7 +6341,7 @@ async function __processImportedPackage(tempState, storage, primaryState, import
         : bounds.height + (PADDING * 2);
 
     // 3. 计算物理落点（调用全局统一的智能寻位避让引擎：首选当前视野正中心，避让时正右方排布）
-    const bestPlacement = calculateUnifiedCanvasImportPlacement(containerWidth, containerHeight, {
+    const bestPlacement = normalizedImportOptions.prepareOnly ? { x: 0, y: 0 } : calculateUnifiedCanvasImportPlacement(containerWidth, containerHeight, {
         canvasPosition: requestedCanvasPosition
     });
     const containerX = (bestPlacement && Number.isFinite(bestPlacement.x)) ? bestPlacement.x : 0;
@@ -6311,7 +6377,16 @@ async function __processImportedPackage(tempState, storage, primaryState, import
     remappedNodes.mdNodes.forEach(n => { n.x += offsetX; n.y += offsetY; });
     // 临时导入沙箱模式已下线：导入内容一律作为正式内容处理并持久化。
 
-    ;
+    if (normalizedImportOptions.prepareOnly) {
+        // Keep edge IDs out of the node lookup during endpoint remapping.
+        if ((tempState.edges || []).length !== remappedEdges.length) throw new Error('Missing edge endpoints');
+        remappedEdges.forEach((edge, i) => idMap.set(tempState.edges[i].id, edge.id));
+        return {
+            primary: containerNode, sections: remappedNodes.tempSections,
+            nodes: useExplicitContainerGroup ? remappedNodes.mdNodes : [containerNode, ...remappedNodes.mdNodes],
+            edges: remappedEdges, idMap: Object.fromEntries(idMap)
+        };
+    }
 
     // 6. Merge into CanvasState
     CanvasState.tempSections.push(...remappedNodes.tempSections);
@@ -6803,7 +6878,7 @@ function __remapImportedData(tempState, fullStorage, primaryState = {}) {
         console.warn('[Canvas] Import: No edges found in tempState');
     }
 
-    return { remappedNodes: { tempSections: newTempSections, mdNodes: newMdNodes }, remappedEdges: newEdges, remappedScrolls: {} };
+    return { remappedNodes: { tempSections: newTempSections, mdNodes: newMdNodes }, remappedEdges: newEdges, remappedScrolls: {}, idMap };
 }
 
 function __calculateNodesBoundingBox(nodesPayload) {

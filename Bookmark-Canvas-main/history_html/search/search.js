@@ -5211,6 +5211,10 @@ function toggleCanvasSearchSelectionMode(force) {
     }
 }
 
+function getSearchSelectionRowId(row) {
+    return String(row?.id || row?.rawItem?.id || '').trim();
+}
+
 function selectAllCanvasSearchResults() {
     const isZh = (typeof currentLang !== 'undefined' ? currentLang : 'zh_CN') === 'zh_CN';
     const isTableView = typeof isSearchPanelTableView === 'function' && isSearchPanelTableView() && typeof isCanvasSearchTabulatorReady === 'function' && isCanvasSearchTabulatorReady();
@@ -5225,7 +5229,7 @@ function selectAllCanvasSearchResults() {
             : [];
         rows.forEach((r) => {
             if (!r || r.domainChild || r.isChild) return;
-            const id = String(r.id || (r.rawItem && r.rawItem.id) || '').trim();
+            const id = getSearchSelectionRowId(r);
             if (!id) return;
             canvasSearchSelectedItemsMap.set(id, r);
             countAdded += 1;
@@ -5661,7 +5665,7 @@ function getOrderedSelectionRawEntries(isTableView) {
             : [];
         let hasAllSelectedInCurrent = false;
         if (currentActiveRows.length > 0 && canvasSearchSelectedItemsMap.size > 0) {
-            const loadedIdSet = new Set(currentActiveRows.map(r => String((r && (r.id || (r.rawItem && r.rawItem.id))) || '').trim()).filter(Boolean));
+            const loadedIdSet = new Set(currentActiveRows.map(getSearchSelectionRowId).filter(Boolean));
             hasAllSelectedInCurrent = Array.from(canvasSearchSelectedItemsMap.keys()).every(k => loadedIdSet.has(String(k).trim()));
         }
         if (!hasAllSelectedInCurrent && typeof ensureAllCanvasSearchTabulatorDataLoaded === 'function') {
@@ -5671,7 +5675,7 @@ function getOrderedSelectionRawEntries(isTableView) {
             ? (canvasSearchTabulatorInstance.getData('active') || [])
             : [];
         for (const r of activeRows) {
-            const rId = String((r && (r.id || (r.rawItem && r.rawItem.id))) || '').trim();
+            const rId = getSearchSelectionRowId(r);
             if (rId && canvasSearchSelectedItemsMap.has(rId)) {
                 selectedOrdered.push(r);
                 seenKeys.add(rId);
@@ -5682,7 +5686,7 @@ function getOrderedSelectionRawEntries(isTableView) {
             ? searchUiState.resultAll
             : ((typeof searchUiState !== 'undefined' && searchUiState && Array.isArray(searchUiState.results)) ? searchUiState.results : []);
         for (const r of gridPool) {
-            const rId = String((r && (r.id || (r.rawItem && r.rawItem.id))) || '').trim();
+            const rId = getSearchSelectionRowId(r);
             if (rId && canvasSearchSelectedItemsMap.has(rId)) {
                 selectedOrdered.push(r);
                 seenKeys.add(rId);
@@ -6976,11 +6980,22 @@ function attachSearchMetaToJsonPayloadItem(payload, metaEntry, includeSearchMeta
     }
 }
 
-async function buildSearchExportJsonProtocol(context) {
+function buildSearchExportFilters(snapshot, isTableView) {
+    const state = snapshot?.state;
+    if (!state) return null;
+    const keys = ['onlyPinned', 'created', 'visited', 'counted', 'wakes', 'activeTime', 'contentOldest', 'contentNewest', 'sort', 'dir'];
+    const filters = Object.fromEntries(keys.map(key => [key, state[key]]));
+    if (isTableView && state.tableSorters?.length) {
+        filters.tableSorters = state.tableSorters.map(({ column, dir }) => ({ column, dir }));
+    }
+    return filters;
+}
+
+async function buildSearchExportJsonProtocol(context, jsonMode = getSearchExportJsonMode()) {
     const { isZh, tempItems, metaSourceMap, title } = context;
     const filterSnapshot = context.filterSnapshot || window.CanvasSearchFilters?.snapshot();
     const exportSnapshot = context.exportSnapshot || getSearchExportSnapshot();
-    const includeSearchMeta = getSearchExportJsonMode() === 'rich';
+    const includeSearchMeta = jsonMode === 'rich';
     const jsonFieldsSet = includeSearchMeta ? getSearchExportJsonFieldsSet() : new Set();
     const resolveMetaSource = (item) => (metaSourceMap && item && metaSourceMap.get(item)) || item;
 
@@ -7214,12 +7229,7 @@ async function buildSearchExportJsonProtocol(context) {
         for (const [field, range] of [['visitCount', 'visitCountRange'], ['wakeCount', 'wakeCountRange'], ['activeTime', 'activeTimeRange']]) {
             if (jsonFieldsSet.has(field)) ranges[range] = exportSnapshot[range] || null;
         }
-        const filterKeys = ['onlyPinned', 'created', 'visited', 'counted', 'wakes', 'activeTime', 'contentOldest', 'contentNewest', 'sort', 'dir'];
-        const state = filterSnapshot?.state;
-        const filters = state && Object.fromEntries(filterKeys.map(key => [key, state[key]]));
-        if (context.isTableView && state?.tableSorters?.length) {
-            filters.tableSorters = state.tableSorters.map(({ column, dir }) => ({ column, dir }));
-        }
+        const filters = buildSearchExportFilters(filterSnapshot, context.isTableView);
         const searchMeta = {
             query: context.query || '',
             ...(exportSnapshot.scope ? { scope: exportSnapshot.scope } : {}),
@@ -7492,17 +7502,57 @@ async function locateNewlyCreatedMdNode(nodeId) {
 
 let isSearchExportActionInProgress = false;
 
-async function readCanvasSearchProtocol() {
+function __hashSearchSelectionKeys(rows) {
+    // Lightweight non-cryptographic fingerprint distinguishing distinct selected subsets
+    // without echoing bookmark titles or URLs into viewScope metadata.
+    let hash = 0x811c9dc5;
+    for (const row of Array.isArray(rows) ? rows : []) {
+        const key = getSearchSelectionRowId(row) || String(row?.targetItem?.id || row?.url || '');
+        for (let i = 0; i < key.length; i++) {
+            hash ^= key.charCodeAt(i);
+            hash = Math.imul(hash, 0x01000193);
+        }
+        hash ^= 0x1f;
+        hash = Math.imul(hash, 0x01000193);
+    }
+    return (hash >>> 0).toString(16).padStart(8, '0');
+}
+
+function buildSearchViewScopeFromContext(context, mode = getSearchExportJsonMode()) {
+    const { exportSnapshot, filterSnapshot } = context;
+    const filters = buildSearchExportFilters(filterSnapshot, context.isTableView);
+    const selection = context?.isSel ? 'selected' : exportSnapshot.limit ? 'top' : 'all';
+    return {
+        view: 'search',
+        mode,
+        query: String(context?.query || '').trim(),
+        scope: exportSnapshot.scope || null,
+        display: context?.isTableView ? 'table' : 'grid',
+        selection,
+        ...(selection === 'selected' ? {
+            selectedCount: Array.isArray(context?.visualRows) ? context.visualRows.length : 0,
+            selectionDigest: __hashSearchSelectionKeys(context?.visualRows)
+        } : {}),
+        ...(selection === 'top' && exportSnapshot.limit ? { limit: exportSnapshot.limit } : {}),
+        objectType: context?.filter || 'all',
+        ...(filters ? { filters } : {})
+    };
+}
+
+async function readCanvasSearchProtocol(options = {}) {
     const visible = () => getSearchResultsPanel()?.classList.contains('visible')
         && getSearchResultsPanel().dataset.panelType !== 'canvas-suggestions';
     if (!visible() || isSearchExportActionInProgress) throw new Error('Open the search results first');
     const context = await collectBookmarkExportTargetContext(null, { needTempItems: true, preserveIds: true, readOnly: true });
     if (!context?.visualRows.length || !context.tempItems.length) throw new Error('No search results available');
-    const protocol = await buildSearchExportJsonProtocol(context);
+    // Keep source identity tied to the captured rows while the async export runs.
+    const mode = getSearchExportJsonMode();
+    const viewScope = options?.withViewScope ? buildSearchViewScopeFromContext(context, mode) : null;
+    const protocol = await buildSearchExportJsonProtocol(context, mode);
     if (!visible() || searchUiState._awaitingHistoryStatsRender ||
         String(searchUiState.query || '').trim() !== context.query) throw new Error('Search changed');
-    if (getSearchExportJsonMode() === 'rich') await verifySearchStatistics(context, true);
-    return protocol;
+    if (mode === 'rich') await verifySearchStatistics(context, true);
+    return viewScope ? { protocol, viewScope } : protocol;
 }
 window.readCanvasSearchProtocol = readCanvasSearchProtocol;
 

@@ -1380,7 +1380,7 @@ test('unwrapping and exporting temporary and permanent folders prunes excluded c
       'isSearchResultFolderCandidate', 'getBookmarkItemContentKey', 'getBookmarkItemTagNoteVariantKey',
       'unwrapSearchItemsForTempPayload', 'buildPermanentNodeMap', 'buildSearchBookmarkPayload',
       'buildPayloadFromPermanentNode', 'attachSearchMetaToJsonPayloadItem',
-      'buildSearchExportJsonProtocol', 'createTempSectionFromSearchResults',
+      'buildSearchExportFilters', 'buildSearchExportJsonProtocol', 'createTempSectionFromSearchResults',
     ]);
     vm.runInContext('function buildSearchExportJsonProtocolResult(c){return buildSearchExportJsonProtocol(c);}', h.context);
 

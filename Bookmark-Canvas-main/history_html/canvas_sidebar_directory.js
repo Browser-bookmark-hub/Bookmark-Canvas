@@ -3225,38 +3225,57 @@
     return directoryNodeDataMap;
   }
 
-  function findDirectoryNodeByTarget(kind, id) {
+  function findDirectoryNodeInMap(map, kind, id) {
     const rawKind = normalizeText(kind);
     const rawId = normalizeText(id);
-    const map = getDirectoryNodeDataMap();
     if (!map || !map.size) return null;
 
-    for (const [key, node] of map.entries()) {
+    let best = null;
+    for (const [, node] of map.entries()) {
       const tgt = node && node.target;
       if (!tgt || node.placeholder) continue;
       const tKind = normalizeText(tgt.kind);
+      let matched = false;
       if (rawKind === 'permanent-main' && tKind === 'permanent-main') {
-        return node;
-      }
-      if (rawKind === 'permanent-copy' && tKind === 'permanent-copy' && normalizeText(tgt.copyId) === rawId) {
-        return node;
-      }
-      if (rawKind === 'temp-section' && tKind === 'temp-section' && normalizeText(tgt.sectionId) === rawId) {
-        return node;
-      }
-      if (rawKind === 'card-group') {
+        matched = true;
+      } else if (rawKind === 'permanent-copy' && tKind === 'permanent-copy' && normalizeText(tgt.copyId) === rawId) {
+        matched = true;
+      } else if (rawKind === 'temp-section' && tKind === 'temp-section' && normalizeText(tgt.sectionId) === rawId) {
+        matched = true;
+      } else if (rawKind === 'card-group') {
         if (tKind === 'md-node' && (normalizeText(tgt.subtype) === 'card-group' || node.variant === 'card-group-item') && normalizeText(tgt.nodeId) === rawId) {
-          return node;
+          matched = true;
         }
+      } else if (rawKind === 'md-node' && tKind === 'md-node' && normalizeText(tgt.subtype) !== 'card-group' && normalizeText(tgt.nodeId) === rawId) {
+        matched = true;
+      } else if (rawKind === 'edge' && tKind === 'edge' && normalizeText(tgt.edgeId) === rawId) {
+        matched = true;
       }
-      if (rawKind === 'md-node' && tKind === 'md-node' && normalizeText(tgt.subtype) !== 'card-group' && normalizeText(tgt.nodeId) === rawId) {
-        return node;
-      }
-      if (rawKind === 'edge' && tKind === 'edge' && normalizeText(tgt.edgeId) === rawId) {
-        return node;
+      if (!matched) continue;
+      if (!best || String(node.key || '').length > String(best.key || '').length) {
+        best = node;
       }
     }
-    return null;
+    return best;
+  }
+
+  function findDirectoryNodeByTarget(kind, id, options = {}) {
+    if (options && options.live === true) {
+      return findDirectoryNodeInMap(buildCurrentDirectoryNodeDataMap(), kind, id);
+    }
+    const cached = findDirectoryNodeInMap(getDirectoryNodeDataMap(), kind, id);
+    if (cached) return cached;
+    return findDirectoryNodeInMap(buildCurrentDirectoryNodeDataMap(), kind, id);
+  }
+
+  function pinEntityExact(kind, id) {
+    const node = findDirectoryNodeInMap(buildCurrentDirectoryNodeDataMap(), kind, id);
+    if (!node || !node.key) return { ok: false, key: null, pinned: false };
+    if (!isNodeKeyPinned(node.key)) {
+      togglePinnedNodeKey(node.key);
+    }
+    const pinned = isNodeKeyPinned(node.key);
+    return { ok: pinned, key: node.key, pinned };
   }
 
   function isEntityPinned(kind, id) {
@@ -5277,6 +5296,7 @@
     container.__directoryNodeDataMap__ = root.__directoryNodeDataMap__;
     const storedStates = getFolderOpenStates();
 
+    global.BookmarkCanvasImport?.renderTemporaryPins(container);
     const pinnedSection = buildPinnedSection(root.__directoryNodeDataMap__, openFolderKeys);
     if (pinnedSection) {
       container.appendChild(pinnedSection);
@@ -7330,25 +7350,44 @@
     return true;
   }
 
+  function showAnchorPanel({ immediate = false } = {}) {
+    const panelHist = document.getElementById('canvasHistoryPanel');
+    const tabHist = document.getElementById('sidebarTabAnchor');
+    const tabDir = document.getElementById('sidebarTabDirectory');
+    const panelDir = document.getElementById('canvasDirectoryTree');
+    if (!panelHist || !tabHist || !tabDir || !panelDir) return null;
+    tabDir.classList.remove('active');
+    tabHist.classList.add('active');
+    panelDir.style.display = 'none';
+    panelHist.style.display = '';
+    panelHist.closest('.nav-tabs')?.classList.add('history-tab-active');
+    if (immediate) {
+      // A background tab may not get an animation frame before the import receipt is sent.
+      if (renderHistoryPanelTimer !== null) cancelAnimationFrame(renderHistoryPanelTimer);
+      renderHistoryPanelTimer = null;
+      renderHistoryPanelActual();
+    } else {
+      renderHistoryPanel();
+    }
+    return panelHist;
+  }
+
+  function revealTempAnchorSlot(index) {
+    if (!Number.isInteger(index) || !loadTempAnchorSlots()[index]) return false;
+    isTempWorkspaceMode = true;
+    rememberedTempSlotIndex = index;
+    highlightTempSlotIndex = index;
+    tempAnchorVisibleLimit = Math.max(tempAnchorVisibleLimit, index + 1);
+    const panel = showAnchorPanel({ immediate: true });
+    return !!panel?.querySelector(`.sidebar-anchor-container.in-temp-mode .anchor-slot-row.active-slot[data-index="${index}"]`);
+  }
+
   function toggleTempWorkspaceMode() {
     isTempWorkspaceMode = !isTempWorkspaceMode;
     const isEn = isEnglish();
     const tempToggleKeyDisplay = formatCustomAnchorKeyDisplay(getCustomAnchorShortcuts().anchorTempWorkspace);
 
-    const panelHist = document.getElementById('canvasHistoryPanel');
-    const tabHist = document.getElementById('sidebarTabAnchor');
-    const tabDir = document.getElementById('sidebarTabDirectory');
-    const panelDir = document.getElementById('canvasDirectoryTree');
-    if (panelHist && panelHist.style.display === 'none' && tabHist && tabDir && panelDir) {
-      tabDir.classList.remove('active');
-      tabHist.classList.add('active');
-      panelDir.style.display = 'none';
-      panelHist.style.display = '';
-      const navTabs = panelHist.closest('.nav-tabs');
-      if (navTabs) navTabs.classList.add('history-tab-active');
-    }
-
-    renderHistoryPanel();
+    showAnchorPanel();
 
     const toastMsg = isTempWorkspaceMode
       ? (isEn ? `Entered Temporary Workspace (${tempToggleKeyDisplay})` : `已进入临时锚点工作区 (${tempToggleKeyDisplay})`)
@@ -9610,24 +9649,14 @@
     });
     
     tabHist.addEventListener('click', () => {
-      tabHist.classList.add('active');
-      tabDir.classList.remove('active');
-      panelDir.style.display = 'none';
-      panelHist.style.display = '';
-      if (navTabs) navTabs.classList.add('history-tab-active');
+      showAnchorPanel();
       localStorage.setItem('canvasSidebarActiveTab', 'anchor');
-      renderHistoryPanel();
     });
     
     const savedTab = localStorage.getItem('canvasSidebarActiveTab') || 'directory';
     const isAnchor = (savedTab === 'anchor' || savedTab === 'history');
     if (isAnchor) {
-      tabHist.classList.add('active');
-      tabDir.classList.remove('active');
-      panelDir.style.display = 'none';
-      panelHist.style.display = '';
-      if (navTabs) navTabs.classList.add('history-tab-active');
-      renderHistoryPanel();
+      showAnchorPanel();
     } else {
       tabDir.classList.add('active');
       tabHist.classList.remove('active');
@@ -9823,6 +9852,7 @@
     isEntityPinned,
     getPinnedEntitySnapshot,
     toggleEntityPin,
+    pinEntityExact,
     findDirectoryNodeByTarget,
     resolveAreaSearchScope,
     buildAnchorViewportSearchScope,
@@ -9837,6 +9867,9 @@
     isTempWorkspaceMode: () => isTempWorkspaceMode,
     addManualAnchorFromCurrentViewport,
     addTempAnchorFromCurrentViewport,
+    revealTempAnchorSlot,
+    computeAnchorVisibleRange,
+    findExistingAnchorInSlots,
     getManualAnchorSlots: () => loadAnchorSlots(),
     getTempAnchorSlots: () => loadTempAnchorSlots(),
     isTempAnchorEnabled: () => isTempAnchorEnabled,

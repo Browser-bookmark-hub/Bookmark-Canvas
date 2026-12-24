@@ -1453,8 +1453,9 @@ test('canvas arrow defaults and explicit ends survive package import and re-expo
 
 test('Canvas research only reads exact cards and scoped ledgers, with no flush, persistence or download', async () => {
   const h = harness();
-  const { c, state } = h;
+  const { c, state, dom } = h;
   try {
+    dom.reconfigure({ url: 'chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/history_html/history.html' });
     const writes = [];
     const section = { id: 'alpha', label: 'A', title: 'Shared title', descriptionMd: 'Sample', items: [
       { id: 'one', title: 'First', url: 'https://example.test/a' },
@@ -1464,6 +1465,7 @@ test('Canvas research only reads exact cards and scoped ledgers, with no flush, 
       { id: 'three', title: 'Other', url: 'https://other.test/' }
     ] }];
     const before = plain(state);
+    Object.defineProperty(c, 'crypto', { value: require('node:crypto').webcrypto, configurable: true });
     Object.assign(c, {
       chrome: { runtime: { getManifest: () => ({ version: 'test' }) } },
       getTempSectionLabel: x => x.label, getBlankNodeDefaultSize: () => ({ width: 100, height: 100 }),
@@ -1532,9 +1534,18 @@ test('Canvas research only reads exact cards and scoped ledgers, with no flush, 
     section.descriptionMd = '文🙂'.repeat(100000);
     const first = await query(target);
     assert.ok(first.cursor);
+    assert.ok(first.transferId);
+    assert.equal(first.sequence, 0);
+    assert.equal(first.offset, 0);
+    assert.match(first.sha256, /^[a-f0-9]{64}$/);
     section.descriptionMd = 'edited after capture';
     const last = await query({ op: 'next', cursor: first.cursor });
     assert.equal(last.cursor, null);
+    assert.equal(last.transferId, first.transferId);
+    assert.equal(last.sequence, 1);
+    assert.equal(last.offset, first.chunkBytes);
+    assert.equal(last.offset + last.chunkBytes, first.totalBytes);
+    assert.equal(last.sha256, first.sha256);
     const captured = JSON.parse(first.chunk + last.chunk);
     assert.equal(JSON.parse(captured.data.files[0].text).descriptionMd, '文🙂'.repeat(100000));
     assert.match((await query({ op: 'next', cursor: first.cursor })).error, /cursor/);
