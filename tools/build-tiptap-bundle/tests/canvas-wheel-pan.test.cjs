@@ -789,12 +789,14 @@ test('Settings modal pan rate UI applies on input, clamps to 10%..300%, and flus
   ctx.api.openCanvasOtherSettingsModal();
   const modal = document.getElementById('canvasOtherSettingsModal');
   assert.equal(modal.querySelector('h3').textContent, '视野设置');
-  assert.match(modal.querySelector('.other-trackpad-pan-label').textContent, /触控板（建议双指间隔滑动）/);
+  assert.equal(modal.querySelector('.other-trackpad-pan-label > span').textContent.trim(), '触控板');
+  assert.doesNotMatch(modal.querySelector('.other-trackpad-pan-label').textContent, /建议双指间隔滑动/);
   const help = modal.querySelector('#otherTrackpadPanHelpBtn');
   help.click();
   assert.equal(help.getAttribute('aria-expanded'), 'true');
   assert.equal(modal.querySelector('#otherTrackpadPanHelpPopover input'), null);
-  assert.match(modal.querySelector('#otherTrackpadPanHelpPopover').textContent, /抬起双指后再换向滑动/);
+  assert.match(modal.querySelector('#otherTrackpadPanHelpPopover').textContent, /双指滑动可自由平移画布/);
+  assert.match(modal.querySelector('#otherTrackpadPanHelpPopover').textContent, /Mac.*重启电脑、排查后台手势\/滚轮工具或更新浏览器/);
   help.click();
   const vertInput = modal.querySelector('#otherWheelVerticalPanRate');
   const horizInput = modal.querySelector('#otherWheelHorizontalPanRate');

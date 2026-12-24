@@ -69,7 +69,7 @@
 
 - **Pinch:** zoom the canvas.
 - **`Ctrl` + two-finger scroll:** zoom, including in the Side Panel.
-- **Two-finger scroll:** pan the canvas.
+- **Two-finger scroll:** pan the canvas (on Mac, if it feels choppy after long uptime, try restarting your Mac, checking background gesture/scroll tools, or updating the browser).
 
 ### Left-Click Selection
 

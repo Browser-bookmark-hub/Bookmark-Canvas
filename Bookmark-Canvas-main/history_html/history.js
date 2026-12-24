@@ -2741,8 +2741,8 @@ const i18n = {
         'en': 'Zoom canvas'
     },
     canvasHelpTouchpadPinchTooltip: {
-        'zh_CN': '受 Web 平台输入机制限制，双指一直贴住触控板长时间连续缩放时，画面可能出现掉帧卡顿（这是平台限制下我们的一个妥协）。\n推荐「一下一下」地间断捏合（每次捏合后手指自然抬起），间断操作反而更顺滑舒服。\n若系统手势或设备设置与缩放冲突，也可改用「<u>按键 + 双指滑动</u>」缩放。',
-        'en': 'Due to web platform input limits, keeping two fingers on the trackpad and zooming continuously for a long time may drop frames (a compromise we have to accept on this platform).\nTip: pinch in short, separate strokes (lift your fingers between pinches) — intermittent gestures feel much smoother.\nIf system gestures or device settings conflict, use "<u>Modifier + Swipe</u>" to zoom instead.'
+        'zh_CN': '若系统手势或设备设置与捏合冲突，可改用「<u>按键 + 双指滑动</u>」缩放（Mac 长时间未关机若出现断续，建议重启电脑、排查后台手势/滚轮工具或更新浏览器）。',
+        'en': 'If system gestures or device settings conflict with pinching, use "<u>Modifier + Swipe</u>" to zoom instead (on Mac, if it feels choppy after long uptime, try restarting your Mac, checking background gesture/scroll tools, or updating the browser).'
     },
     canvasHelpTouchpadModifierSwipe: {
         'zh_CN': '双指滑动',
@@ -2761,8 +2761,8 @@ const i18n = {
         'en': 'Pan canvas'
     },
     canvasHelpTouchpadScrollTooltip: {
-        'zh_CN': '受 Web 平台输入机制限制，双指贴住触控板连续变向（如画圈）时，部分输入可能被拦截，导致画面停住。\n建议抬起双指后再换向滑动，或用「<u>空格 / Ctrl + 左键拖动</u>」平移画布。',
-        'en': 'Web input limits can cause some movements to be ignored when you change direction repeatedly without lifting your fingers (for example, when drawing circles). Panning may stop.\nLift both fingers before swiping in a new direction, or <u>hold Space or Ctrl and drag with the left mouse button</u> to pan.'
+        'zh_CN': '双指滑动可自由平移画布（Mac 长时间未关机若出现断续，建议重启电脑、排查后台手势/滚轮工具或更新浏览器）。\n也可使用「<u>空格 / Ctrl + 左键拖动</u>」平移画布。',
+        'en': 'Swipe with two fingers to pan the canvas freely (on Mac, if it feels choppy after long uptime, try restarting your Mac, checking background gesture/scroll tools, or updating the browser).\nYou can also <u>hold Space or Ctrl and drag with the left mouse button</u> to pan.'
     },
     canvasShortcutSettingsText: {
         'zh_CN': '快捷键',

@@ -4326,7 +4326,7 @@ _Tip: This card can be freely edited or deleted_
 - **\`双指捏合\`**：缩放画布
 - **\`Ctrl + 双指滑动\`**：缩放（兼容侧边栏）
 - **\`双指滑动\`**：拖动画布
-- **💡 小提示**：双指一直贴住触控板连续变向（如画圈）可能掉帧（Web 平台限制），推荐「一下一下」间隔滑动，或用 \`空格 / Ctrl + 左键\` 拖动
+- **💡 小提示**：（Mac 长时间未关机若出现触控板断续，建议重启电脑、排查后台手势/滚轮工具或更新浏览器）
 
 ---
 
@@ -4400,7 +4400,7 @@ _部分快捷键可在悬浮工具窗的「管理」中自定义_
 - **\`Pinch gesture\`**: Zoom canvas
 - **\`Ctrl + swipe\`**: Zoom (Sidebar compatible)
 - **\`Two-finger swipe\`**: Drag canvas
-- **💡 Tip**: Keeping two fingers down while continuously changing direction (e.g. circling) may drop frames (web platform limit) — swipe in short strokes, or use \`Space / Ctrl + Left Click\` to drag instead
+- **💡 Tip**: (On Mac, if the trackpad feels choppy after long uptime, try restarting your Mac, checking background gesture/scroll tools, or updating the browser)
 
 ---
 
@@ -4575,7 +4575,7 @@ _Customize shortcuts under "Manage" in the floating tools_
 <li><strong><code>双指捏合</code></strong>：缩放画布</li>
 <li><strong><code>Ctrl + 双指滑动</code></strong>：缩放（兼容侧边栏）</li>
 <li><strong><code>双指滑动</code></strong>：拖动画布</li>
-<li><strong>💡 小提示</strong>：双指一直贴住触控板连续变向（如画圈）可能掉帧（Web 平台限制），推荐「一下一下」间隔滑动，或用 <code>空格 / Ctrl + 左键</code> 拖动</li>
+<li><strong>💡 小提示</strong>：（Mac 长时间未关机若出现触控板断续，建议重启电脑、排查后台手势/滚轮工具或更新浏览器）</li>
 </ul>
 
 <hr>
@@ -4647,7 +4647,7 @@ _Customize shortcuts under "Manage" in the floating tools_
 <li><strong><code>Pinch gesture</code></strong>: Zoom canvas</li>
 <li><strong><code>Ctrl + swipe</code></strong>: Zoom (Sidebar compatible)</li>
 <li><strong><code>Two-finger swipe</code></strong>: Drag canvas</li>
-<li><strong>💡 Tip</strong>: Keeping two fingers down while continuously changing direction (e.g. circling) may drop frames (web platform limit) — swipe in short strokes, or use <code>Space / Ctrl + Left Click</code> to drag instead</li>
+<li><strong>💡 Tip</strong>: (On Mac, if the trackpad feels choppy after long uptime, try restarting your Mac, checking background gesture/scroll tools, or updating the browser)</li>
 </ul>
 
 <hr>
@@ -54547,8 +54547,8 @@ function createCanvasOtherSettingsModal() {
         : `默认还原：磁1（X=${DEFAULT_PERF_BASELINE.enterLowDetail}%，Y=${defaultM1Speed}%），磁2（X=50%，Y=${defaultM2Speed}%）。`;
     const touchpadScrollHelp = (typeof window !== 'undefined' && window.i18n && window.i18n.canvasHelpTouchpadScrollTooltip
         && window.i18n.canvasHelpTouchpadScrollTooltip[isEn ? 'en' : 'zh_CN']) || (isEn
-        ? 'Web input limits can cause some movements to be ignored when you change direction repeatedly without lifting your fingers (for example, when drawing circles). Panning may stop.\nLift both fingers before swiping in a new direction, or <u>hold Space or Ctrl and drag with the left mouse button</u> to pan.'
-        : '受 Web 平台输入机制限制，双指贴住触控板连续变向（如画圈）时，部分输入可能被拦截，导致画面停住。\n建议抬起双指后再换向滑动，或用「<u>空格 / Ctrl + 左键拖动</u>」平移画布。');
+        ? 'Swipe with two fingers to pan the canvas freely (on Mac, if it feels choppy after long uptime, try restarting your Mac, checking background gesture/scroll tools, or updating the browser).\nYou can also <u>hold Space or Ctrl and drag with the left mouse button</u> to pan.'
+        : '双指滑动可自由平移画布（Mac 长时间未关机若出现断续，建议重启电脑、排查后台手势/滚轮工具或更新浏览器）。\n也可使用「<u>空格 / Ctrl + 左键拖动</u>」平移画布。');
 
     modal.innerHTML = `
         <div class="modal-content other-settings-modal">
@@ -54593,7 +54593,7 @@ function createCanvasOtherSettingsModal() {
                         </div>
                         <div class="other-settings-field">
                             <div class="other-settings-field-label other-trackpad-pan-label">
-                                <span>${isEn ? 'Trackpad <span class="other-field-subnote">(Pause between two-finger swipes)</span>' : '触控板<span class="other-field-subnote">（建议双指间隔滑动）</span>'}</span>
+                                <span>${isEn ? 'Trackpad' : '触控板'}</span>
                                 <button type="button" class="perf-help-btn" id="otherTrackpadPanHelpBtn" aria-label="${isEn ? 'About two-finger scrolling' : '双指滑动说明'}" aria-controls="otherTrackpadPanHelpPopover" aria-expanded="false"><i class="fas fa-question-circle" aria-hidden="true"></i></button>
                                 <div class="perf-help-popover" id="otherTrackpadPanHelpPopover" role="tooltip" style="white-space: normal; font-weight: normal; box-sizing: border-box; width: min(320px, calc(100vw - 16px));">
                                     <div class="perf-help-popover-content">${touchpadScrollHelp.replace(/\n/g, '<br>')}</div>
