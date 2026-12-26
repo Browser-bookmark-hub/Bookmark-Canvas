@@ -773,7 +773,11 @@ test('overwrite rebuild and incremental restore retain stable IDs through real B
     const storage = {};
     h.c.__bcsStorageGet = async keys => Object.fromEntries(keys.map(key => [key, structuredClone(storage[key])]));
     h.c.__bcsStorageSet = async values => { Object.assign(storage, structuredClone(values)); return true; };
-    bridge.saveCanvasTempStateToBcsStorage = async state => { savedState = structuredClone(state); return true; };
+    bridge.saveCanvasTempStateToBcsStorage = async (state, options) => {
+      assert.equal(options.replaceCanvas, true, 'overwrite, rollback and backup restore replace the full canvas');
+      savedState = structuredClone(state);
+      return true;
+    };
     const oldId = `tempId_20200102_hash_${'a'.repeat(32)}`;
     const tempState = { sections: [{ id: 'keep-section', items: [{ id: oldId, url: 'https://local.test', creationTime: { precision: 'unknown' } }] }], mdNodes: [], edges: [] };
     const payload = { parsedTempState: tempState, parsedStorage: { 'bcs:canvas': JSON.stringify({ nodes: [{ type: 'file', id: 'permanent-section', file: 'Permanent/main.json' }], edges: [] }), 'bcs:perm:main': { tree: tree() } }, threshold: 0, skipBackupWrite: true, deferRuntimeApply: true, overwriteConfirmed: true };
@@ -1209,7 +1213,7 @@ test('failed backup and canvas writes do not claim success or remove previous se
     h.c.__collectBcsFileRefsFromState = () => ({});
     h.c.__buildBcsDocumentsFromState = async () => ({ updates: { 'bcs:canvas': '{}' }, removals: ['bcs:section:previous'] });
     h.c.__bcsStorageRemove = async () => { removed = true; return true; };
-    const save = () => h.c.CanvasProtocolBridge.saveCanvasTempStateToBcsStorage({}, { immediate: true });
+    const save = () => h.c.CanvasProtocolBridge.saveCanvasTempStateToBcsStorage({}, { immediate: true, replaceCanvas: true });
     assert.equal(await save(), false);
     assert.equal(removed, false);
     h.c.__bcsStorageSet = async () => true;

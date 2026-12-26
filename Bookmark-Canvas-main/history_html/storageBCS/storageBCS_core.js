@@ -8500,6 +8500,26 @@ if (typeof window !== 'undefined') {
         async saveCanvasSectionDeltaToBcsStorage(deltaInput, options = {}) {
             return await __saveCanvasSectionDeltaToBcsStorage(deltaInput, options);
         },
+        withSectionWriteLock: __withBcsSectionWriteLock,
+        checkTransferSources(sections, afterCheck) {
+            return __withBcsSectionWriteLock(async () => {
+                await __flushBcsBeforeTransfer();
+                const expected = [...new Set(sections)];
+                if (!expected.length || expected.some(section => !section?.id)) throw new Error('临时来源已失效');
+                const keys = expected.map(section => __buildBcsSectionKey(section.id));
+                const data = await __bcsStorageGet([...keys, BCS_CANVAS_KEY]);
+                const canvas = __readBcsCanvasPayload(data[BCS_CANVAS_KEY], { allowEmptyFallback: false });
+                for (const [i, section] of expected.entries()) {
+                    if (!canvas?.nodes.some(node => node.id === section.id) ||
+                        __bcsTreeVersion(data[keys[i]]?.items) !== __bcsTreeVersion(__buildTempSectionProtocolItems(section.items, section.id))) {
+                        throw new Error('临时栏目已变化，请刷新后重试');
+                    }
+                }
+                // Keep the same section lock through a destructive final step.
+                if (afterCheck) return afterCheck();
+            });
+        },
+        rememberSectionTree: __rememberBcsSectionTree,
         async saveTempSectionsToBcsStorage(sectionInputs, options = {}) {
             return await __saveTempSectionsToBcsStorage(sectionInputs, options);
         },
@@ -8643,10 +8663,11 @@ function __isBcsMetaPayload(meta) {
     return !!(meta && typeof meta === 'object' && Number(meta.schemaVersion) >= BCS_META_SCHEMA_VERSION);
 }
 
-function __bcsStorageGet(keys) {
+function __bcsStorageGet(keys, strict = false) {
     const storage = __getCanvasStorageLocalArea();
     const wantAll = keys == null;
-    return new Promise((resolve) => {
+    return new Promise((resolve, reject) => {
+        const fail = error => strict ? reject(error) : resolve({});
         if (!storage || typeof storage.get !== 'function') {
             if (wantAll) {
                 resolve({});
@@ -8665,14 +8686,18 @@ function __bcsStorageGet(keys) {
             return;
         }
         try {
+            const receive = result => result && typeof result === 'object'
+                ? resolve(result) : fail(new Error('BCS storage read failed'));
             const maybePromise = storage.get(wantAll ? null : (Array.isArray(keys) ? keys : [keys]), (result) => {
-                resolve(result && typeof result === 'object' ? result : {});
+                const error = __getCanvasRuntimeApiForPermanentStorage()?.lastError;
+                if (error) fail(new Error(error.message));
+                else receive(result);
             });
             if (maybePromise && typeof maybePromise.then === 'function') {
-                maybePromise.then((result) => resolve(result && typeof result === 'object' ? result : {})).catch(() => resolve({}));
+                maybePromise.then(receive, fail);
             }
-        } catch (_) {
-            resolve({});
+        } catch (error) {
+            fail(error);
         }
     });
 }
@@ -8694,7 +8719,8 @@ function __bcsStorageRemove(keys) {
         });
         return Promise.resolve(true);
     }
-    return new Promise((resolve) => {
+    const remove = () => new Promise((resolve) => {
+        if (__isBcsWriteSuspendedByCanvasLifecycle()) return resolve(false);
         let settled = false;
         const done = (ok) => {
             if (settled) return;
@@ -8717,14 +8743,150 @@ function __bcsStorageRemove(keys) {
             done(false);
         }
     });
+    // A whole-card deletion must also wait for destination verification.
+    return list.some(key => key.startsWith(BCS_SECTION_PREFIX))
+        ? __withBcsSectionWriteLock(remove)
+        : remove();
 }
 
-function __bcsStorageSet(payload, { immediate = false } = {}) {
+// Share the transfer lock with physical autosaves, without holding a lock
+// during the debounce interval. Keep ordering in environments without Web Locks.
+let __bcsSectionWriteTail = Promise.resolve();
+function __withBcsSectionWriteLock(run) {
+    if (globalThis.navigator?.locks) return navigator.locks.request('bcs-temp-bookmark-transfer', run);
+    const task = __bcsSectionWriteTail.then(run);
+    __bcsSectionWriteTail = task.catch(() => {});
+    return task;
+}
+
+// The baseline belongs to a particular live tree. Replacing that tree on
+// another page's signal must not authorize a queued write from the old tree.
+const __bcsTreeVersions = new WeakMap();
+const __bcsPatchVersions = new WeakMap();
+const __bcsPermanentDescriptionPatches = new WeakMap();
+function __bcsTreeVersion(items) {
+    return JSON.stringify(__buildBcsStableJsonValue(items));
+}
+
+function __rememberBcsSectionTree(section, payload) {
+    if (!Array.isArray(section?.items)) return;
+    const items = payload?.items || __buildTempSectionProtocolItems(section.items, section.id);
+    const previous = __bcsTreeVersions.get(section.items);
+    __bcsTreeVersions.set(section.items, {
+        version: __bcsTreeVersion(items),
+        title: previous ? previous.title : section.title
+    });
+}
+
+function __getBcsSectionPatch(section, creating) {
+    let base = __bcsTreeVersions.get(section.items);
+    if (!base) {
+        const key = __buildBcsSectionKey(section.id);
+        base = {
+            version: creating ? undefined : __bcsStorageGet([key]).then(data => __bcsTreeVersion(data[key]?.items)),
+            title: section.title
+        };
+        if (Array.isArray(section.items)) __bcsTreeVersions.set(section.items, base);
+    }
+    return { base, title: section.title };
+}
+
+function __trackBcsSectionPatch(section, payload, creating = false) {
+    __bcsPatchVersions.set(payload, __getBcsSectionPatch(section, creating));
+}
+
+// Layout saves can wait in another page's debounce queue while a split is
+// committed. Only explicit section deltas own temporary card membership.
+function __mergeBcsTempMembership(payload, current) {
+    const next = __readBcsCanvasPayload(payload[BCS_CANVAS_KEY], { allowEmptyFallback: false });
+    const previous = __readBcsCanvasPayload(current, { allowEmptyFallback: false });
+    if (!next || !previous) throw new Error('Invalid canvas manifest');
+    const deleted = new Set(payload[BCS_SIGNAL_KEY].deleteSectionIds || []);
+    const isTemp = node => node.type === 'file' && !__isPermanentCanvasNodeId(node.id);
+    const existing = new Set(previous.nodes.map(node => node.id));
+    const nodes = next.nodes.filter(node => !isTemp(node) || existing.has(node.id)
+        || payload[__buildBcsSectionKey(node.id)]);
+    const ids = new Set(nodes.map(node => node.id));
+    const added = new Set();
+    for (const node of previous.nodes) {
+        if (!isTemp(node) || ids.has(node.id) || deleted.has(node.id)) continue;
+        nodes.push(node);
+        ids.add(node.id);
+        added.add(node.id);
+    }
+    if (!added.size && nodes.length === next.nodes.length) return;
+    const connected = edge => ids.has(edge.fromNode) && ids.has(edge.toNode);
+    const edges = next.edges.filter(connected);
+    const edgeIds = new Set(edges.map(edge => edge.id));
+    for (const edge of previous.edges) {
+        if ((added.has(edge.fromNode) || added.has(edge.toNode)) && connected(edge) && !edgeIds.has(edge.id)) {
+            edges.push(edge);
+        }
+    }
+    payload[BCS_CANVAS_KEY] = __formatObsidianCanvasJson({ nodes, edges });
+}
+
+async function __writeBcsPayload(storage, payload) {
+    const checks = Object.keys(payload).filter(key => __bcsPatchVersions.has(payload[key]));
+    const layout = payload[BCS_CANVAS_KEY] &&
+        ['canvas-patch', 'canvas-section-delta'].includes(payload[BCS_SIGNAL_KEY]?.kind);
+    if (checks.length || layout) {
+        const keys = layout ? [...checks, BCS_CANVAS_KEY] : checks;
+        const description = layout && payload[BCS_PERM_MAIN_KEY];
+        const descriptionOnly = description && __bcsPermanentDescriptionPatches.has(description);
+        if (descriptionOnly) keys.push(BCS_PERM_MAIN_KEY);
+        const disk = await __bcsStorageGet(keys, true);
+        payload = { ...payload };
+        if (descriptionOnly) {
+            const current = disk[BCS_PERM_MAIN_KEY];
+            if (current && current.descriptionMd === __bcsPermanentDescriptionPatches.get(description)) {
+                payload[BCS_PERM_MAIN_KEY] = { ...current, descriptionMd: description.descriptionMd };
+            } else {
+                delete payload[BCS_PERM_MAIN_KEY];
+            }
+        }
+        for (const key of checks) {
+            const patch = __bcsPatchVersions.get(payload[key]);
+            const base = patch.snapshot || patch.base;
+            const expected = await base.version;
+            const actual = __bcsTreeVersion(disk[key]?.items);
+            // A create delta and its first edits can share one flush.
+            const creating = !disk[key] && expected === undefined &&
+                __readBcsCanvasPayload(payload[BCS_CANVAS_KEY], { allowEmptyFallback: false })
+                    ?.nodes.some(node => node.id === payload[key].id);
+            patch.conflict = !creating && (!disk[key] ||
+                (expected !== actual && actual !== __bcsTreeVersion(payload[key].items)));
+            // Unrelated edits and permanent writes may share this batch.
+            if (patch.conflict) {
+                // An ID migration must not drop the old ID if its replacement failed.
+                if (layout && payload[BCS_SIGNAL_KEY].deleteSectionIds?.length) return false;
+                delete payload[key];
+            } else if (patch.title === base.title && disk[key]?.title != null) {
+                payload[key].title = disk[key].title;
+            }
+        }
+        if (layout && disk[BCS_CANVAS_KEY] != null) __mergeBcsTempMembership(payload, disk[BCS_CANVAS_KEY]);
+        if (!Object.keys(payload).some(key => key !== BCS_META_KEY && key !== BCS_SIGNAL_KEY)) return false;
+    }
+    if (__isBcsWriteSuspendedByCanvasLifecycle()) return false;
+    const ok = await __writeBcsLocal(storage, payload);
+    if (ok) {
+        for (const key of checks) {
+            if (!payload[key]) continue;
+            const { base, title } = __bcsPatchVersions.get(payload[key]);
+            base.version = __bcsTreeVersion(payload[key].items);
+            base.title = title;
+        }
+    }
+    return ok;
+}
+
+function __bcsStorageSet(payload, { immediate = false, locked = false, mergePending = true } = {}) {
     if (!payload || typeof payload !== 'object') return Promise.resolve(false);
     if (__isBcsWriteSuspendedByCanvasLifecycle()) return Promise.resolve(false);
     let effectivePayload = payload;
     let consumedWaiters = [];
-    if (immediate && (__canvasTempStateBcsWriteTimer || __canvasTempStateBcsWritePending || __canvasTempStateBcsWriteWaiters.length)) {
+    if (immediate && mergePending && (__canvasTempStateBcsWriteTimer || __canvasTempStateBcsWritePending || __canvasTempStateBcsWriteWaiters.length)) {
         if (__canvasTempStateBcsWriteTimer) {
             try { clearTimeout(__canvasTempStateBcsWriteTimer); } catch (_) { }
             __canvasTempStateBcsWriteTimer = null;
@@ -8784,17 +8946,30 @@ function __bcsStorageSet(payload, { immediate = false } = {}) {
         return waiter;
     }
 
+    const write = () => __writeBcsPayload(storage, effectivePayload);
+    const needsLock = !locked && Object.keys(effectivePayload).some(key =>
+        key.startsWith(BCS_SECTION_PREFIX) || key === BCS_CANVAS_KEY);
+    const task = needsLock ? __withBcsSectionWriteLock(write) : write();
+    return task.catch(error => {
+        console.warn('[Canvas] BCS write failed', error);
+        return false;
+    }).then(ok => {
+        resolveConsumedWaiters(ok);
+        return ok;
+    });
+}
+
+function __writeBcsLocal(storage, payload) {
     return new Promise((resolve) => {
         let settled = false;
         const done = (ok) => {
             if (settled) return;
             settled = true;
             const result = ok !== false;
-            resolveConsumedWaiters(result);
             resolve(result);
         };
         try {
-            const maybePromise = storage.set(effectivePayload, () => {
+            const maybePromise = storage.set(payload, () => {
                 try {
                     const runtime = __getCanvasRuntimeApiForPermanentStorage();
                     done(!(runtime && runtime.lastError));
@@ -9094,7 +9269,17 @@ async function __buildBcsDocumentsFromState(stateInput, options = {}) {
             })
         }
         : null;
-    if (permContent) {
+    // A routine export must not replay a cached permanent tree and its ID map
+    // after Chrome has already moved a bookmark out of it.
+    if (permContent && !options.replaceCanvas) {
+        if (permContent.descriptionMd !== permContentBase.descriptionMd) {
+            const patch = __buildPermanentMainStorageContentPayload(permContent, permContent.tree, {
+                generation: permContentBase.generation
+            });
+            __bcsPermanentDescriptionPatches.set(patch, permContentBase.descriptionMd);
+            updates[BCS_PERM_MAIN_KEY] = patch;
+        }
+    } else if (permContent) {
         const permTree = __normalizePermanentTreeSnapshotForLocalStorage(permContent.tree);
         if (permTree) {
             const permGeneration = __makePermanentStorageVersion();
@@ -9122,7 +9307,7 @@ async function __buildBcsDocumentsFromState(stateInput, options = {}) {
     if (storage && typeof storage === 'object') {
         Object.keys(storage).forEach((key) => {
             if (!key) return;
-            if (key.startsWith(BCS_SECTION_PREFIX)) {
+            if (options.replaceCanvas && key.startsWith(BCS_SECTION_PREFIX)) {
                 const id = key.slice(BCS_SECTION_PREFIX.length);
                 if (!sectionIdSet.has(id)) removals.push(key);
             } else if (key.startsWith(BCS_PERM_COPY_PREFIX)) {
@@ -9150,6 +9335,21 @@ async function __saveCanvasTempStateToBcsStorage(stateInput, options = {}) {
             ? stateInput
             : __buildPersistedCanvasState(stateInput, options);
         if (!state || typeof state !== 'object') return false;
+        // Persisted sections are clones. Capture the live trees' baselines before
+        // any await, while they still describe exactly this snapshot.
+        const replaceCanvas = options.replaceCanvas === true;
+        const patches = new Map();
+        const pendingAtStart = __canvasTempStateBcsWritePending;
+        if (!replaceCanvas) {
+            for (const section of options.liveSections || stateInput?.sections || []) {
+                if (!section?.id) continue;
+                const patch = __getBcsSectionPatch(section, true);
+                // A later edit can advance the shared base while this save is
+                // building its documents. Only a successful write may advance it.
+                patch.snapshot = { ...patch.base };
+                patches.set(String(section.id).trim(), patch);
+            }
+        }
         const fileRefs = __collectBcsFileRefsFromState(state, {
             copies: options.importedViews?.copies,
             exportRoot: __getBcsExportRootCached(),
@@ -9165,42 +9365,55 @@ async function __saveCanvasTempStateToBcsStorage(stateInput, options = {}) {
         const documents = await __buildBcsDocumentsFromState(state, {
             fileRefs,
             storage,
+            replaceCanvas,
             importedViews: options.importedViews,
             alreadyPersisted: true,
             preferStoragePermanentLayout: options && options.preferStoragePermanentLayout === true
         });
         if (!documents) return false;
-        const immediate = !!(options && options.immediate);
+        const immediate = replaceCanvas || !!options.immediate;
         const updates = documents.updates || {};
-        const removals = Array.isArray(documents.removals) ? documents.removals : [];
-
-        if (immediate) {
+        let signal;
+        if (replaceCanvas) {
             __cancelPendingBcsStorageWrite();
+            signal = { __storage: 'bcs', timestamp: Number(state.timestamp) || Date.now() };
+        } else {
+            // Missing cards may have been created in another tab. Only explicit
+            // deletes or a user-requested replacement may remove their records.
+            for (const id of documents.sectionIdSet) {
+                const patch = patches.get(id);
+                if (!patch) return false;
+                const key = __buildBcsSectionKey(id);
+                const pending = __canvasTempStateBcsWritePending?.[key];
+                if (pending && pending !== pendingAtStart?.[key]) {
+                    // Preserve a newer local edit when the two writes coalesce.
+                    delete updates[key];
+                    continue;
+                }
+                __bcsPatchVersions.set(updates[key], patch);
+            }
+            signal = __buildBcsCanvasSectionDeltaSignal([...documents.sectionIdSet], [], state.timestamp);
+            signal.meta = updates[BCS_META_KEY];
+            updates[BCS_SIGNAL_KEY] = signal;
         }
 
-        // A deferred write may coalesce with a newer save. Drop obsolete pending keys
-        // before queuing it. For immediate restores, keep old data until the new write succeeds.
-        if (!immediate && removals.length && !await __bcsStorageRemove(removals)) return false;
         const saved = await __bcsStorageSet(updates, { immediate });
         if (!saved || __isBcsWriteSuspendedByCanvasLifecycle()) return false;
-        if (immediate && removals.length && !await __bcsStorageRemove(removals)) return false;
-        let signalSaved = false;
-        try {
-            signalSaved = await __bcsStorageSet({
-                [BCS_SIGNAL_KEY]: {
-                    __storage: 'bcs',
-                    timestamp: Number(state.timestamp) || Date.now()
-                }
-            }, { immediate });
-        } catch (_) { }
-        if (!signalSaved || __isBcsWriteSuspendedByCanvasLifecycle()) return false;
-        try {
-            saveSharedState(BCS_SIGNAL_KEY, {
-                __storage: 'bcs',
-                timestamp: Number(state.timestamp) || Date.now()
-            });
-        } catch (_) { }
-        return true;
+        let removals = documents.removals;
+        if (!replaceCanvas && removals.length) {
+            // Permanent copies use a shared list, unlike the tab-local temporary
+            // sections. Recheck it before cleaning obsolete copy files for export.
+            const copies = new Set(__readPermanentSectionCopies().map(copy => __buildBcsPermCopyKey(copy.id)));
+            removals = removals.filter(key => key.startsWith(BCS_PERM_COPY_PREFIX) && !copies.has(key));
+        }
+        if (removals.length && !await __bcsStorageRemove(removals)) return false;
+        if (replaceCanvas) {
+            // Publish a replacement only after it succeeds and old records are gone.
+            if (!await __bcsStorageSet({ [BCS_SIGNAL_KEY]: signal }, { immediate: true })
+                || __isBcsWriteSuspendedByCanvasLifecycle()) return false;
+        }
+        try { saveSharedState(BCS_SIGNAL_KEY, signal); } catch (_) { }
+        return ![...patches.values()].some(patch => patch.conflict);
     } catch (e) {
         console.warn('[Canvas] BCS 分片写入失败:', e);
         return false;
@@ -9349,6 +9562,77 @@ function __buildBcsCanvasManifestPatchSignal(timestamp, meta) {
     };
 }
 
+async function __flushBcsBeforeTransfer() {
+    // Flush guarded edits first. A pending snapshot alone says nothing about
+    // whether another page has already changed the stored tree.
+    const pending = __canvasTempStateBcsWritePending;
+    if (pending && (!await __bcsStorageSet({}, { immediate: true, locked: true })
+        || Object.values(pending).some(value => __bcsPatchVersions.get(value)?.conflict))) {
+        throw new Error('待保存的修改与存储冲突或写入失败，请刷新后核对');
+    }
+}
+
+// Explicit bookmark transfers require a real extension write. Compare the
+// affected trees with their last visible versions, including pending edits.
+// A callback alone cannot distinguish an interrupted write from a failed one.
+async function __commitBcsBookmarkTransfer(updates, ids, options) {
+    const storage = __getCanvasStorageLocalArea();
+    if (!storage?.get || !storage.set || __isBcsWriteSuspendedByCanvasLifecycle()) return false;
+    const keys = ids.map(id => __buildBcsSectionKey(id));
+    const expected = options.beforeSections;
+    if (keys.length !== expected.length + (options.newSectionId ? 1 : 0)
+        || !keys.every(key => updates[key])) return false;
+    const same = (a, b) => JSON.stringify(__buildBcsStableJsonValue(a)) === JSON.stringify(__buildBcsStableJsonValue(b));
+    if (options.newSectionId) {
+        const canvas = __readBcsCanvasPayload(updates[BCS_CANVAS_KEY]);
+        if (!canvas?.nodes || !ids.every(id => canvas.nodes.some(node => node.id === id))) return false;
+        keys.push(BCS_CANVAS_KEY, BCS_META_KEY);
+    }
+    await __flushBcsBeforeTransfer();
+    const before = await __bcsStorageGet([...new Set([...keys, BCS_CANVAS_KEY])]);
+    const previous = __readBcsCanvasPayload(before[BCS_CANVAS_KEY], { allowEmptyFallback: false });
+    if (!previous || !expected.every(section => previous.nodes.some(node => node.id === section.id))) {
+        throw new Error('临时栏目已不在画布中，请刷新后重试');
+    }
+    for (const section of expected) {
+        const key = __buildBcsSectionKey(section.id);
+        const current = before[key];
+        if (!current || !updates[key] || !same(current.items, __buildBcsSectionPayloadFromSection(section).items)) {
+            throw new Error('临时栏目已变化或尚未保存，请刷新后重试');
+        }
+        // A tree edit must not revert a title, description or other metadata
+        // saved by a different page while this page was inactive.
+        updates[key] = { ...current, items: updates[key].items };
+    }
+    if (options.newSectionId) {
+        const key = __buildBcsSectionKey(options.newSectionId);
+        if (before[key]) throw new Error('新栏目 ID 冲突');
+        const next = __readBcsCanvasPayload(updates[BCS_CANVAS_KEY]);
+        const members = canvas => canvas?.nodes?.map(node => node.id).sort();
+        if (!same(members(previous), members(next).filter(id => id !== options.newSectionId))) {
+            throw new Error('画布成员已变化，请刷新后重试');
+        }
+        // Append only the new card and its split edge. Preserve unrelated
+        // layout edits made by another page since our last canvas refresh.
+        const edge = options.edge && next.edges.find(item => item.id === options.edge.id);
+        if (options.edge && !edge) throw new Error('无法保存分裂连线');
+        updates[BCS_CANVAS_KEY] = __formatObsidianCanvasJson({
+            nodes: previous.nodes.concat(next.nodes.filter(node => node.id === options.newSectionId)),
+            edges: edge ? [...previous.edges, edge] : previous.edges
+        });
+    }
+    if (!options.isCurrent()) throw new Error('操作期间栏目已变化，请重试');
+    const saved = await __bcsStorageSet(updates, { immediate: true, locked: true, mergePending: false });
+    const actual = await __bcsStorageGet(keys);
+    if (!saved && keys.every(key => same(actual[key], before[key]))) return false;
+    if (keys.every(key => actual[key] != null && same(actual[key], updates[key]))) {
+        // Only the caller knows when the draft has become the live tree.
+        for (const id of ids) options.confirmedTrees?.set(id, actual[__buildBcsSectionKey(id)]);
+        return true;
+    }
+    throw Object.assign(new Error('无法确认写入结果，请重新加载并核对来源和目标'), { transferUncertain: true });
+}
+
 async function __saveCanvasSectionDeltaToBcsStorage(deltaInput, options = {}) {
     try {
         if (__isBcsWriteSuspendedByCanvasLifecycle()) return null;
@@ -9388,6 +9672,9 @@ async function __saveCanvasSectionDeltaToBcsStorage(deltaInput, options = {}) {
             if (!id) return;
             const payload = __buildBcsSectionPayloadFromSection(section);
             if (!payload) return;
+            // Establish the baseline at creation, before the first edit on
+            // this page could mistake a remote move for its own last write.
+            if (!options.beforeSections) __trackBcsSectionPatch(section, payload, true);
             updates[__buildBcsSectionKey(id)] = payload;
             upsertSectionIds.push(id);
         });
@@ -9395,17 +9682,20 @@ async function __saveCanvasSectionDeltaToBcsStorage(deltaInput, options = {}) {
         const removalKeys = delta.deleteSectionIds
             .map((id) => __buildBcsSectionKey(id))
             .filter(Boolean);
-        if (removalKeys.length) {
-            const removed = await __bcsStorageRemove(removalKeys);
-            if (!removed || __isBcsWriteSuspendedByCanvasLifecycle()) return null;
-        }
+        // Keep the original records until the replacement manifest and any
+        // renamed sections have been written successfully.
+        if (removalKeys.length) __dropPendingBcsStorageKeys(removalKeys);
 
         const signal = __buildBcsCanvasSectionDeltaSignal(upsertSectionIds, delta.deleteSectionIds, timestamp);
         signal.meta = meta;
         updates[BCS_SIGNAL_KEY] = signal;
 
-        const saved = await __bcsStorageSet(updates, { immediate: !!(options && options.immediate) });
-        if (!saved || __isBcsWriteSuspendedByCanvasLifecycle()) return null;
+        const saved = options.beforeSections
+            ? await __commitBcsBookmarkTransfer(updates, upsertSectionIds, options)
+            : await __bcsStorageSet(updates, { immediate: !!(options && options.immediate) });
+        if (!saved || (!options.beforeSections && __isBcsWriteSuspendedByCanvasLifecycle())) return null;
+        if (upsertSectionIds.some(id => __bcsPatchVersions.get(updates[__buildBcsSectionKey(id)])?.conflict)) return null;
+        if (removalKeys.length && !await __bcsStorageRemove(removalKeys)) return null;
         try {
             saveSharedState(BCS_SIGNAL_KEY, signal);
         } catch (_) { }
@@ -9418,6 +9708,7 @@ async function __saveCanvasSectionDeltaToBcsStorage(deltaInput, options = {}) {
             edgeCount: Array.isArray(canvasData && canvasData.edges) ? canvasData.edges.length : 0
         };
     } catch (e) {
+        if (options.beforeSections) throw e;
         console.warn('[Canvas] BCS canvas/section delta 写入失败:', e);
         return null;
     }
@@ -9483,6 +9774,7 @@ async function __saveTempSectionsToBcsStorage(sectionInputs, options = {}) {
             if (!id) return;
             const payload = __buildBcsSectionPayloadFromSection(section);
             if (!payload) return;
+            if (!options.beforeSections) __trackBcsSectionPatch(section, payload);
             updates[__buildBcsSectionKey(id)] = payload;
             sectionIds.push(id);
         });
@@ -9502,8 +9794,11 @@ async function __saveTempSectionsToBcsStorage(sectionInputs, options = {}) {
         }
         updates[BCS_SIGNAL_KEY] = signal;
 
-        const saved = await __bcsStorageSet(updates, { immediate: !!(options && options.immediate) });
-        if (!saved || __isBcsWriteSuspendedByCanvasLifecycle()) return null;
+        const saved = options.beforeSections
+            ? await __commitBcsBookmarkTransfer(updates, sectionIds, options)
+            : await __bcsStorageSet(updates, { immediate: !!(options && options.immediate) });
+        if (!saved || (!options.beforeSections && __isBcsWriteSuspendedByCanvasLifecycle())) return null;
+        if (sectionIds.some(id => __bcsPatchVersions.get(updates[__buildBcsSectionKey(id)])?.conflict)) return null;
         try {
             saveSharedState(BCS_SIGNAL_KEY, signal);
         } catch (_) { }
@@ -9513,6 +9808,7 @@ async function __saveTempSectionsToBcsStorage(sectionInputs, options = {}) {
             timestamp
         };
     } catch (e) {
+        if (options.beforeSections) throw e;
         console.warn('[Canvas] BCS 临时栏目 section patch 写入失败:', e);
         return null;
     }

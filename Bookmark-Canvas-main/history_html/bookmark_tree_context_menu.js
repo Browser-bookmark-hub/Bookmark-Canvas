@@ -82,35 +82,54 @@ function setBookmarkClipboardState(nextClipboard, options = {}) {
         bookmarkClipboard.timestamp = Date.now();
     }
     clipboardOperation = bookmarkClipboard ? bookmarkClipboard.action : null;
-    if (options.persist !== false && bookmarkClipboard && window.CanvasClipboard && typeof window.CanvasClipboard.addStructured === 'function') {
-        window.CanvasClipboard.addStructured(bookmarkClipboard).catch(() => {});
-    }
     if (hasClipboard()) showPasteButton();
     else hidePasteButton();
+    if (options.persist !== false && bookmarkClipboard && window.CanvasClipboard?.addStructured) {
+        const pending = bookmarkClipboard;
+        return window.CanvasClipboard.addStructured(pending).then(active => {
+            if (!active && !pending.__canvasClipboardCancelled) throw new Error('剪贴板未保存');
+            return !!active;
+        }).catch(error => {
+            if (bookmarkClipboard === pending) setBookmarkClipboardState(null, { persist: false });
+            alert(error.message);
+            return false;
+        });
+    }
+    return true;
 }
 
 async function finalizeBookmarkClipboardPaste(clipboard) {
     if (!clipboard || clipboard.action !== 'cut') return;
     if (window.CanvasClipboard && typeof window.CanvasClipboard.finishClaimedCut === 'function') {
-        await window.CanvasClipboard.finishClaimedCut(clipboard.entryId, true);
+        try {
+            await window.CanvasClipboard.finishClaimedCut(clipboard.entryId, true);
+        } catch (error) {
+            alert('移动已完成，剪贴板状态未确认，请检查历史记录。' + error.message);
+            return;
+        }
         setBookmarkClipboardState(window.CanvasClipboard.getActivePayload(), { persist: false });
     } else {
         setBookmarkClipboardState(null, { persist: false });
     }
-    unmarkCutNode();
+    if (bookmarkClipboard?.action !== 'cut') unmarkCutNode();
 }
 
-async function restoreBookmarkClipboardCutClaim(clipboard) {
+async function restoreBookmarkClipboardCutClaim(clipboard, error) {
+    // Leave a partial or ambiguous transfer claimed. History may still be
+    // explicitly copied, but a second paste must never create another target.
+    if (error?.transferUncertain) return;
     if (!clipboard || clipboard.action !== 'cut') return;
     if (window.CanvasClipboard && typeof window.CanvasClipboard.finishClaimedCut === 'function') {
-        await window.CanvasClipboard.finishClaimedCut(clipboard.entryId, false);
+        try { await window.CanvasClipboard.finishClaimedCut(clipboard.entryId, false); }
+        catch (failure) { alert(failure.message); }
     }
 }
 
 async function getLatestBookmarkClipboardForPaste() {
     if (!hasClipboard()) return null;
     if (window.CanvasClipboard && typeof window.CanvasClipboard.claimActiveStructuredForPaste === 'function') {
-        return window.CanvasClipboard.claimActiveStructuredForPaste();
+        try { return await window.CanvasClipboard.claimActiveStructuredForPaste(); }
+        catch (error) { alert(error.message); return null; }
     }
     return bookmarkClipboard;
 }
@@ -10618,27 +10637,16 @@ function getTempPasteTarget(context, requestedPlacement = false) {
     }
 
     const placement = normalizePastePlacement(!!context.isFolder, requestedPlacement);
-    let parentId = context.nodeId;
-    let index = null;
-
-    // 文件夹的 inside 位置追加到其子项末尾。
     if (context.isFolder && placement === 'inside') {
-        parentId = context.nodeId;
-        index = null; // 添加到文件夹末尾
-    } else {
-        // before/after 均插入到目标节点的同级位置。
-        const entry = manager.findItem(sectionId, context.nodeId);
-        if (entry) {
-            parentId = entry.parent ? (entry.parent.id || null) : null;
-            index = entry.index + (placement === 'after' ? 1 : 0);
-        } else {
-            // 如果找不到节点，粘贴到根目录
-            parentId = null;
-            index = null;
-        }
+        return { sectionId, parentId: context.nodeId, index: null };
     }
-
-    return { sectionId, parentId, index };
+    const entry = manager.findItem(sectionId, context.nodeId);
+    if (!entry) throw new Error('粘贴目标已失效');
+    return {
+        sectionId, parentId: entry.parent?.id || null,
+        index: entry.index + (placement === 'after' ? 1 : 0),
+        anchorId: context.nodeId, anchorIndex: entry.index
+    };
 }
 
 function getBookmarkEditorModalElements() {
@@ -10876,104 +10884,257 @@ function copyTempNodes(sectionId, nodeIds) {
 
 async function cutTempNodes(sectionId, nodeIds) {
     const manager = ensureTempManager();
-    const ids = Array.isArray(nodeIds) ? nodeIds : [nodeIds];
-    const payload = manager.extractPayload(sectionId, ids);
+    try {
+        const snapshot = manager.snapshotTransfer(tempMoveRefs(sectionId, nodeIds));
+        const ids = snapshot.refs.map(ref => ref.id);
+        const saved = await setBookmarkClipboardState({
+            action: 'cut', source: 'temporary', sectionId, nodeIds: ids,
+            sourceParents: snapshot.parents, payload: snapshot.payload, timestamp: Date.now()
+        });
+        if (!saved || bookmarkClipboard?.action !== 'cut') return false;
+        unmarkCutNode();
+        ids.forEach(id => markCutNode(id));
+        return true;
+    } catch (error) {
+        alert(error.message);
+        return false;
+    }
+}
 
-    setBookmarkClipboardState({
-        action: 'cut',
-        source: 'temporary',
-        sectionId,
-        nodeIds: ids,
-        payload,
-        timestamp: Date.now()
+async function readPermanentTransferRoots(ids, parents) {
+    if (!ids?.length) throw new Error('永久来源为空');
+    // UI caches deliberately return empty maps on errors. A destructive move
+    // needs a coherent stored identity map and a record for every descendant.
+    const content = await window.CanvasProtocolBridge?.readPermanentMainContentFromBcs?.({
+        skipIdentityMapHeal: true, requireStoredIdentityMap: true
     });
+    if (!Array.isArray(content?.identityMap)) throw new Error('永久书签元数据尚未就绪，请稍后重试');
+    const metadata = new Map(content.identityMap.map(entry => [entry.id, entry]));
+    const entries = [];
+    const descendants = new Set();
+    const serialize = node => {
+        const meta = metadata.get(node.id);
+        if (!meta) throw new Error('永久书签元数据不完整，请刷新后重试');
+        const payload = {
+            id: node.id, title: node.title, url: node.url || '',
+            type: node.url ? 'bookmark' : 'folder', __canvasPayloadSource: 'permanent',
+            children: (node.children || []).map(child => {
+                descendants.add(child.id);
+                return serialize(child);
+            })
+        };
+        if (meta.note) {
+            payload.note = __ctxNormalizeNote(meta.note);
+            payload.noteColor = __ctxNormalizeNoteColor(meta.noteColor);
+        }
+        if (meta.tags?.length) payload.tags = meta.tags.map(({ color, text }) => ({ color, text }));
+        return payload;
+    };
+    for (const id of new Set(ids)) {
+        const [root] = await chrome.bookmarks.getSubTree(id);
+        if (!root || root.id !== id || !root.parentId || root.parentId === '0') throw new Error('永久来源已失效或不可移动');
+        if (parents && parents[ids.indexOf(id)] !== root.parentId) throw new Error('永久来源位置已变化');
+        entries.push({ id, parentId: root.parentId, payload: serialize(root) });
+    }
+    return entries.filter(entry => !descendants.has(entry.id));
+}
 
-    unmarkCutNode();
-    ids.forEach(id => markCutNode(id));
-    ;
+async function movePermanentToTemp(clipboard, target) {
+    const roots = await readPermanentTransferRoots(clipboard.nodeIds, clipboard.sourceParents);
+    const manager = ensureTempManager();
+    const savedItems = await manager.transfer([], target, { payload: roots.map(root => root.payload) });
+    const saved = savedItems.map(item => JSON.stringify(item));
+    let removed = 0;
+    try {
+        for (const [i, root] of roots.entries()) {
+            const [current] = await readPermanentTransferRoots([root.id]);
+            if (JSON.stringify(current) !== JSON.stringify(root)) throw new Error('永久来源已变化');
+            // Another page may have changed the destination since transfer()
+            // released the lock. Verify disk and memory before deleting.
+            const section = manager.getSection(target.sectionId);
+            await window.CanvasProtocolBridge.checkTransferSources([section], async () => {
+                const destination = manager.findItem(target.sectionId, savedItems[i].id);
+                if (!destination || destination.section !== section || JSON.stringify(destination.item) !== saved[i]) {
+                    throw new Error('临时目标已变化');
+                }
+                await removePermanentBookmarkNode(root.id, !root.payload.url, { skipBcs: true });
+            });
+            removed++;
+        }
+    } catch (error) {
+        throw Object.assign(new Error('临时目标已保存，永久来源已移除 ' + removed + '/' + roots.length
+            + '，请核对两端。' + error.message), { transferUncertain: true });
+    }
+}
+
+function permanentTransferUrl(value) {
+    if (!value) return '';
+    try {
+        const url = new URL(value);
+        if (url.protocol === 'https:' || url.protocol === 'http:') return url.href;
+    } catch (_) { }
+    return value;
+}
+
+async function verifyPermanentTransfer(node, expected, parentId) {
+    if (!node || node.parentId !== parentId || node.title !== expected.title ||
+        permanentTransferUrl(node.url) !== permanentTransferUrl(expected.url) ||
+        (node.children || []).length !== (expected.children || []).length) {
+        throw new Error('永久目标内容不一致');
+    }
+    const bridge = window.CanvasProtocolBridge;
+    if (expected.note) {
+        const meta = await bridge.readPermanentNodeNoteMeta(node.id);
+        if (meta.note !== expected.note || meta.noteColor !== __ctxNormalizeNoteColor(expected.noteColor)) {
+            throw new Error('永久目标笔记未保存');
+        }
+    }
+    if (expected.tags?.length) {
+        const tags = await bridge.readPermanentNodeTags(node.id);
+        if (JSON.stringify(tags) !== JSON.stringify(expected.tags)) throw new Error('永久目标标签未保存');
+    }
+    for (const [i, child] of (node.children || []).entries()) {
+        await verifyPermanentTransfer(child, expected.children[i], node.id);
+    }
+}
+
+// Persist only source and destination IDs. The journal survives rehydration
+// and is deliberately separate from clipboard history and the export format.
+async function moveTempToPermanent(snapshot, parentId, index) {
+    const run = () => commitTempToPermanent(snapshot, parentId, index);
+    if (navigator.locks) return navigator.locks.request('bcs-temp-to-permanent', run);
+    if (moveTempToPermanent.busy) throw new Error('正在移动这些条目');
+    moveTempToPermanent.busy = true;
+    try { return await run(); }
+    finally { moveTempToPermanent.busy = false; }
+}
+
+async function commitTempToPermanent(snapshot, parentId, index) {
+    const manager = ensureTempManager();
+    // A transfer can be retried from another section. Only the item ID is stable.
+    const prefix = 'canvas:pending-permanent:';
+    const keys = snapshot.refs.map(({ id }) => prefix + JSON.stringify([id]));
+    const storage = chrome.storage.local;
+    const legacyKeys = snapshot.refs.map(({ sectionId, id }) => prefix + JSON.stringify([sectionId, id]));
+    const checkKeys = [...keys, ...legacyKeys];
+    const prior = await storage.get(checkKeys);
+    let existingIds;
+    for (const key of checkKeys) {
+        const record = prior[key];
+        if (!record) continue;
+        if (!record.id) {
+            // Interrupted between create() and saving its returned ID.
+            const en = typeof currentLang !== 'undefined' && currentLang === 'en';
+            if (!confirm(en ? 'A previous move was interrupted. Have you checked that no permanent copy exists?'
+                : '上次移动中断。已核对永久书签并确认没有创建副本，继续重试？')) {
+                throw new Error(en ? 'Move cancelled' : '已取消移动');
+            }
+            continue;
+        }
+        // The destination itself may have moved or its parent may be gone.
+        // Read the browser tree once, only when reconciling a previous failure.
+        if (!existingIds) {
+            const nodes = await chrome.bookmarks.getTree();
+            if (!nodes?.length) throw new Error('无法核对上次创建的永久目标');
+            existingIds = new Set();
+            const stack = [...nodes];
+            while (stack.length) {
+                const node = stack.pop();
+                existingIds.add(node.id);
+                for (const child of node.children || []) stack.push(child);
+            }
+        }
+        if (existingIds.has(record.id)) {
+            throw new Error('上次移动已创建永久目标，请先核对两端，避免重复创建');
+        }
+    }
+    await window.CanvasProtocolBridge?.checkTransferSources?.(snapshot.refs.map(ref => manager.getSection(ref.sectionId)));
+    if (manager.snapshotTransfer(snapshot.refs).fingerprint !== snapshot.fingerprint) {
+        throw new Error('临时来源已变化');
+    }
+    const bulk = window.__canvasBookmarkBulkMode;
+    let session;
+    const createdEvents = [];
+    const tagUpdates = [];
+    const noteUpdates = [];
+    const roots = [];
+    try {
+        if (countPayloadNodes(snapshot.payload) > 1 && bulk?.begin && !bulk.isRenderingBlocked()) {
+            session = await bulk.begin('move-temp-to-permanent');
+        }
+        for (const [i, item] of snapshot.payload.entries()) {
+            const key = keys[i];
+            await storage.set({ [key]: { parentId, id: null } });
+            const count = createdEvents.length;
+            try {
+                await duplicateNode(item, parentId, {
+                    index, createdEvents, tagUpdates, noteUpdates,
+                    async onRootCreated(node) {
+                        roots.push(node.id);
+                        await storage.set({ [key]: { parentId, id: node.id } });
+                    }
+                });
+            } catch (error) {
+                if (createdEvents.length === count && !roots[i]) await storage.remove(key);
+                throw error;
+            }
+            if (typeof index === 'number') index++;
+        }
+        if (bulk?.isRenderingBlocked?.()) {
+            await bulk.flushEvents(createdEvents, 'move-temp-to-permanent');
+        }
+        await __ctxFlushPermanentMetadataUpdates(tagUpdates, noteUpdates, 'move-temp-to-permanent');
+        for (const [i, id] of roots.entries()) {
+            const [node] = await chrome.bookmarks.getSubTree(id);
+            await verifyPermanentTransfer(node, snapshot.payload[i], parentId);
+        }
+        await manager.transfer(snapshot.refs, null, { fingerprint: snapshot.fingerprint });
+        try { await storage.remove(checkKeys); }
+        catch (error) { console.warn('[移动] 清理已完成的移动记录失败', error); }
+    } catch (error) {
+        if (!createdEvents.length && !roots.length) throw error;
+        const status = error.transferUncertain ? '临时来源保存结果未确认' : '临时来源已保留';
+        throw Object.assign(new Error('永久目标已创建 ' + createdEvents.length + ' 个节点，' + status
+            + '，请核对两端。' + error.message), { transferUncertain: true });
+    } finally {
+        if (session?.active) {
+            try { await bulk.end('move-temp-to-permanent', { refreshTree: true }); }
+            catch (error) { console.warn('[移动] 刷新永久树失败', error); }
+        }
+    }
 }
 
 async function pasteIntoTemp(context, requestedPlacement = false) {
     const clipboard = await getLatestBookmarkClipboardForPaste();
     if (!clipboard) return;
-    const manager = ensureTempManager();
-
     try {
-        const target = getTempPasteTarget(context, requestedPlacement);
-        if (clipboard.source === 'temporary') {
-            if (clipboard.action === 'copy') {
-                manager.insertFromPayload(target.sectionId, target.parentId, clipboard.payload, target.index);
-            } else if (clipboard.action === 'cut') {
-                const sourceIds = Array.isArray(clipboard.nodeIds) ? clipboard.nodeIds : [];
-                const fallbackItems = Array.isArray(clipboard.payload) ? clipboard.payload : [];
-                const existingSourceIds = [];
-                const missingPayload = [];
-                sourceIds.forEach((id, index) => {
-                    const sourceItem = manager.extractPayload(clipboard.sectionId, [id]);
-                    if (Array.isArray(sourceItem) && sourceItem.length) existingSourceIds.push(id);
-                    else if (fallbackItems[index]) missingPayload.push(fallbackItems[index]);
-                });
-
-                if (existingSourceIds.length) {
-                    if (clipboard.sectionId === target.sectionId) {
-                        manager.moveWithin(target.sectionId, existingSourceIds, target.parentId, target.index);
-                    } else {
-                        manager.moveAcross(clipboard.sectionId, target.sectionId, existingSourceIds, target.parentId, target.index);
-                    }
-                }
-                if (missingPayload.length) {
-                    const offset = typeof target.index === 'number' ? target.index + existingSourceIds.length : target.index;
-                    manager.insertFromPayload(target.sectionId, target.parentId, missingPayload, offset);
-                }
+        const manager = ensureTempManager();
+        const target = { ...getTempPasteTarget(context, requestedPlacement), newSection: context.newSection };
+        if (clipboard.action === 'cut') {
+            if (clipboard.source === 'temporary' && clipboard.nodeIds?.length) {
+                await manager.transfer(tempMoveRefs(clipboard.sectionId, clipboard.nodeIds, clipboard.sourceParents), target);
+            } else if (clipboard.source === 'permanent') {
+                await movePermanentToTemp(clipboard, target);
+            } else {
+                throw new Error('剪切来源不完整，可从历史复制');
             }
-        } else if (clipboard.source === 'permanent' || clipboard.source === 'mixed') {
+        } else {
             let payload = clipboard.payload;
-            if (!payload || !payload.length) {
+            if (!payload?.length && clipboard.source === 'permanent') {
+                await __ctxEnsurePermanentMetadataLoaded();
                 payload = [];
-                if (chrome && chrome.bookmarks && clipboard.nodeIds) {
-                    await __ctxEnsurePermanentMetadataLoaded();
-                    for (const id of clipboard.nodeIds) {
-                        const node = await readPermanentNodeForPayload(id);
-                        if (node) {
-                            payload.push(serializeBookmarkNode(node));
-                        }
-                    }
+                for (const id of clipboard.nodeIds || []) {
+                    const node = await readPermanentNodeForPayload(id);
+                    if (!node) throw new Error('永久来源已失效');
+                    payload.push(serializeBookmarkNode(node));
                 }
             }
-
-            if (payload && payload.length) {
-                if (clipboard.source === 'mixed' && clipboard.action === 'copy') {
-                    const tempPayload = payload.filter(item => String(item && item.__canvasPayloadSource || '') !== 'permanent');
-                    const permanentPayload = payload.filter(item => String(item && item.__canvasPayloadSource || '') === 'permanent');
-                    let insertIndex = target.index;
-                    if (tempPayload.length) {
-                        manager.insertFromPayload(target.sectionId, target.parentId, tempPayload, insertIndex);
-                        if (typeof insertIndex === 'number') insertIndex += tempPayload.length;
-                    }
-                    if (permanentPayload.length) {
-                        manager.insertFromPayload(target.sectionId, target.parentId, permanentPayload, insertIndex);
-                    }
-                } else {
-                    manager.insertFromPayload(target.sectionId, target.parentId, payload, target.index);
-                }
-            }
-
-            if (clipboard.source !== 'mixed' && clipboard.action === 'cut' && clipboard.nodeIds) {
-                for (const id of clipboard.nodeIds) {
-                    try {
-                        if (chrome && chrome.bookmarks) {
-                            await removePermanentBookmarkNode(id, true);
-                        }
-                    } catch (error) {
-                        console.warn('[临时栏目] 移除原始书签失败:', error);
-                    }
-                }
-            }
+            if (!payload?.length) throw new Error('剪贴板内容为空');
+            await manager.transfer([], target, { payload });
         }
-
         await finalizeBookmarkClipboardPaste(clipboard);
     } catch (error) {
-        await restoreBookmarkClipboardCutClaim(clipboard);
+        await restoreBookmarkClipboardCutClaim(clipboard, error);
         console.error('[临时栏目] 粘贴失败:', error);
         const lang = currentLang || 'zh_CN';
         alert(lang === 'zh_CN' ? `粘贴失败: ${error.message}` : `Paste failed: ${error.message}`);
@@ -11179,7 +11340,7 @@ async function handleTempMenuAction(action, context) {
             await batchOpenTemp({ tabGroup: true });
             break;
         case 'batch-cut':
-            await batchCutTemp();
+            if (!await batchCutTemp()) return;
             break;
         case 'batch-delete':
             await batchDeleteTemp();
@@ -11747,7 +11908,7 @@ async function batchCutTemp() {
         return;
     }
     const ids = tempNodes.map(node => node.id);
-    await cutTempNodes(sectionId, ids);
+    return await cutTempNodes(sectionId, ids);
 }
 
 async function batchDeleteTemp() {
@@ -14958,6 +15119,17 @@ async function deleteBookmark(nodeId, nodeTitle, isFolder) {
 }
 
 // 剪切书签
+async function cutPermanentRoots(ids) {
+    const roots = await readPermanentTransferRoots(ids);
+    return setBookmarkClipboardState({
+        action: 'cut', source: 'permanent',
+        nodeIds: roots.map(root => root.id),
+        sourceParents: roots.map(root => root.parentId),
+        payload: roots.map(root => root.payload),
+        timestamp: Date.now()
+    });
+}
+
 async function cutBookmark(nodeId, nodeTitle, isFolder) {
     if (!chrome || !chrome.bookmarks) {
         alert('此功能需要Chrome扩展环境');
@@ -14965,25 +15137,12 @@ async function cutBookmark(nodeId, nodeTitle, isFolder) {
     }
 
     try {
-        const node = await readPermanentNodeForPayload(nodeId);
-
-        await __ctxEnsurePermanentMetadataLoaded();
-
-        setBookmarkClipboardState({
-            action: 'cut',
-            source: 'permanent',
-            nodeIds: [nodeId],
-            nodeData: node,
-            payload: node ? [serializeBookmarkNode(node)] : [],
-            timestamp: Date.now()
-        });
-
-        ;
-
-        markCutNode(nodeId);
+        const saved = await cutPermanentRoots([nodeId]);
+        if (saved && bookmarkClipboard?.action === 'cut') markCutNode(nodeId);
 
     } catch (error) {
         console.error('[剪切] 失败:', error);
+        alert(error.message);
     }
 }
 
@@ -15056,6 +15215,15 @@ async function pasteBookmark(targetNodeId, isFolder, requestedPlacement = false)
             }
         }
 
+        if (clipboard.action === 'cut' && clipboard.source === 'temporary') {
+            const snapshot = ensureTempManager().snapshotTransfer(tempMoveRefs(clipboard.sectionId, clipboard.nodeIds, clipboard.sourceParents));
+            await moveTempToPermanent(snapshot, targetFolderId, insertIndex);
+            await finalizeBookmarkClipboardPaste(clipboard);
+            return;
+        }
+        if (clipboard.action === 'cut' && (clipboard.source !== 'permanent' || !clipboard.nodeIds?.length)) {
+            throw new Error('剪切来源不完整，可从历史复制');
+        }
         if (clipboard.source === 'temporary' || clipboard.source === 'mixed') {
             const payload = clipboard.payload || [];
             if (payload.length) {
@@ -15101,12 +15269,6 @@ async function pasteBookmark(targetNodeId, isFolder, requestedPlacement = false)
                 }
             }
 
-            if (clipboard.source !== 'mixed' && clipboard.action === 'cut' && clipboard.sectionId && clipboard.nodeIds) {
-                const manager = getTempManager();
-                if (manager) {
-                    try { manager.removeItems(clipboard.sectionId, clipboard.nodeIds); } catch (_) {}
-                }
-            }
             await finalizeBookmarkClipboardPaste(clipboard);
         } else if (clipboard.source === 'permanent') {
             if (clipboard.action === 'cut' && clipboard.nodeIds) {
@@ -15128,25 +15290,17 @@ async function pasteBookmark(targetNodeId, isFolder, requestedPlacement = false)
                 };
                 const createdEvents = [];
                 try {
-                    // Pre-fetch original nodes to get oldParentId and oldIndex
-                    let originalNodeMap = new Map();
-                    try {
-                        const originalNodes = await chrome.bookmarks.get(clipboard.nodeIds);
-                        originalNodes.forEach(node => {
-                            if (node) {
-                                originalNodeMap.set(node.id, {
-                                    oldParentId: node.parentId,
-                                    oldIndex: node.index
-                                });
-                            }
-                        });
-                    } catch (err) {
-                        console.warn('[粘贴] 获取原始节点信息失败:', err);
+                    const originalNodes = await chrome.bookmarks.get(clipboard.nodeIds);
+                    const originalNodeMap = new Map(originalNodes.map(node => [node.id, {
+                        oldParentId: node.parentId, oldIndex: node.index
+                    }]));
+                    for (const id of clipboard.nodeIds) {
+                        if (!originalNodeMap.has(id)) throw new Error('部分永久来源已失效');
+                        if (clipboard.sourceParents && originalNodeMap.get(id).oldParentId !== clipboard.sourceParents[clipboard.nodeIds.indexOf(id)]) {
+                            throw new Error('永久来源位置已变化');
+                        }
+                        if (await isPermanentDescendantOf(targetFolderId, id)) throw new Error('不能移到自身或子文件夹中');
                     }
-
-                    const fallbackPayload = clipboard.payload || [];
-                    const tagUpdates = [];
-                    const noteUpdates = [];
                     for (let itemIndex = 0; itemIndex < clipboard.nodeIds.length; itemIndex++) {
                         const id = clipboard.nodeIds[itemIndex];
                         const target = { parentId: targetFolderId };
@@ -15158,22 +15312,13 @@ async function pasteBookmark(targetNodeId, isFolder, requestedPlacement = false)
                         if (loadingToast) {
                             const current = progressTracker.current;
                             const msg = typeof currentLang !== 'undefined' && currentLang === 'en'
-                                ? `Moving: ${current}/${total}`
-                                : `正在移动: ${current}/${total}`;
+                                ? `Moving: ${current}/${totalNodes}`
+                                : `正在移动: ${current}/${totalNodes}`;
                             loadingToast.update(msg);
                         }
-                        try {
-                            await movePermanentBookmarkNode(id, target, {
-                                createdEvents,
-                                oldParentId: orig.oldParentId,
-                                oldIndex: orig.oldIndex
-                            });
-                        } catch (moveError) {
-                            // A deleted source must not invalidate the cut snapshot.
-                            const fallback = fallbackPayload[itemIndex];
-                            if (!fallback) throw moveError;
-                            await duplicateNode(fallback, targetFolderId, { index: target.index, tagUpdates, noteUpdates, createdEvents, progressTracker, loadingToast });
-                        }
+                        await movePermanentBookmarkNode(id, target, {
+                            createdEvents, oldParentId: orig.oldParentId, oldIndex: orig.oldIndex
+                        });
                         if (typeof insertIndex === 'number') {
                             insertIndex++;
                         }
@@ -15181,7 +15326,10 @@ async function pasteBookmark(targetNodeId, isFolder, requestedPlacement = false)
                     if (useBulkMute && createdEvents.length > 0 && window.__canvasBookmarkBulkMode && typeof window.__canvasBookmarkBulkMode.flushEvents === 'function') {
                         await window.__canvasBookmarkBulkMode.flushEvents(createdEvents, 'paste-permanent-cut');
                     }
-                    await __ctxFlushPermanentMetadataUpdates(tagUpdates, noteUpdates, 'paste-permanent-cut-fallback');
+                } catch (error) {
+                    if (!createdEvents.length) throw error;
+                    throw Object.assign(new Error('已移动 ' + createdEvents.length + '/' + totalNodes
+                        + ' 项，请核对永久书签。' + error.message), { transferUncertain: true });
                 } finally {
                     if (loadingToast) loadingToast.close();
                     if (useBulkMute && typeof endBookmarkBulkMute === 'function' && muteSession && muteSession.active) {
@@ -15237,7 +15385,7 @@ async function pasteBookmark(targetNodeId, isFolder, requestedPlacement = false)
         // 不调用 refreshBookmarkTree()，让 onMoved/onCreated 事件触发增量更新
 
     } catch (error) {
-        await restoreBookmarkClipboardCutClaim(clipboard);
+        await restoreBookmarkClipboardCutClaim(clipboard, error);
         console.error('[粘贴] 失败:', error);
         const lang = currentLang || 'zh_CN';
         alert(lang === 'zh_CN' ? `粘贴失败: ${error.message}` : `Paste failed: ${error.message}`);
@@ -15273,6 +15421,7 @@ async function duplicateNode(node, parentId, options = {}) {
 
     // 创建节点
     const created = await createPermanentBookmarkNode(newNode, options);
+    if (options.onRootCreated) await options.onRootCreated(created);
 
     // Inherit tags if tagUpdates array is provided
     if (node.tags && node.tags.length && options.tagUpdates) {
@@ -15294,6 +15443,7 @@ async function duplicateNode(node, parentId, options = {}) {
     if (node.children) {
         const childOptions = { ...options };
         delete childOptions.index; // 子节点不需要继承外层指定的 index，应该直接追加
+        delete childOptions.onRootCreated;
         for (const child of node.children) {
             await duplicateNode(child, created.id, childOptions);
         }
@@ -17230,6 +17380,7 @@ async function batchToTempSection(triggerEvent) {
                 source: 'permanent',
                 multi: true,
                 permanentIds,
+                transferRefs: tempNodes,
                 permanentCopyId: permanentLabelContext && permanentLabelContext.copyId,
                 permanentDisplayIndex: permanentLabelContext && permanentLabelContext.displayIndex,
                 permanentIsOriginal: !!(permanentLabelContext && !permanentLabelContext.copyId),
@@ -17239,8 +17390,9 @@ async function batchToTempSection(triggerEvent) {
                 colorLocked: true,
                 pinned: true
             }, canvasX, canvasY);
-        } else if (typeof canvas.createEmptyTempSection === 'function') {
-            newSectionId = canvas.createEmptyTempSection(canvasX, canvasY, {
+        } else {
+            const newSection = canvas.createEmptyTempSection(canvasX, canvasY, {
+                draft: true,
                 title: sectionTitle,
                 label: sectionLabel,
                 source: 'batch',
@@ -17248,9 +17400,8 @@ async function batchToTempSection(triggerEvent) {
                 colorLocked: true,
                 pinned: true
             });
-        } else {
-            // 兼容：若没有暴露创建空栏目 API，则用一个空 payload 的方式兜底
-            newSectionId = await canvas.createTempNode({ multi: true, permanentIds: [] }, canvasX, canvasY);
+            newSectionId = newSection.id;
+            await canvas.temp.transfer(tempNodes, { sectionId: newSectionId, newSection });
         }
     } catch (error) {
         console.error('[批量->临时栏目] 创建失败:', error);
@@ -17259,63 +17410,6 @@ async function batchToTempSection(triggerEvent) {
     }
 
     if (!newSectionId) return;
-
-    try {
-        const tempApi = canvas.temp;
-        const section = tempApi && typeof tempApi.getSection === 'function'
-            ? tempApi.getSection(newSectionId)
-            : null;
-        if (section) {
-            section.source = 'batch';
-            section.colorLocked = true;
-        }
-    } catch (_) { }
-
-    // 将已选的临时栏目节点也加入新栏目（以 payload 方式复制进去）
-    if (tempNodes.length && canvas.temp && typeof canvas.temp.extractPayload === 'function' && typeof canvas.temp.insertFromPayload === 'function') {
-        const bySection = new Map();
-        tempNodes.forEach((n) => {
-            if (!n || !n.sectionId || !n.id) return;
-            if (!bySection.has(n.sectionId)) bySection.set(n.sectionId, []);
-            bySection.get(n.sectionId).push(n.id);
-        });
-        // 记录需要兜底刷新的栏目
-        const __sectionsToRefresh = new Set();
-        bySection.forEach((ids, sectionId) => {
-            let moved = false;
-            try {
-                const payload = canvas.temp.extractPayload(sectionId, ids);
-                if (payload && payload.length) {
-                    canvas.temp.insertFromPayload(newSectionId, null, payload, null, { defaultCollapseFolders: true });
-                    if (canvas.temp && typeof canvas.temp.removeItems === 'function') {
-                        canvas.temp.removeItems(sectionId, ids);
-                    }
-                    moved = true;
-                }
-            } catch (error) {
-                console.warn('[批量->临时栏目] 复制临时节点失败:', error);
-            }
-            // 兜底：extractPayload 返回空或异常时，刷新源栏目树确保项目仍可见
-            if (!moved) {
-                __sectionsToRefresh.add(sectionId);
-            }
-        });
-        // 统一刷新需要兜底的源栏目
-        if (__sectionsToRefresh.size > 0) {
-            __sectionsToRefresh.forEach((sectionId) => {
-                try {
-                    const section = (typeof canvas.temp.getSection === 'function')
-                        ? canvas.temp.getSection(sectionId)
-                        : null;
-                    if (section && typeof window.refreshTempSectionTreeInPlace === 'function') {
-                        console.warn('[批量兜底] extractPayload 为空或异常，刷新源栏目:', sectionId);
-                        window.refreshTempSectionTreeInPlace(section);
-                    }
-                } catch (_) { }
-            });
-        }
-    }
-
 
     // 生成成功后自动退出批量选择模式
     try { exitSelectMode(); } catch (_) { }
@@ -18252,7 +18346,7 @@ async function batchCut() {
             alert(lang === 'zh_CN' ? '剪切操作仅支持同一临时栏目内的节点' : 'Cut only supports nodes within the same temporary section');
             return;
         }
-        await batchCutTemp();
+        if (!await batchCutTemp()) return;
         // A cut payload is now owned by the global clipboard. Keeping the
         // source nodes selected makes the next batch operation look mixed.
         deselectAll();
@@ -18262,21 +18356,8 @@ async function batchCut() {
     const permanentIds = caps.permanentIds;
     if (!permanentIds.length) return;
     try {
-        await __ctxEnsurePermanentMetadataLoaded();
-        const payload = [];
-        for (const nodeId of permanentIds) {
-            const node = await readPermanentNodeForPayload(nodeId);
-            if (node) {
-                payload.push(serializeBookmarkNode(node));
-            }
-        }
-        setBookmarkClipboardState({
-            action: 'cut',
-            source: 'permanent',
-            nodeIds: permanentIds,
-            payload,
-            timestamp: Date.now()
-        });
+        const saved = await cutPermanentRoots(permanentIds);
+        if (!saved) return;
         unmarkCutNode();
         permanentIds.forEach(id => markCutNode(id));
         // The cut mark is independent from the transient batch selection.
@@ -18285,6 +18366,7 @@ async function batchCut() {
         ;
     } catch (error) {
         console.error('[批量] 剪切失败:', error);
+        alert(error.message);
     }
 }
 
@@ -18881,24 +18963,7 @@ async function batchMergeFolder() {
 
         try {
             const manager = ensureTempManager();
-            const sectionGroups = new Map();
-            caps.tempNodes.forEach((node) => {
-                if (!node || !node.sectionId || !node.id) return;
-                if (!sectionGroups.has(node.sectionId)) sectionGroups.set(node.sectionId, []);
-                sectionGroups.get(node.sectionId).push(node.id);
-            });
-
-            sectionGroups.forEach((ids, sectionId) => {
-                if (!ids.length) return;
-                const payload = manager.extractPayload(sectionId, ids) || [];
-                // 先移除原项，再插入一个文件夹（子项=原payload），相当于“合并到文件夹”
-                manager.removeItems(sectionId, ids);
-                manager.insertFromPayload(sectionId, null, [{
-                    title: folderName,
-                    type: 'folder',
-                    children: payload
-                }], null, { defaultCollapseFolders: true });
-            });
+            await manager.transfer(caps.tempNodes, { sectionId: caps.tempNodes[0].sectionId }, { folderName });
 
             deselectAll();
             alert(lang === 'zh_CN' ? '已合并' : 'Merged');
@@ -19253,13 +19318,14 @@ async function pasteClipboardAtKeyboardCanvasPointer(context) {
     const panY = Number(state.panOffsetY) || 0;
     const x = (context.pointer.clientX - context.workspaceRect.left - panX) / zoom;
     const y = (context.pointer.clientY - context.workspaceRect.top - panY) / zoom;
-    const sectionId = window.CanvasModule.createEmptyTempSection(x, y, {
+    const newSection = window.CanvasModule.createEmptyTempSection(x, y, {
+        draft: true,
         title: (currentLang || 'zh_CN') === 'zh_CN' ? '粘贴' : 'Paste',
         label: (currentLang || 'zh_CN') === 'zh_CN' ? '粘贴' : 'Paste',
         source: 'clipboard-paste'
     });
-    if (!sectionId) return false;
-    await pasteIntoTemp({ sectionId, nodeId: null, isFolder: false }, false);
+    if (!newSection) return false;
+    await pasteIntoTemp({ sectionId: newSection.id, newSection, nodeId: null, isFolder: false }, false);
     return true;
 }
 

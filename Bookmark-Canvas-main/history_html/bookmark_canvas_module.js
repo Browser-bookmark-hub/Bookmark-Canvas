@@ -5675,7 +5675,7 @@ function getDefaultEdgeLabel(options = {}) {
         }
     }
     if (mode === 'parent') return getEdgeNodeDisplayTitle(options.fromNode);
-    if (mode === 'child') return getEdgeNodeDisplayTitle(options.toNode);
+    if (mode === 'child') return options.childSection ? getTempSectionDisplayTitle(options.childSection) : getEdgeNodeDisplayTitle(options.toNode);
     return '';
 }
 
@@ -5878,16 +5878,14 @@ function __hasEdgeBetween(nodeA, nodeB) {
     );
 }
 
-function __autoLinkTempSplit(parentSection, childSection) {
-    if (!parentSection || !childSection) return;
-    if (__hasEdgeBetween(parentSection.id, childSection.id)) return;
-
-    const parentEl = document.getElementById(parentSection.id);
-    const childEl = document.getElementById(childSection.id);
-    if (!parentEl || !childEl) return;
-
-    const parentRect = parentEl.getBoundingClientRect();
-    const childRect = childEl.getBoundingClientRect();
+function buildTempSplitEdge(parentSection, childSection) {
+    if (!parentSection || !shouldAutoLinkTempSplit() || __hasEdgeBetween(parentSection.id, childSection.id)) return null;
+    const bounds = section => ({
+        left: section.x, top: section.y,
+        right: section.x + section.width, bottom: section.y + section.height
+    });
+    const parentRect = bounds(parentSection);
+    const childRect = bounds(childSection);
     const parentCenterX = (parentRect.left + parentRect.right) / 2;
     const parentCenterY = (parentRect.top + parentRect.bottom) / 2;
     const childCenterX = (childRect.left + childRect.right) / 2;
@@ -5895,7 +5893,7 @@ function __autoLinkTempSplit(parentSection, childSection) {
 
     const fromSide = getNearestSide(parentRect, childCenterX, childCenterY);
     const toSide = getNearestSide(childRect, parentCenterX, parentCenterY);
-    addEdge(parentSection.id, fromSide, childSection.id, toSide);
+    return buildCanvasEdge(parentSection.id, fromSide, childSection.id, toSide, childSection);
 }
 
 function getSplitTempSectionLabel(parentSection) {
@@ -6504,15 +6502,6 @@ function createTempItemFromPayload(sectionId, payload, options = {}) {
     return item;
 }
 
-function reassignTempItemIds(sectionId, item) {
-    if (!item) return;
-    item.id = allocateTempItemId(sectionId);
-    item.sectionId = sectionId;
-    if (item.children && item.children.length) {
-        item.children.forEach(child => reassignTempItemIds(sectionId, child));
-    }
-}
-
 function __collapseTempFolderRecursively(sectionId, item) {
     if (!item || typeof LAZY_LOAD_THRESHOLD === 'undefined') return;
     const stack = [item];
@@ -6546,6 +6535,18 @@ function __buildTempSectionPatchMetaState(timestamp) {
     };
 }
 
+function recordTempSectionWrite(timestamp) {
+    CanvasState.tempStateTimestamp = Math.max(CanvasState.tempStateTimestamp || 0, timestamp);
+    try {
+        __canvasTempStateLastPersistedSignature = '';
+        __canvasTempStateLastSavedTimestamp = Math.max(__canvasTempStateLastSavedTimestamp, timestamp);
+        __canvasTempStateLastAppliedTimestamp = Math.max(__canvasTempStateLastAppliedTimestamp, timestamp);
+    } catch (_) { }
+}
+
+// Do not serialize the old tree while a transfer is waiting for readback.
+// Keep live references so a rename or note edit follows the item to its new home.
+let activeTempTransfer = null;
 function saveTempSectionsPatch(sectionInputs, options = {}) {
     if (__canvasTempStateRealtimeSyncApplying) return null;
     window.HistoryStatsService?.invalidateTitleReferences?.();
@@ -6553,25 +6554,47 @@ function saveTempSectionsPatch(sectionInputs, options = {}) {
     const sections = (Array.isArray(sectionInputs) ? sectionInputs : [sectionInputs])
         .filter((section) => section && typeof section === 'object' && section.id);
     if (!sections.length) return null;
+    const pending = activeTempTransfer;
+    if (!options.beforeSections && pending && sections.some(section => pending.sections.includes(section))) {
+        pending.edited = true;
+        return pending.done.then(published => {
+            if (published === null) return null;
+            const live = published ? [...new Set([...sections, ...pending.sections])] : sections;
+            return saveTempSectionsPatch(live.filter(section => CanvasState.tempSections.includes(section)), options);
+        });
+    }
 
     const bridge = (typeof window !== 'undefined') ? window.CanvasProtocolBridge : null;
     if (!bridge || typeof bridge.saveTempSectionsToBcsStorage !== 'function') {
-        return saveTempNodes(options);
+        return options.beforeSections ? null : saveTempNodes(options);
     }
 
     const timestamp = Number(options && options.timestamp) || Date.now();
-    CanvasState.tempStateTimestamp = timestamp;
-    try {
-        __canvasTempStateLastPersistedSignature = '';
-        __canvasTempStateLastSavedTimestamp = Math.max(__canvasTempStateLastSavedTimestamp, timestamp);
-        __canvasTempStateLastAppliedTimestamp = Math.max(__canvasTempStateLastAppliedTimestamp, timestamp);
-    } catch (_) { }
+    if (!options.beforeSections) recordTempSectionWrite(timestamp);
 
-    return Promise.resolve(bridge.saveTempSectionsToBcsStorage(sections, {
+    const write = Promise.resolve(bridge.saveTempSectionsToBcsStorage(sections, {
         ...options,
         timestamp,
         state: __buildTempSectionPatchMetaState(timestamp)
-    })).then((result) => result || saveTempNodes(options)).catch(() => saveTempNodes(options));
+    }));
+    if (options.beforeSections) return write;
+    return reportCanvasPatchResult(write);
+}
+
+// Retrying a rejected patch as a full snapshot can undo a different page's move.
+function reportCanvasPatchResult(write) {
+    return write.catch(error => {
+        console.warn('[Canvas] 保存画布修改失败', error);
+        return null;
+    }).then(result => {
+        if (!result && !window.__canvasLifecycleBcsWriteSuspended) {
+            const message = typeof currentLang !== 'undefined' && currentLang === 'en'
+                ? 'Changes could not be saved. Reload and check the canvas.'
+                : '画布修改未能保存，请刷新后核对。';
+            showCanvasToast(message, 'warning');
+        }
+        return result;
+    });
 }
 
 function __buildCanvasManifestPatchState(timestamp, options = {}) {
@@ -6653,6 +6676,9 @@ function __mergeCanvasManifestSaveOptions(previous, next) {
 }
 
 function __saveCanvasManifestOnlyNow(options = {}) {
+    if (activeTempTransfer && !options.beforeSections) {
+        return activeTempTransfer.done.then(ok => ok === null ? false : __saveCanvasManifestOnlyNow(options));
+    }
     if (__canvasTempStateRealtimeSyncApplying) return null;
 
     const bridge = (typeof window !== 'undefined') ? window.CanvasProtocolBridge : null;
@@ -6670,10 +6696,10 @@ function __saveCanvasManifestOnlyNow(options = {}) {
         __canvasTempStateLastAppliedTimestamp = Math.max(__canvasTempStateLastAppliedTimestamp, timestamp);
     } catch (_) { }
 
-    return Promise.resolve(bridge.saveCanvasManifestToBcsStorage(state, {
+    return reportCanvasPatchResult(Promise.resolve(bridge.saveCanvasManifestToBcsStorage(state, {
         ...options,
         timestamp
-    })).then((result) => result || saveTempNodes(options)).catch(() => saveTempNodes(options));
+    })));
 }
 
 function __flushCanvasManifestSaveDebounced() {
@@ -6746,6 +6772,9 @@ function __normalizeCanvasSectionDeltaRuntimeInput(deltaInput) {
 }
 
 function saveCanvasSectionDelta(deltaInput, options = {}) {
+    if (activeTempTransfer && !options.beforeSections) {
+        return activeTempTransfer.done.then(ok => ok === null ? false : saveCanvasSectionDelta(deltaInput, options));
+    }
     if (__canvasTempStateRealtimeSyncApplying) return null;
     window.HistoryStatsService?.invalidateTitleReferences?.();
 
@@ -6760,27 +6789,31 @@ function saveCanvasSectionDelta(deltaInput, options = {}) {
 
     const bridge = (typeof window !== 'undefined') ? window.CanvasProtocolBridge : null;
     if (!bridge || typeof bridge.saveCanvasSectionDeltaToBcsStorage !== 'function') {
-        return saveTempNodes(effectiveOptions);
+        return options.beforeSections ? null : saveTempNodes(effectiveOptions);
     }
 
     const timestamp = Number(effectiveOptions && effectiveOptions.timestamp) || Date.now();
-    CanvasState.tempStateTimestamp = timestamp;
     const state = __buildCanvasManifestPatchState(timestamp, effectiveOptions);
 
-    try {
-        __canvasTempStateLastPersistedSignature = '';
-        __canvasTempStateLastSavedTimestamp = Math.max(__canvasTempStateLastSavedTimestamp, timestamp);
-        __canvasTempStateLastAppliedTimestamp = Math.max(__canvasTempStateLastAppliedTimestamp, timestamp);
-    } catch (_) { }
+    if (options.beforeSections) {
+        const drafts = new Map(delta.upsertSections.map(section => [section.id, section]));
+        state.sections = state.sections.map(section => drafts.get(section.id) || section);
+        state.sections.push(drafts.get(options.newSectionId));
+        if (options.edge) state.edges = [...state.edges, options.edge];
+    }
 
-    return Promise.resolve(bridge.saveCanvasSectionDeltaToBcsStorage({
+    if (!options.beforeSections) recordTempSectionWrite(timestamp);
+
+    const write = Promise.resolve(bridge.saveCanvasSectionDeltaToBcsStorage({
         state,
         upsertSections: delta.upsertSections,
         deleteSectionIds: delta.deleteSectionIds
     }, {
         ...effectiveOptions,
         timestamp
-    })).then((result) => result || saveTempNodes(effectiveOptions)).catch(() => saveTempNodes(effectiveOptions));
+    }));
+    if (options.beforeSections) return write;
+    return reportCanvasPatchResult(write);
 }
 
 const CANVAS_NODE_PIN_STATE_KEY = 'canvas-node-pin-state-v1';
@@ -7058,88 +7091,264 @@ function removeTempItemsById(sectionId, itemIds) {
     return removed;
 }
 
-function moveTempItemsWithinSection(sectionId, itemIds, targetParentId, index = null) {
-    const section = getTempSection(sectionId);
-    if (!section) throw new Error('未找到临时栏目');
-
-    const ids = Array.isArray(itemIds) ? itemIds : [itemIds];
-    const movingItems = ids
-        .map(id => findTempItemEntry(sectionId, id))
-        .filter(Boolean)
-        .sort((a, b) => a.index - b.index);
-
-    if (!movingItems.length) return;
-
-    const targetEntry = targetParentId ? findTempItemEntry(sectionId, targetParentId) : null;
-    const targetArray = targetEntry ? targetEntry.item.children : section.items;
-
-    // `index` is calculated against the pre-removal sibling array. Moving
-    // selected siblings from before the target shrinks that array first, so
-    // compensate before removing the items.
-    if (typeof index === 'number' && index >= 0) {
-        const removedBeforeTarget = movingItems.filter((entry) => (
-            entry.items === targetArray && entry.index < index
-        )).length;
-        index -= removedBeforeTarget;
-    }
-
-    // Remove items from original positions (from bottom to top to keep indexes)
-    for (let i = movingItems.length - 1; i >= 0; i--) {
-        const entry = movingItems[i];
-        entry.items.splice(entry.index, 1);
-    }
-
-    if (typeof index !== 'number' || index < 0 || index > targetArray.length) {
-        index = targetArray.length;
-    }
-
-    movingItems.forEach((entry, offset) => {
-        entry.item.sectionId = sectionId;
-        targetArray.splice(index + offset, 0, entry.item);
-        __collapseTempFolderRecursively(sectionId, entry.item);
-    });
-
-    refreshTempSectionTreeInPlace(section);
-    saveTempSectionsPatch(section);
+function tempMoveRefs(sectionId, ids, parents) {
+    return (Array.isArray(ids) ? ids : [ids]).map((id, i) => ({ sectionId, id, expectedParent: parents?.[i] }));
 }
 
-function moveTempItemsAcrossSections(sourceSectionId, targetSectionId, itemIds, targetParentId, index = null) {
-    const sourceSection = getTempSection(sourceSectionId);
-    const targetSection = getTempSection(targetSectionId);
-    if (!sourceSection || !targetSection) {
-        throw new Error('移动失败：临时栏目不存在');
+// Resolve all roots together, in tree order within each source. A selected
+// descendant travels with its selected ancestor, never as a second root.
+function planTempTransfer(refs, target = null) {
+    const wanted = new Map();
+    const parents = new Map();
+    for (const ref of refs) {
+        if (!ref?.sectionId || !ref.id) throw new Error('临时来源不完整');
+        if (!wanted.has(ref.sectionId)) wanted.set(ref.sectionId, new Set());
+        wanted.get(ref.sectionId).add(ref.id);
+        if (ref.expectedParent !== undefined) parents.set(ref.id, ref.expectedParent);
+    }
+    const ids = new Set(wanted.keys());
+    if (target) ids.add(target.sectionId);
+    const sections = [];
+    const roots = [];
+    const moving = new Set();
+    let destination = null;
+    for (const id of ids) {
+        const matches = CanvasState.tempSections.filter(s => s.id === id);
+        if (target?.newSection && target.sectionId === id) {
+            if (wanted.has(id) || target.newSection.id !== id) throw new Error('新栏目 ID 冲突');
+            matches.push(target.newSection);
+        }
+        if (matches.length !== 1 || !Array.isArray(matches[0].items)) throw new Error('临时栏目不存在或 ID 冲突');
+        const section = matches[0];
+        sections.push(section);
+        const selected = wanted.get(id) || new Set();
+        const seen = new Set();
+        const visit = (items, parent, inside) => {
+            for (const item of items) {
+                if (!item?.id || seen.has(item.id)) throw new Error('临时条目 ID 冲突，已停止移动');
+                seen.add(item.id);
+                const chosen = selected.delete(item.id);
+                if (chosen && parents.has(item.id) && parents.get(item.id) !== (parent?.id || null)) {
+                    throw new Error('剪切来源位置已变化，可从历史复制');
+                }
+                if (chosen && !inside) roots.push({ section, item, parent, items });
+                if (inside || chosen) {
+                    if (moving.has(item.id)) throw new Error('多来源条目 ID 冲突');
+                    moving.add(item.id);
+                }
+                if (target?.sectionId === id && target.parentId === item.id) {
+                    if (inside || chosen) throw new Error('不能移到自身或子文件夹中');
+                    if (item.type !== 'folder' || !Array.isArray(item.children)) throw new Error('目标不是文件夹');
+                    destination = item.children;
+                }
+                if (item.children?.length) visit(item.children, item, inside || chosen);
+            }
+        };
+        visit(section.items, null, false);
+        if (selected.size) throw new Error('原件已删除或移到其他栏目，可从剪贴板历史复制');
+        if (target?.sectionId === id && !target.parentId) destination = section.items;
+    }
+    if (target && !destination) throw new Error('目标文件夹已失效');
+    // Old imports may have reused IDs in another section. Never renumber or
+    // merge those instances. Only collisions involving this transfer matter.
+    const occupied = new Set();
+    const movedRoots = new Set(roots.map(r => r.item));
+    const collect = items => {
+        for (const item of items) {
+            if (movedRoots.has(item)) continue;
+            if (moving.has(item.id)) throw new Error('目标或来源条目 ID 冲突');
+            occupied.add(item.id);
+            if (item.children?.length) collect(item.children);
+        }
+    };
+    sections.forEach(section => collect(section.items));
+    return { sections, roots, destination, occupied, moving };
+}
+
+function snapshotTempTransfer(refs) {
+    const { roots } = planTempTransfer(refs);
+    if (!roots.length) throw new Error('没有可移动的条目');
+    return {
+        refs: roots.map(({ section, item }) => ({ sectionId: section.id, id: item.id })),
+        parents: roots.map(({ parent }) => parent?.id || null),
+        payload: roots.map(({ item }) => serializeTempItemForClipboard(item)),
+        fingerprint: JSON.stringify(roots.map(({ section, parent, item }) => [section.id, parent?.id, item]))
+    };
+}
+
+const pendingTempTransferTimes = new Set();
+
+async function commitTempTransfer(refs, target, options = {}) {
+    const { sections, roots, destination, occupied, moving } = planTempTransfer(refs, target);
+    if (options.fingerprint && snapshotTempTransfer(refs).fingerprint !== options.fingerprint) {
+        throw new Error('移动期间原件发生变化，已保留来源');
+    }
+    if (!target && !options.fingerprint) throw new Error('移除来源前必须核对原件');
+    const existing = sections.filter(section => section !== target?.newSection);
+    const versions = existing.map(section => JSON.stringify(section.items));
+    const pending = activeTempTransfer;
+    pending.sections = sections;
+    // A field edit on the same objects is safe to replay. A replaced list or
+    // changed membership requires reconciliation before any deferred save.
+    const lists = new Map();
+    const remember = items => {
+        lists.set(items, items.slice());
+        for (const item of items) if (item.children?.length) remember(item.children);
+    };
+    existing.forEach(section => remember(section.items));
+    const canReplay = () => target && pending.edited
+        && existing.every(section => CanvasState.tempSections.includes(section) && lists.has(section.items))
+        && (!target.newSection || !getTempSection(target.sectionId))
+        && [...lists].every(([items, original]) => items.length === original.length
+            && items.every((item, i) => item === original[i] && (!item.children?.length || lists.has(item.children))));
+    const isCurrent = () => existing.every((section, i) => CanvasState.tempSections.includes(section)
+        && JSON.stringify(section.items) === versions[i]) && (!target?.newSection || !getTempSection(target.sectionId));
+    const changed = new Map();
+    const removed = new Set(roots.map(root => root.item));
+    for (const { items } of roots) {
+        if (!changed.has(items)) changed.set(items, items.filter(item => !removed.has(item)));
+    }
+    const updates = new Map();
+    let inserted = [];
+    if (target) {
+        const { sectionId, parentId = null, index } = target;
+        const reserve = item => {
+            if (!item?.id || occupied.has(item.id) || moving.has(item.id)) throw new Error('新增条目 ID 冲突');
+            occupied.add(item.id);
+            item.children?.forEach(reserve);
+            return item;
+        };
+        // Historical permanent payloads can still carry IDs. Strip those
+        // locally so absent snapshot notes/tags stay absent after later edits.
+        const copies = (options.payload || []).map(node =>
+            reserve(createTempItemFromPayload(sectionId, serializeTempItemForClipboard(node))));
+        inserted = [...copies, ...roots.map(root => root.item)];
+        if (!inserted.length) throw new Error('没有可插入的条目');
+        if (options.folderName) {
+            const folder = reserve(createTempItemFromPayload(sectionId, { title: options.folderName, type: 'folder' }));
+            folder.children = inserted;
+            inserted = [folder];
+        }
+        const relocate = (item, parentId, index) => {
+            const fields = { sectionId, parentId };
+            if (index !== undefined && Object.hasOwn(item, 'index')) fields.index = index;
+            updates.set(item, fields);
+            item.children?.forEach((child, i) => relocate(child, item.id, i));
+        };
+        inserted.forEach(item => relocate(item, parentId));
+        if (target.anchorId && destination[target.anchorIndex]?.id !== target.anchorId) {
+            throw new Error('插入位置已变化，请重新选择目标');
+        }
+        const at = Number.isInteger(index) && index >= 0 ? index : destination.length;
+        if (at > destination.length) throw new Error('目标位置已失效');
+        const offset = destination.slice(0, at).filter(item => !removed.has(item)).length;
+        const next = changed.get(destination) || destination;
+        changed.set(destination, next.slice(0, offset).concat(inserted, next.slice(offset)));
+    }
+    for (const items of changed.values()) {
+        items.forEach((item, index) => {
+            if (Object.hasOwn(item, 'index')) updates.set(item, { ...updates.get(item), index });
+        });
     }
 
-    const ids = Array.isArray(itemIds) ? itemIds : [itemIds];
-    const removedItems = [];
-    ids.forEach(id => {
-        const entry = findTempItemEntry(sourceSectionId, id);
-        if (entry) {
-            const [item] = entry.items.splice(entry.index, 1);
-            if (item) {
-                removedItems.push(item);
+    // Stage the edited lists without exposing them to renderers, autosaves or
+    // unload handlers. Publish the original objects only after BCS confirms.
+    const project = items => (changed.get(items) || items).map(item => ({
+        ...item, ...updates.get(item), ...(Array.isArray(item.children) ? { children: project(item.children) } : {})
+    }));
+    const drafts = sections.map(section => ({ ...section, items: project(section.items) }));
+    const timestamp = Date.now();
+    const writeOptions = {
+        immediate: true, timestamp, beforeSections: existing, isCurrent,
+        newSectionId: target?.newSection?.id, confirmedTrees: new Map(), edge: target?.edge
+    };
+    let result;
+    pendingTempTransferTimes.add(timestamp);
+    try {
+        result = target?.newSection
+            ? await saveCanvasSectionDelta({ upsertSections: drafts }, writeOptions)
+            : await saveTempSectionsPatch(drafts, writeOptions);
+    } finally {
+        pendingTempTransferTimes.delete(timestamp);
+    }
+    const savedIds = target?.newSection ? result?.upsertSectionIds : result?.sectionIds;
+    if (!Array.isArray(savedIds) || !sections.every(section => savedIds.includes(section.id))) {
+        throw Object.assign(new Error('未能确认所有临时栏目均已保存'), { transferUncertain: !!result });
+    }
+    if (!isCurrent() && !canReplay()) {
+        throw Object.assign(new Error('保存期间栏目发生变化，请重新加载并核对两端'), { transferUncertain: true });
+    }
+    for (const [items, next] of changed) {
+        items.length = 0;
+        for (const item of next) items.push(item);
+    }
+    updates.forEach((fields, item) => Object.assign(item, fields));
+    if (target?.newSection) CanvasState.tempSections.push(target.newSection);
+    if (target?.edge) CanvasState.edges.push(target.edge);
+    for (const section of sections) {
+        const saved = writeOptions.confirmedTrees.get(section.id);
+        if (saved) window.CanvasProtocolBridge.rememberSectionTree(section, saved);
+    }
+    recordTempSectionWrite(timestamp);
+    try {
+        if (typeof LAZY_LOAD_THRESHOLD !== 'undefined') {
+            for (const section of new Set(roots.map(root => root.section))) {
+                for (const id of moving) {
+                    const key = section.id + '-' + id;
+                    LAZY_LOAD_THRESHOLD.expandedFolders.delete(key);
+                    LAZY_LOAD_THRESHOLD.collapsedFolders.delete(key);
+                }
             }
         }
-    });
-
-    const targetArray = targetParentId ? (findTempItemEntry(targetSectionId, targetParentId)?.item?.children) : targetSection.items;
-    if (!targetArray) {
-        throw new Error('目标文件夹不存在');
+        inserted.forEach(item => __collapseTempFolderRecursively(target.sectionId, item));
+        if (typeof saveTempExpandState === 'function') saveTempExpandState();
+    } catch (error) {
+        console.warn('[Canvas] 更新临时文件夹折叠状态失败', error);
     }
-
-    if (typeof index !== 'number' || index < 0 || index > targetArray.length) {
-        index = targetArray.length;
+    try {
+        window.resetCanvasSearchDb?.();
+        existing.forEach(section => refreshTempSectionTreeInPlace(section));
+        if (target?.newSection) {
+            renderTempNode(target.newSection);
+            applyTempSectionAutoSizeIfNeeded(target.newSection);
+            scheduleDormancyUpdate();
+            if (target.edge) renderEdges();
+            __scheduleCardGroupMembershipRefreshForNodeIds(target.sectionId, { renderEdges: true });
+        }
+    } catch (error) {
+        console.warn('[Canvas] 已保存，刷新临时栏目失败', error);
     }
+    return inserted;
+}
 
-    removedItems.forEach(item => reassignTempItemIds(targetSectionId, item));
-    removedItems.forEach((item, offset) => {
-        targetArray.splice(index + offset, 0, item);
-        __collapseTempFolderRecursively(targetSectionId, item);
-    });
+async function transferTempItems(refs, target, options) {
+    const run = async () => {
+        let finish;
+        activeTempTransfer = { sections: [], edited: false, done: new Promise(resolve => { finish = resolve; }) };
+        try {
+            const inserted = await commitTempTransfer(refs, target, options);
+            finish(true);
+            return inserted;
+        } catch (error) {
+            finish(error.transferUncertain ? null : false);
+            throw error;
+        } finally {
+            activeTempTransfer = null;
+        }
+    };
+    const lock = window.CanvasProtocolBridge?.withSectionWriteLock;
+    if (lock) return lock(run);
+    if (navigator.locks) return navigator.locks.request('bcs-temp-bookmark-transfer', run);
+    if (activeTempTransfer) throw new Error('正在移动书签，请稍后重试');
+    return run();
+}
 
-    refreshTempSectionTreeInPlace(sourceSection);
-    refreshTempSectionTreeInPlace(targetSection);
-    saveTempSectionsPatch([sourceSection, targetSection]);
+function moveTempItemsWithinSection(sectionId, itemIds, parentId, index = null) {
+    return moveTempItemsAcrossSections(sectionId, sectionId, itemIds, parentId, index);
+}
+
+function moveTempItemsAcrossSections(sourceId, sectionId, itemIds, parentId, index = null) {
+    return transferTempItems(tempMoveRefs(sourceId, itemIds), { sectionId, parentId, index });
 }
 
 function renameTempItem(sectionId, itemId, newTitle, options = {}) {
@@ -14261,11 +14470,13 @@ async function createTempNode(data, x, y) {
     }
     const explicitTitle = (data && typeof data.title === 'string') ? data.title.trim() : '';
     const explicitLabel = (data && typeof data.label === 'string') ? data.label.trim() : '';
+    if (data?.source === 'temporary' && !data.sectionId) throw new Error('临时来源栏目已失效');
     const isTempSplit = !!(data && data.source === 'temporary' && data.sectionId);
     let inheritedLabel = null;
     let inheritedTitle = null;
     let explicitLock = null;
     let splitPayload = [];
+    let splitRefs = [];
     let permanentLabelContext = null;
     let parentSection = null;
 
@@ -14282,23 +14493,14 @@ async function createTempNode(data, x, y) {
             if (inheritedLabel && parentTitle && parentLabel && parentTitle === parentLabel) {
                 inheritedTitle = inheritedLabel;
             }
-            try {
-                const fallbackId = data.id || null;
-                let ids = [];
-                if (typeof collectTemporarySelectionIds === 'function') {
-                    ids = collectTemporarySelectionIds(parentSection.id, fallbackId);
-                }
-                if (Array.isArray(ids) && ids.length) {
-                    splitPayload = extractTempItemsPayload(parentSection.id, ids);
-                } else if (fallbackId) {
-                    const entry = findTempItemEntry(parentSection.id, fallbackId);
-                    if (entry && entry.item) {
-                        splitPayload = [serializeTempItemForClipboard(entry.item)];
-                    }
-                }
-            } catch (error) {
-                console.warn('[Canvas] 获取分裂栏目数据失败:', error);
+            const ids = data.id ? [data.id] : (typeof collectTemporarySelectionIds === 'function'
+                ? collectTemporarySelectionIds(parentSection.id, null) : []);
+            if (ids.length) {
+                splitRefs = tempMoveRefs(parentSection.id, ids);
+                splitPayload = [findTempItemEntry(parentSection.id, ids[0])?.item];
             }
+        } else {
+            throw new Error('临时来源栏目已失效');
         }
     } else {
         try {
@@ -14413,6 +14615,19 @@ async function createTempNode(data, x, y) {
     section.width = finalBaseSize.width;
     section.height = finalBaseSize.height;
 
+    if (splitRefs.length || data?.transferRefs) {
+        const payload = [];
+        for (const id of data.permanentIds || []) {
+            const [node] = await chrome.bookmarks.getSubTree(id);
+            if (!node) throw new Error('永久来源已失效');
+            payload.push(serializeBookmarkNode(node));
+        }
+        if (data.transferRefs) section.source = 'batch';
+        const edge = buildTempSplitEdge(parentSection, section);
+        await transferTempItems(data.transferRefs || splitRefs, { sectionId, newSection: section, edge }, { payload });
+        return sectionId;
+    }
+
     try {
         let payload = Array.isArray(splitPayload) ? splitPayload : [];
         if (data && data.multi && Array.isArray(data.permanentIds) && data.permanentIds.length) {
@@ -14444,51 +14659,14 @@ async function createTempNode(data, x, y) {
         }
     } catch (error) {
         console.error('[Canvas] 转换拖拽节点失败:', error);
+        throw error;
     }
 
+    if (isTempSplit && !section.items.length) throw new Error('临时来源已失效');
     CanvasState.tempSections.push(section);
 
     renderTempNode(section);
     applyTempSectionAutoSizeIfNeeded(section);
-    if (isTempSplit && parentSection && shouldAutoLinkTempSplit()) {
-        requestAnimationFrame(() => {
-            try { __autoLinkTempSplit(parentSection, section); } catch (_) { }
-        });
-    }
-
-    if (isTempSplit && parentSection) {
-        // 兜底：仅在新栏目确实包含项目时才删除源栏目中的原节点，
-        // 防止 extractTempItemsPayload 返回空（如懒惰加载 CRUD 后状态不同步）导致数据丢失。
-        if (section.items.length === 0) {
-            console.warn('[Canvas] 分裂临时栏目时 payload 为空，跳过删除原节点以防数据丢失');
-            // 清理已创建的空栏目（L21285 push + L21287 render 已执行，需要撤销）
-            try {
-                const ghostIdx = CanvasState.tempSections.indexOf(section);
-                if (ghostIdx !== -1) CanvasState.tempSections.splice(ghostIdx, 1);
-                const ghostEl = document.getElementById(section.id);
-                if (ghostEl) ghostEl.remove();
-            } catch (_) { }
-            // 刷新源栏目树确保项目仍可见
-            try { refreshTempSectionTreeInPlace(parentSection); } catch (_) { }
-        } else {
-            try {
-                const fallbackId = data.id || null;
-                let ids = [];
-                if (typeof collectTemporarySelectionIds === 'function') {
-                    ids = collectTemporarySelectionIds(parentSection.id, fallbackId);
-                }
-                if (!Array.isArray(ids) || !ids.length) {
-                    if (fallbackId) ids = [fallbackId];
-                }
-                if (ids.length) {
-                    removeTempItemsById(parentSection.id, ids);
-                }
-            } catch (removeErr) {
-                console.error('[Canvas] 分裂临时节点后删除原节点失败:', removeErr);
-            }
-        }
-    }
-
     // 延迟管理休眠状态
     scheduleDormancyUpdate();
 
@@ -14556,6 +14734,7 @@ function createEmptyTempSection(x, y, options = {}) {
     section.width = baseSize.width;
     section.height = baseSize.height;
 
+    if (options.draft === true) return section;
     CanvasState.tempSections.push(section);
     renderTempNode(section);
     applyTempSectionAutoSizeIfNeeded(section);
@@ -27905,6 +28084,17 @@ function setupTempSectionBlankAreaMenu(sectionElement, section) {
     });
 }
 
+async function dropOnTempTree(event, sectionId, folderId = null) {
+    if (event.defaultPrevented || typeof draggedNodeId === 'undefined' || !draggedNodeId) return;
+    event.preventDefault();
+    event.stopPropagation();
+    window.__bookmarkDragDropHandled = true;
+    await moveBookmark(draggedNodeId, folderId, true, {
+        sourceTreeType: getCurrentDragSourceType(), sourceSectionId: getTempDragSourceSectionId(),
+        targetTreeType: 'temporary', targetSectionId: sectionId, position: 'inside', event
+    });
+}
+
 function setupTempSectionDropTargets(section, sectionElement, treeContainer, header) {
     if (!sectionElement) return;
     const highlight = () => sectionElement.classList.add('temp-drop-highlight');
@@ -27916,101 +28106,9 @@ function setupTempSectionDropTargets(section, sectionElement, treeContainer, hea
     };
 
     const handleDrop = async (event) => {
-        window.__bookmarkDragDropHandled = true;
         if (!allowDrop()) return;
-        event.preventDefault();
         clearHighlight();
-        try {
-            const fallbackId = (typeof draggedNodeId !== 'undefined') ? draggedNodeId : null;
-            const isDraggedNodeSelected = typeof selectedNodes !== 'undefined' && selectedNodes && fallbackId && selectedNodes.has(fallbackId);
-
-            if (isDraggedNodeSelected) {
-                // Collect all selected permanent node IDs
-                const permanentIds = [];
-                // Collect selected temporary nodes grouped by sectionId
-                const tempBySection = new Map();
-
-                const effectiveSelectionIds = (typeof window !== 'undefined' && typeof window.getEffectiveBookmarkDragSelectionIds === 'function')
-                    ? window.getEffectiveBookmarkDragSelectionIds()
-                    : Array.from(selectedNodes);
-                effectiveSelectionIds.forEach(id => {
-                    const meta = getSelectionMeta(id);
-                    const treeType = meta ? meta.treeType : 'permanent';
-                    if (treeType === 'temporary') {
-                        const secId = meta.sectionId;
-                        if (secId) {
-                            if (!tempBySection.has(secId)) {
-                                tempBySection.set(secId, []);
-                            }
-                            tempBySection.get(secId).push(id);
-                        }
-                    } else {
-                        permanentIds.push(id);
-                    }
-                });
-
-                const otherSectionsCount = Array.from(tempBySection.keys()).filter(secId => secId !== section.id).length;
-                const hasSameSection = tempBySection.has(section.id);
-                const hasPermanent = permanentIds.length > 0;
-
-                if (!hasPermanent && otherSectionsCount === 0 && hasSameSection) {
-                    // Only same-section temporary items: just move within section
-                    const ids = tempBySection.get(section.id);
-                    moveTempItemsWithinSection(section.id, ids, null, null);
-                } else {
-                    const payload = [];
-
-                    // 1. Process permanent nodes
-                    if (permanentIds.length > 0) {
-                        const permPayload = await resolvePermanentPayload(permanentIds);
-                        if (permPayload && permPayload.length) {
-                            payload.push(...permPayload);
-                        }
-                    }
-
-                    // 2. Process temporary nodes (extract payloads)
-                    tempBySection.forEach((ids, secId) => {
-                        const p = extractTempItemsPayload(secId, ids);
-                        if (p && p.length) {
-                            payload.push(...p);
-                        }
-                    });
-
-                    // 3. Insert into target section (collapse folders by default)
-                    insertTempItemsFromPayload(section.id, null, payload, null, { defaultCollapseFolders: true });
-
-                    // 4. Remove temporary items from their sources
-                    tempBySection.forEach((ids, secId) => {
-                        removeTempItemsById(secId, ids);
-                    });
-                }
-
-                if (typeof exitSelectMode === 'function') {
-                    exitSelectMode();
-                }
-            } else {
-                // Fallback to single drag-and-drop
-                const source = getCurrentDragSourceType();
-                if (source === 'permanent') {
-                    if (!fallbackId) return;
-                    const payload = await resolvePermanentPayload([fallbackId]);
-                    if (payload && payload.length) {
-                        insertTempItemsFromPayload(section.id, null, payload, null, { defaultCollapseFolders: true });
-                    }
-                } else if (source === 'temporary') {
-                    const sourceSectionId = getTempDragSourceSectionId();
-                    if (!sourceSectionId || !fallbackId) return;
-                    if (sourceSectionId === section.id) {
-                        moveTempItemsWithinSection(section.id, [fallbackId], null, null);
-                    } else {
-                        moveTempItemsAcrossSections(sourceSectionId, section.id, [fallbackId], null, null);
-                    }
-                }
-            }
-        } catch (error) {
-            console.error('[Canvas] 临时栏目接收拖拽失败:', error);
-            alert('拖拽失败: ' + (error && error.message ? error.message : error));
-        }
+        await dropOnTempTree(event, section.id);
     };
 
     const handleDragOver = (event) => {
@@ -28134,35 +28232,6 @@ function setupTempTreeNodeDropHandlers(treeItem, section, item) {
     const highlight = () => treeItem.classList.add('temp-tree-drop-highlight');
     const clear = () => treeItem.classList.remove('temp-tree-drop-highlight');
 
-    const handleDropToFolder = async () => {
-        const source = getCurrentDragSourceType();
-        if (source === 'permanent') {
-            const fallbackId = (typeof draggedNodeId !== 'undefined') ? draggedNodeId : null;
-            const ids = collectPermanentSelectionIds(fallbackId);
-            if (!ids.length) return;
-            const payload = await resolvePermanentPayload(ids);
-            if (!payload || !payload.length) return;
-            insertTempItemsFromPayload(section.id, item.id, payload, null);
-            if (typeof deselectAll === 'function') {
-                deselectAll();
-            }
-        } else if (source === 'temporary') {
-            const sourceSectionId = getTempDragSourceSectionId();
-            if (!sourceSectionId) return;
-            const fallbackId = (typeof draggedNodeId !== 'undefined') ? draggedNodeId : null;
-            const ids = collectTemporarySelectionIds(sourceSectionId, fallbackId);
-            if (!ids.length) return;
-            if (sourceSectionId === section.id) {
-                moveTempItemsWithinSection(section.id, ids, item.id, null);
-            } else {
-                moveTempItemsAcrossSections(sourceSectionId, section.id, ids, item.id, null);
-            }
-            if (typeof deselectAll === 'function') {
-                deselectAll();
-            }
-        }
-    };
-
     treeItem.addEventListener('dragover', (event) => {
         // The shared tree DnD handler owns before/inside/after placement once
         // it has been attached. Keep this legacy folder fallback dormant so a
@@ -28183,17 +28252,9 @@ function setupTempTreeNodeDropHandlers(treeItem, section, item) {
 
     treeItem.addEventListener('drop', async (event) => {
         if (treeItem.dataset.dragEventsBound === 'true') return;
-        window.__bookmarkDragDropHandled = true;
         if (!allowDrop()) return;
-        if (item.type !== 'folder') return;
-        event.preventDefault();
         clear();
-        try {
-            await handleDropToFolder();
-        } catch (error) {
-            console.error('[Canvas] 临时栏目节点接收拖拽失败:', error);
-            alert('拖拽失败: ' + (error && error.message ? error.message : error));
-        }
+        await dropOnTempTree(event, section.id, item.id);
     });
 }
 
@@ -29044,7 +29105,7 @@ function _doClearCanvas(includeCopies) {
 
     // 7. 收尾工作
     renderEdges();
-    saveTempNodes();
+    saveTempNodes({ immediate: true, replaceCanvas: true });
     scheduleBoundsUpdate();
     scheduleScrollbarUpdate();
     scheduleDormancyUpdate();
@@ -31102,7 +31163,7 @@ function __extractCanvasTempStateTimestamp(state) {
 function __shouldSkipCanvasTempStateSignal(state) {
     const ts = __extractCanvasTempStateTimestamp(state);
     if (ts <= 0) return false;
-    return ts <= __canvasTempStateLastAppliedTimestamp || ts <= __canvasTempStateLastSavedTimestamp;
+    return pendingTempTransferTimes.has(ts) || ts <= __canvasTempStateLastAppliedTimestamp || ts <= __canvasTempStateLastSavedTimestamp;
 }
 
 function __hasCanvasTempStatePayloadShape(state) {
@@ -31237,6 +31298,7 @@ function __applyCanvasTempStateRealtimeSyncNow(state, source = 'external', optio
             // 3. 增量更新或新增临时卡片
             incomingSections.forEach(newSection => {
                 if (!newSection || !newSection.id) return;
+                window.CanvasProtocolBridge?.rememberSectionTree?.(newSection);
                 const oldSection = CanvasState.tempSections.find(s => s.id === newSection.id);
                 if (!oldSection) {
                     CanvasState.tempSections.push(newSection);
@@ -31743,6 +31805,7 @@ function __applyCanvasSectionDeltaPatch(manifestInput, records, rawSignal, sourc
             needsFullReload = true;
             return;
         }
+        bridge.rememberSectionTree?.(restored, payload);
         restoredEntries.push({ id, existing, restored });
     });
     if (needsFullReload) {
@@ -31953,6 +32016,7 @@ function __applyCanvasTempSectionPatchRecords(records, rawSignal, source = 'exte
                 || section.descEditRows !== restored.descEditRows
                 || section.suppressPlaceholder !== restored.suppressPlaceholder;
 
+            bridge.rememberSectionTree?.(restored, payload);
             Object.assign(section, restored);
             if (shellChanged) {
                 try { patchTempSectionShellInPlace(section); } catch (_) { }
@@ -32699,8 +32763,8 @@ function __applyCanvasTempStateObject(state, options = {}) {
     // (commit 2298735) or the legacy temp-section-<N> numeric scheme gets renamed to the
     // canonical temp-section-<label-chain> form. Uses rewriteTempSectionId so item.sectionId
     // and edges stay consistent.
+    const migrated = new Map();
     try {
-        const needsRewrite = [];
         for (const section of CanvasState.tempSections) {
             if (!section || typeof section.id !== 'string') continue;
             const id = section.id;
@@ -32713,17 +32777,19 @@ function __applyCanvasTempStateObject(state, options = {}) {
                 || /^temp-section-pending-/.test(id);
             if (!isLegacy) continue;
             const correctedId = buildTempSectionIdFromSection(section);
-            if (correctedId && correctedId !== id) needsRewrite.push([id, correctedId]);
-        }
-        let migratedAny = false;
-        for (const [oldId, newId] of needsRewrite) {
-            if (rewriteTempSectionId(oldId, newId)) migratedAny = true;
-        }
-        // doc 最终修复计划 §3.6 step 4: 迁移后立即保存，避免刷新后重复迁移与潜在重复 id。
-        if (migratedAny) {
-            try { if (typeof saveTempNodes === 'function') saveTempNodes(); } catch (_) {}
+            if (correctedId && correctedId !== id && rewriteTempSectionId(id, correctedId)) {
+                migrated.set(section, id);
+            }
         }
     } catch (e) { console.warn('[Canvas] section-id migration on load failed:', e); }
+    // Renamed sections are new records. A regular full save must never infer
+    // that their old IDs (or any other absent IDs) should be deleted.
+    for (const section of CanvasState.tempSections) {
+        if (!migrated.has(section)) window.CanvasProtocolBridge?.rememberSectionTree?.(section);
+    }
+    if (migrated.size) {
+        saveCanvasSectionDelta({ upsertSections: [...migrated.keys()], deleteSectionIds: [...migrated.values()] });
+    }
 
     const ts = __extractCanvasTempStateTimestamp(sourceState);
     if (ts > 0) {
@@ -32918,6 +32984,9 @@ function __finalizeTempNodesLoad({ loadedFromStorage }) {
 }
 
 function saveTempNodes(options = {}) {
+    if (activeTempTransfer && !options.beforeSections) {
+        return activeTempTransfer.done.then(ok => ok === null ? false : saveTempNodes(options));
+    }
     // [开发约定 - 新功能同步指南]
     // 1) 先改 CanvasState（tempSections / mdNodes / edges 等）
     // 2) section 内容改动调用 saveTempSectionsPatch()
@@ -32992,6 +33061,7 @@ function saveTempNodes(options = {}) {
         return __saveCanvasTempStateToBcsStorage(persistedState, {
             immediate,
             ...options,
+            liveSections: state.sections,
             alreadyPersisted: true
         });
 
@@ -33682,10 +33752,16 @@ function addEdge(fromNode, fromSide, toNode, toSide) {
     );
     if (exists) return;
 
-    const defaultLabel = getDefaultEdgeLabel({ fromNode, toNode });
+    CanvasState.edges.push(buildCanvasEdge(fromNode, fromSide, toNode, toSide));
+    renderEdges();
+    saveCanvasManifestOnly();
+}
+
+function buildCanvasEdge(fromNode, fromSide, toNode, toSide, childSection = null) {
+    const defaultLabel = getDefaultEdgeLabel({ fromNode, toNode, childSection });
     const defaultColor = getEdgeDefaultColor();
     const id = `edge - ${++CanvasState.edgeCounter} -${Date.now()}`;
-    CanvasState.edges.push({
+    return {
         id,
         fromNode,
         fromSide,
@@ -33695,9 +33771,7 @@ function addEdge(fromNode, fromSide, toNode, toSide) {
         color: null, // 预设颜色编号 (1-6) 或 null
         colorHex: defaultColor || null, // 自定义十六进制颜色
         label: defaultLabel || '' // 连接线文字标签
-    });
-    renderEdges();
-    saveCanvasManifestOnly();
+    };
 }
 
 // Remove all edges attached to a given node (section/md/permanent)
@@ -50859,6 +50933,8 @@ window.CanvasModule = {
         removeItems: removeTempItemsById,
         insertFromPayload: insertTempItemsFromPayload,
         extractPayload: extractTempItemsPayload,
+        transfer: transferTempItems,
+        snapshotTransfer: snapshotTempTransfer,
         moveWithin: moveTempItemsWithinSection,
         moveAcross: moveTempItemsAcrossSections,
         ensureRendered: ensureTempSectionRendered,

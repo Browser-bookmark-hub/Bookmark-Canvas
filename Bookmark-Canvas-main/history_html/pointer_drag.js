@@ -418,7 +418,7 @@ async function handlePointerUp(e) {
 
         if (targetTreeItem && targetTreeItem !== pointerDragState.draggedElement && treeContainer) {
             // 在树内放置
-            performDrop(pointerDragState.draggedElement, targetTreeItem, e);
+            await performDrop(pointerDragState.draggedElement, targetTreeItem, e);
         } else if (targetTreeItem && targetTreeItem === pointerDragState.draggedElement) {
             // 拖到自己身上，视为取消/无效操作，直接清理，不创建新临时栏目
             return;
@@ -432,7 +432,7 @@ async function handlePointerUp(e) {
                 : null;
 
             if (dragNodeId && targetParentId && typeof window.__treeDnd !== 'undefined' && typeof window.__treeDnd.performMove === 'function') {
-                window.__treeDnd.performMove(dragNodeId, targetParentId, true, {
+                await window.__treeDnd.performMove(dragNodeId, targetParentId, true, {
                     sourceTreeType,
                     sourceSectionId,
                     targetTreeType: 'permanent',
@@ -449,7 +449,7 @@ async function handlePointerUp(e) {
             const targetSectionId = tempSection.dataset.sectionId;
 
             if (dragNodeId && targetSectionId && typeof window.__treeDnd !== 'undefined' && typeof window.__treeDnd.performMove === 'function') {
-                window.__treeDnd.performMove(dragNodeId, null, true, {
+                await window.__treeDnd.performMove(dragNodeId, null, true, {
                     sourceTreeType,
                     sourceSectionId,
                     targetTreeType: 'temporary',
@@ -501,7 +501,7 @@ async function handlePointerUp(e) {
                     if (isDraggedNodeSelected && batchToTemp) {
                         await batchToTemp(e);
                     } else {
-                        handleDropToCanvas(e, workspaceRect);
+                        await handleDropToCanvas(e, workspaceRect);
                     }
                 }
             }
@@ -652,7 +652,7 @@ function performDrop(draggedElement, targetElement, event) {
 
     // 调用共享的移动逻辑
     if (typeof window.__treeDnd !== 'undefined' && typeof window.__treeDnd.performMove === 'function') {
-        window.__treeDnd.performMove(dragNodeId, targetId, targetIsFolder, {
+        return window.__treeDnd.performMove(dragNodeId, targetId, targetIsFolder, {
             sourceTreeType,
             sourceSectionId,
             targetTreeType,
@@ -782,6 +782,7 @@ async function handleDropToCanvas(event, workspaceRect) {
         }
     } catch (error) {
         console.error('[指针拖拽] 创建临时栏目失败:', error);
+        alert('移动失败: ' + error.message);
     }
 }
 

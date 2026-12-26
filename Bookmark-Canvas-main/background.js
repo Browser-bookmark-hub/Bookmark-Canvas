@@ -162,10 +162,10 @@ function isCanvasClipboardEntryActiveExpired(entry, ttlMinutes = CANVAS_CLIPBOAR
   return ts > 0 && (Date.now() - ts) > ttlMs;
 }
 
-async function updateCanvasClipboardState(mutator) {
+async function updateCanvasClipboardState(mutator, readOnly = false) {
   return runCanvasClipboardOperation(async () => {
     const [localItems, persistentLimit, persistentTtl] = await Promise.all([
-      storageLocalGet([CANVAS_CLIPBOARD_STORAGE_KEY]),
+      storageLocalGet([CANVAS_CLIPBOARD_STORAGE_KEY], true),
       getCanvasClipboardLimit(),
       getCanvasClipboardTtl()
     ]);
@@ -189,7 +189,6 @@ async function updateCanvasClipboardState(mutator) {
         normalized.activeEntryId = null;
       }
     }
-    canvasClipboardActiveEntryId = normalized.activeEntryId;
     const diskSnapshot = {
       version: 1,
       limit: normalized.limit,
@@ -197,9 +196,11 @@ async function updateCanvasClipboardState(mutator) {
       activeEntryId: null,
       entries: normalized.entries
     };
-    const success = await storageLocalSet({ [CANVAS_CLIPBOARD_STORAGE_KEY]: diskSnapshot });
+    const success = readOnly || await storageLocalSet({ [CANVAS_CLIPBOARD_STORAGE_KEY]: diskSnapshot });
+    if (!success) return { success: false, error: 'clipboard_write_failed' };
+    canvasClipboardActiveEntryId = normalized.activeEntryId;
     const activePayload = buildCanvasClipboardActivePayload(normalized);
-    broadcastCanvasClipboardState(normalized, activePayload);
+    if (!readOnly) broadcastCanvasClipboardState(normalized, activePayload);
     return { success, state: normalized, activePayload, ...result };
   });
 }
@@ -315,12 +316,13 @@ async function handleCanvasClipboardMutation(message) {
 
     if (operation === 'claim-active-structured') {
       const payload = buildCanvasClipboardActivePayload(state);
-      if (!payload || payload.source === 'text') return { activePayload: null, claimed: false };
+      if (!payload || payload.source === 'text' || (message.entryId && message.entryId !== payload.entryId)) {
+        return { activePayload: null, claimed: false };
+      }
       const entry = state.entries.find((item) => item && item.id === state.activeEntryId);
       if (entry.currentOperation === 'cut') {
         entry.cutState = 'claimed';
         entry.currentOperation = null;
-        entry.updatedAt = Date.now();
         state.activeEntryId = null;
         return { activePayload: payload, claimed: true };
       }
@@ -330,16 +332,19 @@ async function handleCanvasClipboardMutation(message) {
     if (operation === 'finish-claimed-cut') {
       const id = String(message.entryId || '');
       const entry = state.entries.find((item) => item && item.id === id);
-      if (!entry || entry.cutState !== 'claimed') return { finished: false };
+      if (!entry || entry.cutState !== 'claimed' || state.activeEntryId) return { finished: false };
+      if (message.consumed === false && isCanvasClipboardEntryActiveExpired(entry, state.ttl)) {
+        return { finished: false };
+      }
       entry.cutState = message.consumed === false ? 'pending' : 'consumed';
       entry.currentOperation = message.consumed === false ? 'cut' : null;
-      entry.updatedAt = Date.now();
+      if (message.consumed !== false) entry.updatedAt = Date.now();
       state.activeEntryId = message.consumed === false ? id : null;
       return { finished: true, activePayload: buildCanvasClipboardActivePayload(state) };
     }
 
     return { error: 'unsupported_operation' };
-  });
+  }, operation === 'get-state');
 }
 
 function hasRunnableCanvasForegroundPort() {
@@ -372,24 +377,25 @@ function isCanvasPermanentBookmarkDirtySyncLeaseExpired(lease, now = Date.now())
   return !lease || (now - lease.startedAt) > CANVAS_PERMANENT_BOOKMARK_DIRTY_SYNC_LEASE_MAX_AGE_MS;
 }
 
-function storageLocalGet(keys) {
-  return new Promise((resolve) => {
+function storageLocalGet(keys, strict = false) {
+  return new Promise((resolve, reject) => {
+    const fail = () => strict ? reject(new Error('storage_read_failed')) : resolve({});
     try {
       const result = browserAPI.storage.local.get(keys, (items) => {
         try {
           const err = browserAPI?.runtime?.lastError;
           if (err) {
-            resolve({});
+            fail();
             return;
           }
         } catch (_) { }
         resolve(items || {});
       });
       if (result && typeof result.then === 'function') {
-        result.then((items) => resolve(items || {})).catch(() => resolve({}));
+        result.then((items) => resolve(items || {})).catch(fail);
       }
     } catch (_) {
-      resolve({});
+      fail();
     }
   });
 }

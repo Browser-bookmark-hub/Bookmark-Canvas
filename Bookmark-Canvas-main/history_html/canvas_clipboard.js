@@ -18,6 +18,7 @@
     let state = { version: 1, limit: DEFAULT_LIMIT, ttl: DEFAULT_TTL_MINUTES, activeEntryId: null, entries: [] };
     let initialized = false;
     let writeChain = Promise.resolve();
+    let pendingStructuredWrite = null;
     let selectedIds = new Set();
     let itemTooltip = null;
 
@@ -138,17 +139,17 @@
             activeEntryId: null,
             entries: clone(state.entries)
         };
-        writeChain = writeChain.then(() => new Promise((resolve) => {
+        writeChain = writeChain.catch(() => {}).then(() => new Promise((resolve, reject) => {
             const area = getArea();
             if (!area) {
-                try { localStorage.setItem(STORAGE_KEY, JSON.stringify(snapshot)); } catch (_) {}
+                try { localStorage.setItem(STORAGE_KEY, JSON.stringify(snapshot)); } catch (error) { reject(error); }
                 resolve();
                 return;
             }
             try {
-                const result = area.set({ [STORAGE_KEY]: snapshot }, () => resolve());
-                if (result && typeof result.then === 'function') result.then(() => resolve()).catch(() => resolve());
-            } catch (_) { resolve(); }
+                const result = area.set({ [STORAGE_KEY]: snapshot }, () => global.chrome?.runtime?.lastError ? reject(new Error('clipboard_write_failed')) : resolve());
+                if (result && typeof result.then === 'function') result.then(() => resolve()).catch(reject);
+            } catch (error) { reject(error); }
         }));
         return writeChain;
     }
@@ -174,7 +175,13 @@
 
     async function mutateInBackground(operation, details = {}) {
         const response = await sendRuntimeMessage({ action: 'canvasClipboardMutate', operation, ...details });
-        if (!response || response.success !== true || !response.state) return null;
+        if (!response || response.success !== true || !response.state) {
+            const runtime = global.chrome?.runtime || global.browser?.runtime;
+            // A failed background request may already have claimed the cut.
+            // Never retry it locally or overwrite another page's history.
+            if (runtime?.sendMessage) throw new Error(text('剪贴板读写失败，请检查历史记录', 'Clipboard update failed. Check clipboard history.'));
+            return null;
+        }
         state = normalize(response.state);
         initialized = true;
         return response;
@@ -227,16 +234,19 @@
         try { return crypto.randomUUID(); } catch (_) { return `clipboard-${Date.now()}-${Math.random().toString(16).slice(2)}`; }
     }
 
-    async function addStructured(data, options = {}) {
+    function addStructured(data) {
+        const write = saveStructuredEntry(data);
+        pendingStructuredWrite = write;
+        return write.finally(() => {
+            if (pendingStructuredWrite === write) pendingStructuredWrite = null;
+        });
+    }
+
+    async function saveStructuredEntry(data) {
         await init();
         const now = Date.now();
         const next = clone(data || {});
         if (!next || next.__canvasClipboardCancelled || !Array.isArray(next.payload) || !next.payload.length) return null;
-        const oldActive = getActiveEntry();
-        if (oldActive && oldActive.currentOperation === 'cut' && oldActive.cutState === 'pending') {
-            oldActive.cutState = 'superseded';
-            oldActive.currentOperation = null;
-        }
         const entry = {
             id: makeId(),
             kind: 'structured',
@@ -249,10 +259,19 @@
             summary: summarizeStructured(next)
         };
         const remote = await mutateInBackground('add-entry', { entry });
+        if (remote && data.__canvasClipboardCancelled && entry.currentOperation === 'cut') {
+            await cancelActiveCut(entry.id);
+            return null;
+        }
         if (remote) {
             selectedIds.clear();
             notify();
             return remote.activePayload || getActivePayload();
+        }
+        const oldActive = getActiveEntry();
+        if (oldActive?.currentOperation === 'cut' && oldActive.cutState === 'pending') {
+            oldActive.cutState = 'superseded';
+            oldActive.currentOperation = null;
         }
         state.entries.unshift(entry);
         state.entries = state.entries.slice(0, state.limit);
@@ -268,11 +287,6 @@
         const value = String(rawText ?? '');
         if (!value.trim()) return null;
         const now = Date.now();
-        const oldActive = getActiveEntry();
-        if (oldActive && oldActive.currentOperation === 'cut' && oldActive.cutState === 'pending') {
-            oldActive.cutState = 'superseded';
-            oldActive.currentOperation = null;
-        }
         const entry = {
             id: makeId(), kind: 'text', originalOperation: 'copy', currentOperation: 'copy', cutState: null,
             createdAt: now, updatedAt: now, data: { text: value },
@@ -283,6 +297,11 @@
             selectedIds.clear();
             notify();
             return remote.activePayload || getActivePayload();
+        }
+        const oldActive = getActiveEntry();
+        if (oldActive?.currentOperation === 'cut' && oldActive.cutState === 'pending') {
+            oldActive.cutState = 'superseded';
+            oldActive.currentOperation = null;
         }
         state.entries.unshift(entry);
         state.entries = state.entries.slice(0, state.limit);
@@ -320,14 +339,27 @@
     }
 
     async function claimActiveStructuredForPaste() {
+        // A paste immediately after cut must wait for this page's entry ID.
+        // Never substitute a later clipboard selection for the pending one.
+        const pending = pendingStructuredWrite;
         await init();
-        const remote = await mutateInBackground('claim-active-structured');
+        const entryId = pending ? (await pending)?.entryId : getActiveEntry()?.id;
+        if (!entryId || entryId !== getActiveEntry()?.id) return null;
+        const remote = await mutateInBackground('claim-active-structured', { entryId });
         if (remote) {
             notify();
             return remote.activePayload || null;
         }
         const payload = getActivePayload();
         if (!payload || payload.source === 'text') return null;
+        if (payload.action === 'cut') {
+            const entry = getActiveEntry();
+            entry.cutState = 'claimed';
+            entry.currentOperation = null;
+            state.activeEntryId = null;
+            await persist();
+            notify();
+        }
         return payload;
     }
 
@@ -339,8 +371,14 @@
             notify();
             return remote.finished === true;
         }
-        if (consumed) return consumeActiveCut();
-        return false;
+        const entry = state.entries.find(item => item.id === id);
+        if (state.activeEntryId || entry?.cutState !== 'claimed') return false;
+        entry.cutState = consumed ? 'consumed' : 'pending';
+        entry.currentOperation = consumed ? null : 'cut';
+        state.activeEntryId = consumed ? null : id;
+        await persist();
+        notify();
+        return true;
     }
 
     async function cancelActiveCut(entryId = null) {
@@ -352,7 +390,7 @@
             return remote.cancelled === true;
         }
         const entry = getActiveEntry();
-        if (!entry || entry.currentOperation !== 'cut') return false;
+        if (!entry || entry.id !== entryId || entry.currentOperation !== 'cut') return false;
         entry.cutState = 'cancelled';
         entry.currentOperation = null;
         entry.updatedAt = Date.now();
@@ -688,14 +726,20 @@
         });
     }
 
+    function reportClipboardError(error) {
+        const message = error.message || String(error);
+        if (typeof global.showToast === 'function') global.showToast(message);
+        else global.alert(message);
+    }
+
     function bindUi() {
         const modal = document.getElementById('canvasClipboardModal');
         if (!modal || modal.dataset.clipboardBound === 'true') return;
         modal.dataset.clipboardBound = 'true';
         document.getElementById('canvasClipboardModalClose')?.addEventListener('click', () => { hideItemTooltip(); modal.style.display = 'none'; });
-        document.getElementById('canvasClipboardApplyBtn')?.addEventListener('click', async () => { await activateSelected(); });
+        document.getElementById('canvasClipboardApplyBtn')?.addEventListener('click', async () => { await activateSelected().catch(reportClipboardError); });
         document.getElementById('canvasClipboardCancelBtn')?.addEventListener('click', () => { selectedIds.clear(); render(); });
-        document.getElementById('canvasClipboardClearBtn')?.addEventListener('click', async () => { if (confirm(text('清空全部剪贴板记录？', 'Clear all clipboard records?'))) await clear(); });
+        document.getElementById('canvasClipboardClearBtn')?.addEventListener('click', async () => { if (confirm(text('清空全部剪贴板记录？', 'Clear all clipboard records?'))) await clear().catch(reportClipboardError); });
         document.getElementById('canvasClipboardSettingsBtn')?.addEventListener('click', () => {
             const settings = document.getElementById('canvasClipboardSettings');
             const inputLimit = document.getElementById('canvasClipboardLimitInput');
@@ -708,7 +752,7 @@
         document.getElementById('canvasClipboardSaveSettingsBtn')?.addEventListener('click', async () => {
             const inputLimit = document.getElementById('canvasClipboardLimitInput');
             const inputTtl = document.getElementById('canvasClipboardTtlInput');
-            await saveSettings(inputLimit && inputLimit.value, inputTtl && inputTtl.value);
+            await saveSettings(inputLimit && inputLimit.value, inputTtl && inputTtl.value).catch(reportClipboardError);
             const settings = document.getElementById('canvasClipboardSettings');
             if (settings) settings.hidden = true;
             repositionModal(modal);
@@ -724,7 +768,7 @@
             const target = event.target;
             const button = target && target.closest && target.closest('[data-clipboard-delete]');
             if (button) {
-                await removeEntry(button.dataset.clipboardDelete);
+                await removeEntry(button.dataset.clipboardDelete).catch(reportClipboardError);
                 return;
             }
             if (target && target.closest && target.closest('[data-clipboard-check]')) return;
@@ -752,7 +796,7 @@
             hideItemTooltip();
             modal.style.display = 'none';
         });
-        document.addEventListener('copy', (event) => { if (!shouldCaptureTextCopy(event)) return; const selection = getCopiedCanvasText(event); if (selection.trim()) addText(selection); });
+        document.addEventListener('copy', (event) => { if (!shouldCaptureTextCopy(event)) return; const selection = getCopiedCanvasText(event); if (selection.trim()) addText(selection).catch(reportClipboardError); });
     }
 
     global.addEventListener('storage', (event) => {

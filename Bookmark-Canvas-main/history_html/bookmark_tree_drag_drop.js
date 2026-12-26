@@ -210,23 +210,6 @@ function getTempManager() {
     return (window.CanvasModule && window.CanvasModule.temp) ? window.CanvasModule.temp : null;
 }
 
-function isTempDescendantOf(sectionId, childId, parentFolderId) {
-    if (!childId || !parentFolderId) return false;
-    if (childId === parentFolderId) return true;
-    let currentId = childId;
-    let iterations = 0;
-    while (currentId && iterations < 100) {
-        iterations++;
-        const manager = getTempManager();
-        if (!manager || typeof manager.findItem !== 'function') break;
-        const entry = manager.findItem(sectionId, currentId);
-        if (!entry || !entry.parent) break;
-        if (entry.parent.id === parentFolderId) return true;
-        currentId = entry.parent.id;
-    }
-    return false;
-}
-
 async function isPermanentDescendantOf(childId, parentFolderId) {
     if (!childId || !parentFolderId) return false;
     if (childId === parentFolderId) return true;
@@ -1035,50 +1018,17 @@ async function handleDragEnd(e) {
                         } catch (_) { }
                     }
                 } else {
-                    // 单个临时节点拖到画布空白 → 创建新临时栏目
-                    let __singleDragSuccess = false;
-                    const __singleSourceSectionId = draggedNodeSectionId;
-                    const __singleSourceTreeType = draggedNodeTreeType;
-                    if (window.CanvasModule && window.CanvasModule.temp && typeof window.CanvasModule.temp.extractPayload === 'function') {
+                    if (draggedNodeTreeType === 'temporary' && draggedNodeId && draggedNodeSectionId) {
                         try {
-                            const payload = window.CanvasModule.temp.extractPayload(__singleSourceSectionId, [draggedNodeId]);
-                            if (payload && payload.length) {
-                                const state = window.CanvasModule?.CanvasState || window.CanvasState || {};
-                                const zoom = state.zoom || 1;
-                                const panX = state.panOffsetX || 0;
-                                const panY = state.panOffsetY || 0;
-                                const x = (dropX - rect.left - panX) / zoom;
-                                const y = (dropY - rect.top - panY) / zoom;
-                                const newSecId = await window.CanvasModule.createTempNode({
-                                    multi: true,
-                                    permanentIds: [],
-                                    title: formatTimestampForTitle(),
-                                    label: currentLang === 'zh_CN' ? '卡片' : 'Card'
-                                }, x, y);
-                                if (newSecId) {
-                                    window.CanvasModule.temp.insertFromPayload(newSecId, null, payload, null, { defaultCollapseFolders: true });
-                                    window.CanvasModule.temp.removeItems(__singleSourceSectionId, [draggedNodeId]);
-                                    __singleDragSuccess = true;
-                                }
-                            }
+                            const state = window.CanvasModule.CanvasState || {};
+                            const x = (dropX - rect.left - (state.panOffsetX || 0)) / (state.zoom || 1);
+                            const y = (dropY - rect.top - (state.panOffsetY || 0)) / (state.zoom || 1);
+                            await window.CanvasModule.createTempNode({
+                                source: 'temporary', sectionId: draggedNodeSectionId, id: draggedNodeId
+                            }, x, y);
                         } catch (error) {
-                            console.error('[拖拽] 单个临时节点拖动到画布失败:', error);
+                            alert('拖拽失败: ' + error.message);
                         }
-                    }
-                    // 兜底：拖动失败时（extractPayload 空、createTempNode 失败、异常等），
-                    // 项目仍在 CanvasState 中但 DOM 可能不一致（尤其懒惰加载后 CRUD 导致树重建的场景），
-                    // 刷新源临时栏目的树，让项目重新出现在根目录。
-                    if (!__singleDragSuccess && __singleSourceTreeType === 'temporary' && __singleSourceSectionId) {
-                        try {
-                            const tempApi = window.CanvasModule && window.CanvasModule.temp;
-                            const section = (tempApi && typeof tempApi.getSection === 'function')
-                                ? tempApi.getSection(__singleSourceSectionId)
-                                : null;
-                            if (section && typeof window.refreshTempSectionTreeInPlace === 'function') {
-                                console.warn('[拖拽兜底] 临时栏目拖出失败，刷新源栏目树确保项目可见');
-                                window.refreshTempSectionTreeInPlace(section);
-                            }
-                        } catch (_) { }
                     }
                 }
             }
@@ -1281,20 +1231,17 @@ async function computePermanentInsertion(targetId, targetIsFolder, position) {
 function computeTempInsertion(sectionId, targetId, position) {
     position = position || 'inside';
     const manager = getTempManager();
-    if (!manager) {
-        return { parentId: null, index: null };
-    }
+    if (!manager || !sectionId) throw new Error('目标栏目已失效');
+    if (targetId == null) return { parentId: null, index: null };
     const entry = manager.findItem(sectionId, targetId);
-    if (!entry || !entry.item) {
-        return { parentId: null, index: null };
-    }
+    if (!entry?.item) throw new Error('目标条目已失效');
     if (position === 'inside' && entry.item.type === 'folder') {
         const children = entry.item.children || [];
         return { parentId: entry.item.id, index: children.length };
     }
     const parentId = entry.parent ? entry.parent.id : null;
     const index = position === 'before' ? entry.index : entry.index + 1;
-    return { parentId, index };
+    return { parentId, index, anchorId: targetId, anchorIndex: entry.index };
 }
 
 async function createBookmarkFromPayload(parentId, index, payload, tagUpdates = null, options = {}) {
@@ -1428,6 +1375,9 @@ async function moveBookmark(dragNodeId, targetId, targetIsFolder, context) {
     const { sourceTreeType = 'permanent', sourceSectionId = null, targetTreeType = 'permanent', targetSectionId = null, position = 'inside' } = context || {};
     const manager = getTempManager();
     try {
+        if ((sourceTreeType === 'temporary' || targetTreeType === 'temporary') && !manager) {
+            throw new Error('临时栏目管理器不可用');
+        }
         const isDraggedNodeSelected = isBookmarkTreeBatchDragSelection(dragNodeId);
 
         if (isDraggedNodeSelected) {
@@ -1439,9 +1389,8 @@ async function moveBookmark(dragNodeId, targetId, targetIsFolder, context) {
                 const meta = selectedNodeMeta.get(id);
                 const treeType = meta ? meta.treeType : 'permanent';
                 if (treeType === 'temporary') {
-                    if (meta.sectionId) {
-                        tempNodes.push({ id, sectionId: meta.sectionId });
-                    }
+                    if (!meta.sectionId) throw new Error('临时来源已失效');
+                    tempNodes.push({ id, sectionId: meta.sectionId });
                 } else {
                     permanentIds.push(id);
                 }
@@ -1449,71 +1398,17 @@ async function moveBookmark(dragNodeId, targetId, targetIsFolder, context) {
 
             // A. Target is temporary tree
             if (targetTreeType === 'temporary' && manager) {
-                const targetInfo = computeTempInsertion(targetSectionId || sourceSectionId, targetId, position);
-
-                // Check for cyclic/self-containment move in temporary selection
-                for (const node of tempNodes) {
-                    const isFolder = node.isFolder || (manager && typeof manager.findItem === 'function' && manager.findItem(node.sectionId, node.id)?.item?.type === 'folder');
-                    if (isFolder && isTempDescendantOf(targetSectionId || sourceSectionId, targetInfo.parentId, node.id)) {
-                        const msg = (typeof currentLang !== 'undefined' && currentLang === 'en')
-                            ? "Cannot move a folder to itself or its descendants."
-                            : "不能将文件夹移动到自身或其子文件夹中。";
-                        if (typeof showCanvasToast === 'function') {
-                            showCanvasToast(msg, 'warning');
-                        } else if (typeof showToast === 'function') {
-                            showToast(msg);
-                        } else {
-                            alert(msg);
-                        }
-                        return; // Abort drop operation
+                const payload = [];
+                if (permanentIds.length) {
+                    await ensurePermanentMetadataLoadedForPayloads();
+                    for (const id of permanentIds) {
+                        const [node] = await chrome.bookmarks.getSubTree(id);
+                        if (!node) throw new Error('永久来源已失效');
+                        payload.push(serializeBookmarkNode(node));
                     }
                 }
-
-                const bySection = new Map();
-                tempNodes.forEach(n => {
-                    if (!bySection.has(n.sectionId)) bySection.set(n.sectionId, []);
-                    bySection.get(n.sectionId).push(n.id);
-                });
-
-                if (permanentIds.length === 0 && bySection.size === 1 && bySection.has(targetSectionId)) {
-                    // Only same-section temporary items: just move within
-                    const ids = bySection.get(targetSectionId);
-                    manager.moveWithin(targetSectionId, ids, targetInfo.parentId, targetInfo.index);
-                } else {
-                    const payload = [];
-
-                    // 1. Serialize permanent selections
-                    if (permanentIds.length > 0) {
-                        await ensurePermanentMetadataLoadedForPayloads();
-                        for (const id of permanentIds) {
-                            let sourceNode = await readPermanentNodeFromBcs(id);
-                            if (!sourceNode) {
-                                const nodes = await chrome.bookmarks.getSubTree(id);
-                                sourceNode = nodes && nodes[0] ? nodes[0] : null;
-                            }
-                            if (sourceNode) {
-                                payload.push(serializeBookmarkNode(sourceNode));
-                            }
-                        }
-                    }
-
-                    // 2. Extract temporary selections
-                    bySection.forEach((ids, secId) => {
-                        const p = manager.extractPayload(secId, ids);
-                        if (p && p.length) {
-                            payload.push(...p);
-                        }
-                    });
-
-                    // 3. Insert into target section (collapse folders by default)
-                    manager.insertFromPayload(targetSectionId, targetInfo.parentId, payload, targetInfo.index, { defaultCollapseFolders: true });
-
-                    // 4. Remove source temporary items
-                    bySection.forEach((ids, secId) => {
-                        manager.removeItems(secId, ids);
-                    });
-                }
-
+                const target = computeTempInsertion(targetSectionId, targetId, position);
+                await manager.transfer(tempNodes, { sectionId: targetSectionId, ...target }, { payload });
                 try { exitSelectMode(); } catch (_) { }
                 return;
             }
@@ -1548,20 +1443,8 @@ async function moveBookmark(dragNodeId, targetId, targetIsFolder, context) {
                     }
                 }
 
-                // Group temporary nodes by sectionId
-                const bySection = new Map();
-                tempNodes.forEach(n => {
-                    if (!bySection.has(n.sectionId)) bySection.set(n.sectionId, []);
-                    bySection.get(n.sectionId).push(n.id);
-                });
-
-                const tempPayload = [];
-                bySection.forEach((ids, secId) => {
-                    const p = manager.extractPayload(secId, ids);
-                    if (p && p.length) {
-                        tempPayload.push(...p);
-                    }
-                });
+                const snapshot = tempNodes.length ? manager.snapshotTransfer(tempNodes) : null;
+                const tempPayload = snapshot?.payload || [];
 
                 // Calculate total operations (permanent nodes are moved, temporary nodes are created)
                 const totalNodesToAdd = countPayloadNodes(tempPayload);
@@ -1677,29 +1560,13 @@ async function moveBookmark(dragNodeId, targetId, targetIsFolder, context) {
                     }
 
                     // 2. Create permanent bookmarks from temporary payloads
-                    let currIndex = typeof effectiveBatchInsertIndex === 'number'
+                    const currIndex = typeof effectiveBatchInsertIndex === 'number'
                         ? effectiveBatchInsertIndex + permanentIds.length
                         : null;
-                    const tagUpdates = [];
-                    if (tempPayload.length > 0) {
-                        for (const item of tempPayload) {
-                            await createBookmarkFromPayload(insertInfo.parentId, currIndex, item, tagUpdates, createOptions);
-                            if (typeof currIndex === 'number') {
-                                currIndex++;
-                            }
-                        }
-                    }
-
                     if (useBulkMute && createdEvents.length > 0 && window.__canvasBookmarkBulkMode && typeof window.__canvasBookmarkBulkMode.flushEvents === 'function') {
                         await window.__canvasBookmarkBulkMode.flushEvents(createdEvents, 'drag-batch-to-permanent');
                     }
-                    await flushPermanentMetadataUpdates(tagUpdates, noteUpdates, 'drag-batch-to-permanent');
-
-                    // 3. Remove source temporary items only
-                    bySection.forEach((ids, secId) => {
-                        manager.removeItems(secId, ids);
-                    });
-
+                    if (snapshot) await moveTempToPermanent(snapshot, insertInfo.parentId, currIndex);
                 } finally {
                     if (loadingToast) loadingToast.close();
                     if (useBulkMute && typeof window !== 'undefined' && typeof window.endBookmarkBulkMute === 'function' && muteSession && muteSession.active) {
@@ -1714,98 +1581,26 @@ async function moveBookmark(dragNodeId, targetId, targetIsFolder, context) {
 
         // 1. 临时栏目 -> 临时栏目
         if (sourceTreeType === 'temporary' && targetTreeType === 'temporary' && manager) {
-            // 单个拖拽逻辑（多选逻辑已由顶部 if (isDraggedNodeSelected) 处理并 return）
-            const targetInfo = computeTempInsertion(targetSectionId || sourceSectionId, targetId, position);
-            
-            // Check for cyclic/self-containment move in single temporary item
-            const isFolder = manager && typeof manager.findItem === 'function' && manager.findItem(sourceSectionId, dragNodeId)?.item?.type === 'folder';
-            if (isFolder && isTempDescendantOf(targetSectionId || sourceSectionId, targetInfo.parentId, dragNodeId)) {
-                const msg = (typeof currentLang !== 'undefined' && currentLang === 'en')
-                    ? "Cannot move a folder to itself or its descendants."
-                    : "不能将文件夹移动到自身或其子文件夹中。";
-                if (typeof showCanvasToast === 'function') {
-                    showCanvasToast(msg, 'warning');
-                } else if (typeof showToast === 'function') {
-                    showToast(msg);
-                } else {
-                    alert(msg);
-                }
-                return; // Abort
-            }
-
-            if (sourceSectionId === targetSectionId) {
-                manager.moveWithin(sourceSectionId, [dragNodeId], targetInfo.parentId, targetInfo.index);
-            } else {
-                manager.moveAcross(sourceSectionId, targetSectionId, [dragNodeId], targetInfo.parentId, targetInfo.index);
-            }
+            const target = computeTempInsertion(targetSectionId, targetId, position);
+            await manager.transfer([{ sectionId: sourceSectionId, id: dragNodeId }], { sectionId: targetSectionId, ...target });
             return;
         }
 
         // 2. 临时栏目 -> 永久栏目
         if (sourceTreeType === 'temporary' && targetTreeType === 'permanent' && manager && chrome && chrome.bookmarks) {
-            // 单个拖拽逻辑（多选逻辑已由顶部 if (isDraggedNodeSelected) 处理并 return）
-            const payload = manager.extractPayload(sourceSectionId, [dragNodeId]);
             const { parentId, index } = await computePermanentInsertion(targetId, targetIsFolder, position);
-            
-            const totalNodes = countPayloadNodes(payload);
-            const useBulkMute = totalNodes > 1;
-            let muteSession = null;
-            let loadingToast = null;
-            
-            if (useBulkMute && typeof window !== 'undefined' && typeof window.beginBookmarkBulkMute === 'function') {
-                muteSession = await window.beginBookmarkBulkMute('drag-temp-to-permanent');
-            }
-            if (typeof window !== 'undefined' && typeof window.showLoadingToast === 'function' && totalNodes > 30) {
-                const msg = typeof currentLang !== 'undefined' && currentLang === 'en' ? `Moving ${totalNodes} items...` : `正在移动 ${totalNodes} 项...`;
-                loadingToast = window.showLoadingToast(msg);
-            }
-            const progressTracker = {
-                total: totalNodes,
-                current: 0,
-                startTime: Date.now()
-            };
-            const createdEvents = [];
-            const noteUpdates = [];
-            const createOptions = { createdEvents, progressTracker, loadingToast, noteUpdates };
-            try {
-                const tagUpdates = [];
-                for (const item of payload) {
-                    await createBookmarkFromPayload(parentId, index, item, tagUpdates, createOptions);
-                }
-
-                if (useBulkMute && createdEvents.length > 0 && window.__canvasBookmarkBulkMode && typeof window.__canvasBookmarkBulkMode.flushEvents === 'function') {
-                    await window.__canvasBookmarkBulkMode.flushEvents(createdEvents, 'drag-temp-to-permanent');
-                }
-                await flushPermanentMetadataUpdates(tagUpdates, noteUpdates, 'drag-temp-to-permanent');
-
-                // Delete the source temporary items
-                manager.removeItems(sourceSectionId, [dragNodeId]);
-            } finally {
-                if (loadingToast) loadingToast.close();
-                if (useBulkMute && typeof window !== 'undefined' && typeof window.endBookmarkBulkMute === 'function' && muteSession && muteSession.active) {
-                    await window.endBookmarkBulkMute('drag-temp-to-permanent', { refreshTree: true });
-                }
-            }
-            ;
+            const snapshot = manager.snapshotTransfer([{ sectionId: sourceSectionId, id: dragNodeId }]);
+            await moveTempToPermanent(snapshot, parentId, index);
             return;
         }
 
         // 3. 永久栏目 -> 临时栏目
         if (sourceTreeType === 'permanent' && targetTreeType === 'temporary' && manager && chrome && chrome.bookmarks) {
-            // 单个拖拽逻辑（多选逻辑已由顶部 if (isDraggedNodeSelected) 处理并 return）
-            let payload = [];
             await ensurePermanentMetadataLoadedForPayloads();
-            let sourceNode = await readPermanentNodeFromBcs(dragNodeId);
-            if (!sourceNode) {
-                const nodes = await chrome.bookmarks.getSubTree(dragNodeId);
-                sourceNode = nodes && nodes[0] ? nodes[0] : null;
-            }
-            if (sourceNode) {
-                payload = [serializeBookmarkNode(sourceNode)];
-            }
-
-            const targetInfo = computeTempInsertion(targetSectionId, targetId, position);
-            manager.insertFromPayload(targetSectionId, targetInfo.parentId, payload, targetInfo.index, { defaultCollapseFolders: true });
+            const [sourceNode] = await chrome.bookmarks.getSubTree(dragNodeId);
+            if (!sourceNode) throw new Error('永久来源已失效');
+            const target = computeTempInsertion(targetSectionId, targetId, position);
+            await manager.transfer([], { sectionId: targetSectionId, ...target }, { payload: [serializeBookmarkNode(sourceNode)] });
             return;
         }
 
@@ -1888,10 +1683,8 @@ async function moveBookmark(dragNodeId, targetId, targetIsFolder, context) {
         ;
 
     } catch (error) {
-        if (error && error.message && (error.message.includes('move parent is missing') || error.message.includes('root bookmark folders'))) {
-            return;
-        }
         console.error('[拖拽] 移动操作失败:', error);
+        alert('移动失败: ' + error.message);
     }
 }
 

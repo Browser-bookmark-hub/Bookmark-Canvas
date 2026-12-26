@@ -1446,6 +1446,7 @@ async function __applyOverwriteImportedCanvasState(parsedTempState, bridge, pars
     };
     const persisted = await bridge.saveCanvasTempStateToBcsStorage(stateForOverwrite, {
         immediate: true,
+        replaceCanvas: true,
         storagePatch,
         importedViews,
         preferStoragePermanentLayout: true,
