@@ -1555,3 +1555,71 @@ test('Canvas research only reads exact cards and scoped ledgers, with no flush, 
     assert.match((await query({ op: 'next', cursor: first.cursor })).error, /cursor/);
   } finally { h.close(); }
 });
+
+test('maximized JSON and HTML exports read the selected card without preparing the whole canvas', async () => {
+  const h = harness();
+  const { c, state } = h;
+  try {
+    const menu = read('bookmark_tree_context_menu.js');
+    for (const name of ['__buildTemporaryObjectJsonPayload', '__getBookmarkTreeObjectPermanentCopySlot', '__buildPermanentObjectJsonPayload']) {
+      vm.runInContext(extract(menu, name), c);
+    }
+    const section = { id: 'temp-a', title: 'Selected', label: '1', descriptionMd: 'TempNote',
+      items: [{ id: 'item-a', type: 'bookmark', title: 'Local', url: 'https://local.test' }] };
+    state.tempSections.push({ id: 'temp-b', title: 'Other', items: [{ url: 'https://other.test' }] }, section);
+    const copies = () => [{ id: 'copy-c', displayIndex: 2 }];
+    const globalWork = [], downloads = [], reads = [];
+    Object.assign(c, {
+      Blob, getTempSectionLabel: s => s.label, getCanvasExportDownloadFolder: () => 'exports',
+      CanvasModule: { temp: { getSection: id => state.tempSections.find(s => s.id === id) }, ensurePermanentSectionCopyDisplayIndexes: copies },
+      __ensurePermanentSectionCopyDisplayIndexes: copies,
+      __getCanvasPermanentBookmarkDirtyStateFromBackground: async () => ({ dirty: true }),
+      __syncPermanentMainTreeFromChromeBookmarks: async () => { reads.push('refresh'); return { skipped: false }; },
+      __ensurePermanentMainContentInBcs: async options => {
+        assert.equal(options.treeOnly, true);
+        reads.push('html');
+        return { tree: tree() };
+      },
+      __bcsStorageGet: async () => ({ 'bcs:perm:copy-copy-c': { descriptionMd: 'CopyNote' } }),
+      alert() {}, chrome: { runtime: {}, downloads: { download: opts => downloads.push(opts) } }
+    });
+    c.localStorage.setItem('bcs:perm:tip-main', 'MainNote');
+    c.localStorage.setItem('bcs:perm:tip-copy-copy-c', 'CopyNote');
+    c.URL.createObjectURL = blob => blob;
+    const bridge = c.CanvasProtocolBridge;
+    bridge.readPermanentMainContentFromBcs = async options => {
+      assert.equal(options.requireStoredIdentityMap, true);
+      reads.push('json');
+      return { tree: tree(), identityMap: [], descriptionMd: 'MainNote' };
+    };
+    bridge.buildPermanentMainSyncPayload = content => ({ ...content, slot: 'A' });
+    for (const key of ['saveTempNodes', 'savePermanentSectionPosition', '__flushMdEditorsForExport', '__bcsStorageGetAll']) {
+      c[key] = () => globalWork.push(key);
+    }
+    bridge.buildExportSandbox = () => globalWork.push('sandbox');
+    bridge.processExportSandboxForExport = () => globalWork.push('process');
+    for (const [target, note] of [
+      [{ type: 'temp-node', id: section.id }, 'TempNote'],
+      [{ type: 'permanent' }, 'MainNote'],
+      [{ type: 'permanent-copy', copyId: 'copy-c' }, 'CopyNote']
+    ]) {
+      for (const format of ['json', 'html']) {
+        await c.exportCanvasPackage({ singleFile: true, mode: 'fullscreen-' + format, fullscreenTarget: target });
+        const temp = target.type === 'temp-node';
+        assert.deepEqual(reads.splice(0), temp ? [] : ['refresh', format]);
+        assert.equal(downloads.length, 1);
+        const { filename, url } = downloads.shift();
+        assert.ok(filename.startsWith('exports/书签画布-全屏-') && filename.endsWith('.' + format));
+        const data = await url.text();
+        assert.ok(data.includes(note));
+        assert.ok(data.includes(temp ? 'https://local.test' : 'https://example.test'));
+        assert.doesNotMatch(data, /other\.test/);
+        assert.ok(!data.includes(temp ? 'https://example.test' : 'https://local.test'));
+        if (format === 'html') assert.match(data, /^<!DOCTYPE NETSCAPE-Bookmark-file-1>/);
+        else if (temp) assert.equal(JSON.parse(data).id, section.id);
+        else assert.equal(JSON.parse(data).slot, target.copyId ? 'C' : 'A');
+      }
+    }
+    assert.deepEqual(globalWork, []);
+  } finally { h.close(); }
+});

@@ -8202,25 +8202,29 @@ function __cloneForSandbox(state) {
     try { return JSON.parse(JSON.stringify(state)); } catch (_) { return null; }
 }
 
+async function __refreshPermanentTreeForExport(reason = 'export') {
+    try {
+        const dirtyState = await __getCanvasPermanentBookmarkDirtyStateFromBackground();
+        if (dirtyState && dirtyState.dirty) {
+            const syncResult = await __syncPermanentMainTreeFromChromeBookmarks({
+                reason,
+                assumeClean: false
+            });
+            if (syncResult && !syncResult.skipped) {
+                try { __clearPermanentTreeRenderCachesAfterStorageUpdate(); } catch (_) { }
+            }
+        }
+    } catch (e) {
+        console.warn('[Export Sandbox] background dirty sync failed; continuing with current BCS state:', e);
+    }
+}
+
 async function __buildExportSandbox(options = {}) {
     if (!(options && options.skipRuntimeFlush === true)) {
         await __flushRuntimeCanvasStateToBcs(options);
     }
     if (!(options && options.skipBackgroundDirtySync === true)) {
-        try {
-            const dirtyState = await __getCanvasPermanentBookmarkDirtyStateFromBackground();
-            if (dirtyState && dirtyState.dirty) {
-                const syncResult = await __syncPermanentMainTreeFromChromeBookmarks({
-                    reason: String(options && options.reason || 'export'),
-                    assumeClean: false
-                });
-                if (syncResult && !syncResult.skipped) {
-                    try { __clearPermanentTreeRenderCachesAfterStorageUpdate(); } catch (_) { }
-                }
-            }
-        } catch (e) {
-            console.warn('[Export Sandbox] background dirty sync failed; continuing with current BCS state:', e);
-        }
+        await __refreshPermanentTreeForExport(String(options && options.reason || 'export'));
     }
     const all = await __bcsStorageGetAll();
     const permMainRaw = await __readPermanentMainContentFromBcs({ skipIdentityMapHeal: true });

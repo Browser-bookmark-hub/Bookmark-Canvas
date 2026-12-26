@@ -3726,7 +3726,7 @@ function __getFullscreenExportTargetLabel(descriptor) {
 
     if (descriptor.type === 'temp-node') {
         const sectionId = String(descriptor.id || '').trim();
-        const section = (CanvasState.tempSections || []).find((item) => item && item.id === sectionId);
+        const section = window.CanvasModule.temp.getSection(sectionId);
         if (!section) return isEn ? 'Temporary Section' : '临时栏目';
         const label = getTempSectionLabel(section);
         const title = __getSingleLinePreview(section.title, (isEn ? 'Temporary Section' : '临时栏目'));
@@ -4748,31 +4748,6 @@ async function __buildExportGuide(guideNames, isEn, exportRoot, vaultPrefix, per
 async function exportCanvasPackage(options = {}) {
     const exportMode = options.mode || 'obsidian';
     const { isEn } = __getLang();
-    
-    // Check if options contains guideNames passed from dialog, otherwise fetch from storage
-    const guideNames = (options && Array.isArray(options.guideNames) && options.guideNames.length > 0) 
-        ? options.guideNames 
-        : __getExportGuideNamesFromStorage();
-
-    try { __flushMdEditorsForExport(); } catch (_) { }
-    try { saveTempNodes(); } catch (_) { }
-    try { savePermanentSectionPosition(); } catch (_) { }
-
-    // Build an in-memory sandbox first and run the syncId/identityMap pipeline against the
-    // clone. The live chrome.storage.local data is not touched.
-    let __exportSandbox = null;
-    try {
-        const bridge = (typeof window !== 'undefined') ? window.CanvasProtocolBridge : null;
-        if (bridge && typeof bridge.buildExportSandbox === 'function') {
-            __exportSandbox = await bridge.buildExportSandbox({ reason: 'export' });
-            if (__exportSandbox) {
-                bridge.processExportSandboxForExport(__exportSandbox);
-            }
-        }
-    } catch (e) {
-        console.warn('[Export] sandbox/backup pipeline failed:', e);
-    }
-
     const { ymd } = __canvasExportTimeParts();
 
     // zip 保存到浏览器默认下载目录下的统一父目录（根据语言动态选择）
@@ -4780,17 +4755,10 @@ async function exportCanvasPackage(options = {}) {
     const downloadFolder = typeof getCanvasExportDownloadFolder === 'function'
         ? getCanvasExportDownloadFolder()
         : [getCanvasExportRootFolder(), getCanvasExportFolder()].filter(Boolean).join('/');
-    const files = [];
     const fullscreenTarget = (options && options.fullscreenTarget && typeof options.fullscreenTarget === 'object')
         ? options.fullscreenTarget
         : null;
     const fullscreenSingleFileMode = !!(options && options.singleFile && fullscreenTarget && fullscreenTarget.type);
-
-    const resolveMdNodeTitle = (node) => {
-        if (!node || typeof node !== 'object') return '';
-        const title = String(__resolveMdNodeReadableText(node) || '').replace(/\u200B/g, '').trim();
-        return title.split('\n')[0].trim();
-    };
 
     const fallbackAnchorDownload = (url, fileName) => {
         const a = document.createElement('a');
@@ -4961,27 +4929,30 @@ async function exportCanvasPackage(options = {}) {
             return '';
         })();
 
-        let fileName = '';
-        let contentString = '';
-        let contentType = 'text/plain;charset=utf-8';
+        if (!normalizedMode) {
+            alert(isEn ? 'Export failed: unsupported export mode.' : '导出失败：不支持的导出格式。');
+            return;
+        }
+        const asHtml = normalizedMode === 'fullscreen-html';
         let exportTypeLabel = '';
         let exportTitle = '';
         let exportSequence = '';
         let exportDescription = '';
         let contentNodes = [];
+        let protocolPayload;
 
         if (targetType === 'permanent' || targetType === 'permanent-copy') {
-            const permanentContent = (__exportSandbox && __exportSandbox.permMain)
-                ? __exportSandbox.permMain
-                : await __ensurePermanentMainContentInBcs();
-            const bookmarkTree = permanentContent && permanentContent.tree ? [permanentContent.tree] : null;
-            if (!bookmarkTree) {
-                alert(isEn ? 'Export failed: permanent JSON source unavailable.' : '导出失败：永久栏目 JSON 真相源不可用。');
-                return;
+            await __refreshPermanentTreeForExport();
+            if (asHtml) {
+                const content = await __ensurePermanentMainContentInBcs({ treeOnly: true, skipIdentityMapHeal: true });
+                if (!content?.tree) {
+                    alert(isEn ? 'Export failed: permanent JSON source unavailable.' : '导出失败：永久栏目 JSON 真相源不可用。');
+                    return;
+                }
+                contentNodes = (content.tree.children || []).map(toBookmarkNode).filter(Boolean);
+            } else {
+                protocolPayload = await __buildPermanentObjectJsonPayload({ type: targetType, copyId: descriptor.copyId });
             }
-            const root = Array.isArray(bookmarkTree) ? bookmarkTree[0] : null;
-            const roots = root && Array.isArray(root.children) ? root.children : [];
-            contentNodes = roots.map(toBookmarkNode).filter(Boolean);
 
             const permanentTitleEl = document.getElementById('permanentSectionTitle');
             const permanentTitle = permanentTitleEl
@@ -4991,12 +4962,6 @@ async function exportCanvasPackage(options = {}) {
             exportTypeLabel = isEn ? 'Permanent Section' : '永久栏目';
             exportTitle = permanentTitle || exportTypeLabel;
             exportSequence = '#A';
-            try {
-                exportDescription = localStorage.getItem(PERMANENT_MAIN_TIP_STORAGE_KEY) || '';
-            } catch (_) {
-                exportDescription = '';
-            }
-
             if (targetType === 'permanent-copy') {
                 const copyId = String(descriptor.copyId || '').trim();
                 let copyTag = copyId || (isEn ? 'copy' : '副本');
@@ -5012,79 +4977,54 @@ async function exportCanvasPackage(options = {}) {
                 exportTypeLabel = isEn ? 'Permanent Section Copy' : '永久栏目副本';
                 exportSequence = copyTag;
                 exportTitle = `${permanentTitle || exportTypeLabel} (${copyTag})`;
-                try {
-                    exportDescription = localStorage.getItem(`${PERMANENT_COPY_TIP_STORAGE_PREFIX}${copyId}`) || '';
-                } catch (_) {
-                    exportDescription = '';
-                }
+            }
+            if (asHtml) {
+                const key = targetType === 'permanent-copy'
+                    ? PERMANENT_COPY_TIP_STORAGE_PREFIX + String(descriptor.copyId || '').trim()
+                    : PERMANENT_MAIN_TIP_STORAGE_KEY;
+                try { exportDescription = localStorage.getItem(key) || ''; } catch (_) { }
             }
         } else if (targetType === 'temp-node') {
             const sectionId = String(descriptor.id || '').trim();
-            const section = (CanvasState.tempSections || []).find((item) => item && item.id === sectionId);
+            const section = window.CanvasModule.temp.getSection(sectionId);
             if (!section) {
                 alert(isEn ? 'Export failed: temporary section not found.' : '导出失败：未找到当前临时栏目。');
                 return;
             }
-            const normalizedProtocol = __normalizeTempSectionProtocolObject(section) || __buildTempSectionProtocol(section);
-            const sectionMeta = normalizedProtocol && normalizedProtocol.sectionMeta ? normalizedProtocol.sectionMeta : {};
-            const exportItems = normalizedProtocol && Array.isArray(normalizedProtocol.items)
-                ? normalizedProtocol.items
-                : (Array.isArray(section.items) ? section.items : []);
-            contentNodes = exportItems.map(toBookmarkNode).filter(Boolean);
             exportTypeLabel = isEn ? 'Temporary Section' : '临时栏目';
-            exportTitle = String(sectionMeta.title || section.title || '').trim() || exportTypeLabel;
-            exportSequence = String(sectionMeta.label || getTempSectionLabel(section) || '').trim();
-            exportDescription = __normalizeCanvasRichHtml(
-                __coerceDescriptionSourceToHtml(
-                    (typeof sectionMeta.descriptionMd === 'string' && sectionMeta.descriptionMd.trim())
-                        ? sectionMeta.descriptionMd
-                        : __normalizeTempSectionDescriptionMarkdown(section)
-                )
-            );
+            if (asHtml) {
+                const protocol = __normalizeTempSectionProtocolObject(section) || __buildTempSectionProtocol(section);
+                const meta = protocol?.sectionMeta || {};
+                exportTitle = String(meta.title || section.title || '').trim();
+                exportSequence = String(meta.label || getTempSectionLabel(section) || '').trim();
+                contentNodes = (protocol?.items || section.items || []).map(toBookmarkNode).filter(Boolean);
+                exportDescription = __normalizeCanvasRichHtml(__coerceDescriptionSourceToHtml(
+                    meta.descriptionMd?.trim() ? meta.descriptionMd : __normalizeTempSectionDescriptionMarkdown(section)
+                ));
+            } else {
+                protocolPayload = __buildTemporaryObjectJsonPayload({ sectionId });
+                exportTitle = String(section.title ?? protocolPayload.title ?? '').trim();
+                exportSequence = String(protocolPayload.label || getTempSectionLabel(section) || '').trim();
+            }
+            exportTitle ||= exportTypeLabel;
         } else {
             alert(isEn ? 'Export failed: unsupported fullscreen card.' : '导出失败：不支持当前全屏卡片类型。');
             return;
         }
 
-        if (targetType !== 'md-node') {
-            if (normalizedMode !== 'fullscreen-html' && normalizedMode !== 'fullscreen-json') {
-                alert(isEn ? 'Export failed: unsupported export mode.' : '导出失败：不支持当前导出格式。');
-                return;
-            }
-            const payload = [];
-            const descriptionBookmark = buildDescriptionDataBookmark({
+        const namePart = exportSequence ? `${exportSequence}-${exportTitle}` : exportTitle;
+        const fileName = `${namePrefix}-${getSafeName(namePart, exportTypeLabel || 'section')}-${ymd}.${asHtml ? 'html' : 'json'}`;
+        if (asHtml) {
+            const description = buildDescriptionDataBookmark({
                 sequenceLabel: exportSequence,
                 sectionTitle: exportTitle,
                 descriptionHtml: exportDescription
             });
-            if (descriptionBookmark) {
-                payload.push(descriptionBookmark);
-            }
-            for (let i = 0; i < contentNodes.length; i++) {
-                payload.push(contentNodes[i]);
-            }
-            const namePart = exportSequence ? `${exportSequence}-${exportTitle}` : (exportTitle || exportTypeLabel);
-
-            if (normalizedMode === 'fullscreen-html') {
-                contentString = buildNetscapeBookmarkHtml(payload);
-                contentType = 'text/html;charset=utf-8';
-                fileName = `${namePrefix}-${getSafeName(namePart, exportTypeLabel || 'section')}-${ymd}.html`;
-            } else {
-                const protocolPayload = targetType === 'temp-node'
-                    ? __buildTemporaryObjectJsonPayload({ sectionId: String(descriptor.id || '') })
-                    : await __buildPermanentObjectJsonPayload({ type: targetType, copyId: descriptor.copyId });
-                contentString = JSON.stringify(protocolPayload, null, 2);
-                contentType = 'application/json;charset=utf-8';
-                fileName = `${namePrefix}-${getSafeName(namePart, exportTypeLabel || 'section')}-${ymd}.json`;
-            }
+            if (description) contentNodes.unshift(description);
+            downloadSingleFile(fileName, buildNetscapeBookmarkHtml(contentNodes), 'text/html;charset=utf-8');
+        } else {
+            downloadSingleFile(fileName, JSON.stringify(protocolPayload, null, 2), 'application/json;charset=utf-8');
         }
-
-        if (!contentString || !fileName) {
-            alert(isEn ? 'Export failed: unsupported fullscreen card.' : '导出失败：不支持当前全屏卡片类型。');
-            return;
-        }
-
-        downloadSingleFile(fileName, contentString, contentType);
 
         alert(isEn
             ? `Exported: ${fileName}`
@@ -5095,6 +5035,29 @@ async function exportCanvasPackage(options = {}) {
     // -------------------------------------------------------------------------
     // 模式 A: Obsidian 兼容模式 (ZIP Package)
     // -------------------------------------------------------------------------
+    const guideNames = (options && Array.isArray(options.guideNames) && options.guideNames.length > 0)
+        ? options.guideNames
+        : __getExportGuideNamesFromStorage();
+
+    try { __flushMdEditorsForExport(); } catch (_) { }
+    try { saveTempNodes(); } catch (_) { }
+    try { savePermanentSectionPosition(); } catch (_) { }
+
+    // Apply ID translation to the snapshot only.
+    let __exportSandbox = null;
+    try {
+        const bridge = (typeof window !== 'undefined') ? window.CanvasProtocolBridge : null;
+        if (bridge && typeof bridge.buildExportSandbox === 'function') {
+            __exportSandbox = await bridge.buildExportSandbox({ reason: 'export' });
+            if (__exportSandbox) {
+                bridge.processExportSandboxForExport(__exportSandbox);
+            }
+        }
+    } catch (e) {
+        console.warn('[Export] sandbox/backup pipeline failed:', e);
+    }
+
+    const files = [];
     const vaultPrefix = __normalizeCanvasExportPath(options.vaultPrefix ?? __defaultCanvasExportRoot(isEn));
     if (!vaultPrefix) {
         throw new Error(isEn ? 'Enter a valid folder path within the vault.' : '请输入有效的仓库内文件夹路径。');
