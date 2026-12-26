@@ -4,9 +4,11 @@
 
 ## Switch to [English](../../README.md)...
 
-### 书签聚合研究插件
+### 书签研究插件
 
-专为书签画布导出包打造的配套只读研究插件（Skill + 本地 MCP）。方便各类 Coding Agent 宿主（**Claude Code**、**Codex**、**DeepSeek Harness** 等 harness 运行环境）直接索引、检索与调研书签内容，无需手动解析大型画布 JSON 且不修改包结构。
+[书签研究](https://github.com/Browser-bookmark-hub/Bookmark-Research)可协助 AI 查找和研究书签，从已授权的画布导出选中内容，在临时 Git 工作区里整理副本。研究保留原件。明确要求放回画布时，导入会新增内容，不能替换原卡或合并到已有栏目。
+
+要在已有栏目间移动书签或拖动卡片，助手需要相应的操作权限和工具。操作界面还需要能看见并控制页面的视觉模型。如果做不到，助手应尽早说明原因，并提供整理副本或手动步骤等可行选择。详见[能力边界](https://github.com/Browser-bookmark-hub/Bookmark-Research/blob/main/README.zh.md#能力边界)。
 
 [插件仓库与安装说明（Codex、Claude Code、DeepSeek Harness (dsh)）→](https://github.com/Browser-bookmark-hub/Bookmark-Research)
 
@@ -98,7 +100,7 @@ https://raw.githubusercontent.com/Browser-bookmark-hub/Bookmark-Canvas/main/Book
 
 #### 近期路线
 
-- [x] **AI 约束规范与伴侣插件（`AGENTS_template` + `Bookmark Research`）**：随导出和推送包附带 [AGENTS_template](https://github.com/Browser-bookmark-hub/Bookmark-Canvas/tree/main/Bookmark-Canvas-main/history_html/transfer_AI_sync/AGENTS_template) 规范数据结构与编辑边界；只读伴侣插件 [Bookmark Research](https://github.com/Browser-bookmark-hub/Bookmark-Research)（Skill + 本地 MCP + CLI，支持 Codex、Claude Code、DeepSeek Harness）已发布。支持通过 [R5 规范](#ref-r5) 与 [书签备份](https://github.com/Browser-bookmark-hub/Bookmark-Backup)、[书签记录与推荐](https://github.com/Browser-bookmark-hub/Bookmark-Record-Recommend) 协同。
+- [x] **AI 约束规范与伴侣插件（`AGENTS_template` + `Bookmark Research`）**：随导出和推送包附带 [AGENTS_template](https://github.com/Browser-bookmark-hub/Bookmark-Canvas/tree/main/Bookmark-Canvas-main/history_html/transfer_AI_sync/AGENTS_template) 规范数据结构与编辑边界。配套插件 [Bookmark Research](https://github.com/Browser-bookmark-hub/Bookmark-Research)（Skill + 本地 MCP + CLI，支持 Codex、Claude Code、DeepSeek Harness）已发布。支持通过 [R5 规范](#ref-r5) 与 [书签备份](https://github.com/Browser-bookmark-hub/Bookmark-Backup)、[书签记录与推荐](https://github.com/Browser-bookmark-hub/Bookmark-Record-Recommend) 协同。
 - [x] **搜索多维视图、浏览统计与富文本升级（`v1.5.0`）**：搜索面板已落地多维表格视图（Tabulator）与按天分桶的本地浏览统计（`@热度` / `@最近`）；空白卡与备注已迁移至 TipTap v3 富文本并支持离线 Mermaid 渲染与浮层大图。
 - [ ] **生态与 Agent Plugin 集成**：继续围绕 [Agent Plugin specification](https://agent-plugins.org/specification)（参考 [Claude Code Plugin 文档](https://code.claude.com/docs/en/plugins)）完善 Skill 与 MCP 组合能力。详见 [`../路线图与架构演进思考.md`](../%E8%B7%AF%E7%BA%BF%E5%9B%BE%E4%B8%8E%E6%9E%B6%E6%9E%84%E6%BC%94%E8%BF%9B%E6%80%9D%E8%80%83.md)。
 

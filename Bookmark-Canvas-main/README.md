@@ -6,7 +6,9 @@
 
 ### Bookmark Research plugin
 
-A companion read-only research plugin (Skill + local MCP) specifically designed for Bookmark Canvas exported packages. It enables Coding Agent hosts and harnesses (**Claude Code**, **Codex**, **DeepSeek Harness**, etc.) to quickly index and research bookmark content safely without modifying canvas data.
+[Bookmark Research](https://github.com/Browser-bookmark-hub/Bookmark-Research) lets an AI assistant research bookmarks, export a selection from an authorized Canvas tab and organize a local copy in temporary Git history. Research leaves originals intact. On request, import adds the result as new content. It cannot replace an existing card or merge into one.
+
+To move a bookmark between existing sections or drag a card, the host needs an authorized control for that action. UI gestures require a model that can see and operate the page. If the action is unavailable, the assistant should say so up front and offer a copy or manual steps. See [what changes on the canvas](https://github.com/Browser-bookmark-hub/Bookmark-Research#limits).
 
 [Plugin repository and installation guide (Codex, Claude Code, DeepSeek Harness (dsh)) →](https://github.com/Browser-bookmark-hub/Bookmark-Research)
 
@@ -73,7 +75,7 @@ When an empty canvas first opens, three guide cards are visible: **Canvas Basics
 
 #### Near-term
 
-- [x] **AI agent rules & companion plugin (`AGENTS_template` + `Bookmark Research`)**: Exported and pushed packages bundle [AGENTS_template](https://github.com/Browser-bookmark-hub/Bookmark-Canvas/tree/main/Bookmark-Canvas-main/history_html/transfer_AI_sync/AGENTS_template) to define schemas and editing boundaries; the standalone read-only companion plugin [Bookmark Research](https://github.com/Browser-bookmark-hub/Bookmark-Research) (Skill + local MCP + CLI for Codex, Claude Code, DeepSeek Harness) is released. Supports [R5](#ref-r5) ecosystem co-building with [Bookmark Backup](https://github.com/Browser-bookmark-hub/Bookmark-Backup) and [Bookmark Record and Recommend](https://github.com/Browser-bookmark-hub/Bookmark-Record-Recommend).
+- [x] **AI agent rules & companion plugin (`AGENTS_template` + `Bookmark Research`)**: Exported and pushed packages bundle [AGENTS_template](https://github.com/Browser-bookmark-hub/Bookmark-Canvas/tree/main/Bookmark-Canvas-main/history_html/transfer_AI_sync/AGENTS_template) to define schemas and editing boundaries. The companion plugin [Bookmark Research](https://github.com/Browser-bookmark-hub/Bookmark-Research) (Skill + local MCP + CLI for Codex, Claude Code, DeepSeek Harness) is released. Supports [R5](#ref-r5) ecosystem co-building with [Bookmark Backup](https://github.com/Browser-bookmark-hub/Bookmark-Backup) and [Bookmark Record and Recommend](https://github.com/Browser-bookmark-hub/Bookmark-Record-Recommend).
 - [x] **Search table view, visit analytics & rich text (`v1.5.0`)**: Added the multi-dimensional Tabulator table view in Search, daily-bucketed local visit statistics (`@hot` / `@recent`), TipTap v3 rich text editing, and offline Mermaid rendering with lightbox preview.
 - [ ] **Ecosystem & Agent Plugin integration**: Continue packaging Skills and MCP tools around the [Agent Plugin specification](https://agent-plugins.org/specification) (reference: [Claude Code plugin docs](https://code.claude.com/docs/en/plugins)). See [Roadmap and Architecture Outlook](https://github.com/Browser-bookmark-hub/Bookmark-Canvas/blob/main/docs/ROADMAP_AND_ARCHITECTURE_OUTLOOK.md).
 
