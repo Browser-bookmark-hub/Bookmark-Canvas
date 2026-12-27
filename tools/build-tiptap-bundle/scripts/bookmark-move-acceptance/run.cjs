@@ -46,8 +46,9 @@ async function verify(dir) {
   }
   process.env.NODE_PATH = path.join(root, packages, 'node_modules');
   const groups = {}, failures = [], diagnostics = [];
-  const minimum = { original: 105, ENTRY: 5, MODEL: 16, QUEUE: 4, FAULT: 5,
-    R1: 10, R2: 5, R3: 5, R4: 30, R5: 6, R6: 3, R7: 3, R8: 3 };
+  const minimum = { original: 105, ENTRY: 5, MODEL: 16, QUEUE: 4, FAULT: 6,
+    R1: 10, R2: 6, R3: 8, R4: 31, R5: 7, R6: 4, R7: 3, R8: 4,
+    R9: 8, R10: 4, R11: 1, R12: 1, R13: 12, R14: 13, R15: 52, R16: 7 };
   const names = new Set();
   for await (const { type, data } of run({ files, concurrency: 1, timeout: 30000 })) {
     if (type === 'test:diagnostic' && data.message.startsWith('probe ')) diagnostics.push(data.message);

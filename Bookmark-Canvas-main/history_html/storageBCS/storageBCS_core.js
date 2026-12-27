@@ -1837,13 +1837,31 @@ async function __readPermanentNodeTags(chromeId) {
     return __getPermanentNodeTagsFromContent(content, chromeId);
 }
 
+// Tree changes also rewrite the shared identity map. Hold the same lock from
+// the initial read through storage.set, even for an unrelated rename. A destructive
+// transfer holds the specific node lock through native removal. Refuse a
+// concurrent edit to that ID instead of acknowledging a write to a gone node.
+async function __withPermanentMetadataWrite(ids, run) {
+    const locks = globalThis.navigator?.locks;
+    if (!locks) return run();
+    const keys = [...new Set(ids.filter(Boolean).map(String))].sort();
+    const acquire = i => {
+        if (i === keys.length) return run();
+        return locks.request('bcs-permanent-node:' + keys[i], { ifAvailable: true }, lock => {
+            if (!lock) throw new Error('此永久书签正在移动，未保存修改，请核对目标');
+            return acquire(i + 1);
+        });
+    };
+    return locks.request('bcs-permanent-metadata', () => acquire(0));
+}
+
 async function __writePermanentNodeTags(chromeId, tagsInput, options = {}) {
     const content = await __readPermanentMainContentFromBcs();
     if (!content) return null;
     if (!__setPermanentNodeTagsInContent(content, chromeId, tagsInput)) return null;
     return await __writePermanentMainContentToBcs(content, {
         immediate: !(options && options.immediate === false),
-        skipIdentityMapHeal: true
+        mergePending: false, skipIdentityMapHeal: true
     });
 }
 
@@ -1852,11 +1870,11 @@ async function __togglePermanentNodeTag(chromeId, tagInput, options = {}) {
     if (!content) return null;
     const result = __togglePermanentNodeTagInContent(content, chromeId, tagInput);
     if (!result) return null;
-    await __writePermanentMainContentToBcs(content, {
+    const saved = await __writePermanentMainContentToBcs(content, {
         immediate: !(options && options.immediate === false),
-        skipIdentityMapHeal: true
+        mergePending: false, skipIdentityMapHeal: true
     });
-    return result;
+    return saved ? result : null;
 }
 
 async function __writePermanentNodeTagsBulk(updates, options = {}) {
@@ -1869,11 +1887,11 @@ async function __writePermanentNodeTagsBulk(updates, options = {}) {
         if (__setPermanentNodeTagsInContent(content, u.chromeId, u.tags)) changed += 1;
     }
     if (!changed) return null;
-    await __writePermanentMainContentToBcs(content, {
+    const saved = await __writePermanentMainContentToBcs(content, {
         immediate: !(options && options.immediate === false),
-        skipIdentityMapHeal: true
+        mergePending: false, skipIdentityMapHeal: true
     });
-    return { changed };
+    return saved ? { changed } : null;
 }
 
 function __getPermanentNodeNoteFromContent(content, chromeId) {
@@ -1934,7 +1952,7 @@ async function __writePermanentNodeNote(chromeId, noteInput, options = {}) {
     if (!__setPermanentNodeNoteInContent(content, chromeId, noteInput, options)) return null;
     return await __writePermanentMainContentToBcs(content, {
         immediate: !(options && options.immediate === false),
-        skipIdentityMapHeal: true
+        mergePending: false, skipIdentityMapHeal: true
     });
 }
 
@@ -1944,7 +1962,7 @@ async function __writePermanentNodeNoteMeta(chromeId, noteInput, colorInput, opt
     if (!__setPermanentNodeNoteMetaInContent(content, chromeId, noteInput, colorInput)) return null;
     return await __writePermanentMainContentToBcs(content, {
         immediate: !(options && options.immediate === false),
-        skipIdentityMapHeal: true
+        mergePending: false, skipIdentityMapHeal: true
     });
 }
 
@@ -1959,11 +1977,11 @@ async function __writePermanentNodeNotesBulk(updates, options = {}) {
         if (__setPermanentNodeNoteMetaInContent(content, u.chromeId, u.note, colorInput)) changed += 1;
     }
     if (!changed) return null;
-    await __writePermanentMainContentToBcs(content, {
+    const saved = await __writePermanentMainContentToBcs(content, {
         immediate: !(options && options.immediate === false),
-        skipIdentityMapHeal: true
+        mergePending: false, skipIdentityMapHeal: true
     });
-    return { changed };
+    return saved ? { changed } : null;
 }
 
 function __collectTagsFromIdentityMap(content) {
@@ -2229,6 +2247,44 @@ function __applyIdentityMapDeltaFromBookmarkEvents(content, events) {
 }
 
 
+// Native bookmark reads omit notes and tags. Reuse a verified map only while
+// both halves of its stored generation are unchanged. Without storage events,
+// read again on every check.
+function __watchPermanentTransferMetadata() {
+    const events = globalThis.chrome?.storage?.onChanged;
+    let entries;
+    let revision = 0;
+    const invalidate = (changes, area) => {
+        if (area !== 'local' || (!changes[BCS_PERM_MAIN_KEY] && !changes[BCS_PERM_MAIN_IDENTITY_MAP_KEY])) return;
+        revision++;
+        entries = null;
+    };
+    events?.addListener(invalidate);
+    return {
+        remove(node, run) {
+            const locks = globalThis.navigator?.locks;
+            return locks ? locks.request('bcs-permanent-node:' + node.id, run) : run();
+        },
+        async check(node) {
+            if (!entries || !events) {
+                const start = revision;
+                const content = await window.CanvasProtocolBridge.readPermanentMainContentFromBcs({
+                    skipIdentityMapHeal: true, requireStoredIdentityMap: true
+                });
+                if (!content?.identityMap || start !== revision) throw new Error('永久书签元数据无法确认');
+                entries = new Map(content.identityMap.map(entry => [entry.id, entry]));
+            }
+            const entry = entries.get(node.id);
+            if (!entry || (entry.note || '') !== (node.note || '') ||
+                (node.note && __normalizeNoteColorInput(entry.noteColor) !== node.noteColor) ||
+                __bcsTreeVersion(entry.tags || []) !== __bcsTreeVersion(node.tags || [])) {
+                throw new Error('永久来源的备注或标签已变化');
+            }
+        },
+        close() { events?.removeListener(invalidate); }
+    };
+}
+
 async function __readPermanentMainContentFromBcs(options = {}) {
     const treeOnly = !!(options && options.treeOnly === true);
     const keys = treeOnly
@@ -2236,7 +2292,7 @@ async function __readPermanentMainContentFromBcs(options = {}) {
         : [BCS_PERM_MAIN_KEY, BCS_PERM_MAIN_IDENTITY_MAP_KEY];
     // A failed snapshot read must not trigger migration from Chrome, which
     // would replace the permanent record and its tag and note identities.
-    const storage = await __bcsStorageGet(keys, treeOnly);
+    const storage = await __bcsStorageGet(keys, treeOnly || options?.strict === true);
     const raw = storage ? storage[BCS_PERM_MAIN_KEY] : null;
     // Older files kept root metadata on the permanent record. Restore it here
     // so the temporary card loader never needs to fetch the whole tree.
@@ -2340,7 +2396,7 @@ async function __writePermanentMainContentToBcs(contentInput, options = {}) {
     const saved = await __bcsStorageSet({
         [BCS_PERM_MAIN_KEY]: storageContent,
         [BCS_PERM_MAIN_IDENTITY_MAP_KEY]: identityMapPayload
-    }, { immediate: options && options.immediate !== false });
+    }, { immediate: options && options.immediate !== false, mergePending: options.mergePending !== false });
     if (!saved) return null;
     return {
         content: nextContent,
@@ -2454,7 +2510,11 @@ function __normalizePermanentLocalMutationNode(nodeInput) {
 }
 
 async function __mutatePermanentMainContentInBcs(mutator, options = {}) {
-    const previous = await __ensurePermanentMainContentInBcs();
+    return __withPermanentMetadataWrite([], () => __mutatePermanentMainContentLocked(mutator));
+}
+
+async function __mutatePermanentMainContentLocked(mutator) {
+    const previous = await __ensurePermanentMainContentInBcs({ strict: true });
     if (!previous || !previous.tree) {
         throw new Error('[Permanent JSON] main content is unavailable.');
     }
@@ -2468,7 +2528,7 @@ async function __mutatePermanentMainContentInBcs(mutator, options = {}) {
         return { content: nextContent, previousContent, changed: false };
     }
     const writeResult = await __writePermanentMainContentToBcs(nextContent, {
-        immediate: true
+        immediate: true, mergePending: false
     });
     if (!writeResult || !writeResult.content) {
         throw new Error('[Permanent JSON] failed to persist main content.');
@@ -2484,8 +2544,19 @@ async function __mutatePermanentMainContentInBcs(mutator, options = {}) {
 async function __restorePermanentMainContentSnapshot(contentInput, options = {}) {
     const content = __readPermanentContentPayload(contentInput);
     if (!content || !content.tree) return null;
-    return __writePermanentMainContentToBcs(content, {
-        immediate: true
+    return __withPermanentMetadataWrite([], async () => {
+        // A failed native operation can finish after another tab saved a note.
+        // Restore removed entries from the snapshot, retaining newer metadata
+        // (including cleared fields) for bookmarks that kept their identity.
+        const current = await __readPermanentMainContentFromBcs({ strict: true, skipIdentityMapHeal: true });
+        const { byChromeId } = __getIdentityMapIndex(current);
+        if (Array.isArray(content.identityMap)) {
+            content.identityMap = content.identityMap.map(entry => {
+                const latest = byChromeId.get(entry.id);
+                return latest && latest.syncId === entry.syncId ? latest : entry;
+            });
+        }
+        return __writePermanentMainContentToBcs(content, { immediate: true, mergePending: false });
     });
 }
 
@@ -2888,19 +2959,18 @@ async function __syncPermanentMainTreeFromChromeBookmarks(options = {}) {
     const leaseId = leaseResult.lease.id;
     let writeResult = null;
     try {
-        const chromeTree = await __getPermanentChromeTreeForStorage();
-        if (!chromeTree) throw new Error('[Permanent JSON] failed to read Chrome bookmark tree.');
-        const previous = await __ensurePermanentMainContentInBcs();
-        const normalizedTree = __normalizePermanentTreeSnapshotForLocalStorage(chromeTree);
-        if (!normalizedTree) throw new Error('[Permanent JSON] failed to normalize Chrome bookmark tree.');
-        const rebuiltIdentityMap = __rebuildIdentityMapPreservingExisting(previous, normalizedTree[0]);
-        const content = {
-            ...(previous && typeof previous === 'object' ? previous : __buildPermanentPrimaryContentPayloadFromTree(normalizedTree)),
-            tree: normalizedTree[0],
-            identityMap: rebuiltIdentityMap
-        };
-        writeResult = await __writePermanentMainContentToBcs(content, {
-            immediate: true
+        writeResult = await __withPermanentMetadataWrite([], async () => {
+            const chromeTree = await __getPermanentChromeTreeForStorage();
+            if (!chromeTree) throw new Error('[Permanent JSON] failed to read Chrome bookmark tree.');
+            const previous = await __readPermanentMainContentFromBcs({ strict: true });
+            const normalizedTree = __normalizePermanentTreeSnapshotForLocalStorage(chromeTree);
+            if (!normalizedTree) throw new Error('[Permanent JSON] failed to normalize Chrome bookmark tree.');
+            const content = {
+                ...(previous || __buildPermanentPrimaryContentPayloadFromTree(normalizedTree)),
+                tree: normalizedTree[0],
+                identityMap: __rebuildIdentityMapPreservingExisting(previous, normalizedTree[0])
+            };
+            return __writePermanentMainContentToBcs(content, { immediate: true, mergePending: false });
         });
         if (!writeResult || !writeResult.content) {
             throw new Error('[Permanent JSON] failed to persist Chrome bookmark tree.');
@@ -8465,10 +8535,21 @@ if (typeof window !== 'undefined') {
         getPermanentNodeTagsFromContent(content, chromeId) { return __getPermanentNodeTagsFromContent(content, chromeId); },
         setPermanentNodeTagsInContent(content, chromeId, tagsInput) { return __setPermanentNodeTagsInContent(content, chromeId, tagsInput); },
         togglePermanentNodeTagInContent(content, chromeId, tagInput) { return __togglePermanentNodeTagInContent(content, chromeId, tagInput); },
-        async readPermanentNodeTags(chromeId) { return await __readPermanentNodeTags(chromeId); },
-        async writePermanentNodeTags(chromeId, tagsInput, options = {}) { return await __writePermanentNodeTags(chromeId, tagsInput, options); },
-        async togglePermanentNodeTag(chromeId, tagInput, options = {}) { return await __togglePermanentNodeTag(chromeId, tagInput, options); },
-        async writePermanentNodeTagsBulk(updates, options = {}) { return await __writePermanentNodeTagsBulk(updates, options); },
+        async readPermanentNodeTags(chromeId, content) {
+            return content ? __getPermanentNodeTagsFromContent(content, chromeId) : __readPermanentNodeTags(chromeId);
+        },
+        async writePermanentNodeTags(chromeId, tagsInput, options = {}) {
+            return __withPermanentMetadataWrite([chromeId],
+                () => __writePermanentNodeTags(chromeId, tagsInput, options));
+        },
+        async togglePermanentNodeTag(chromeId, tagInput, options = {}) {
+            return __withPermanentMetadataWrite([chromeId],
+                () => __togglePermanentNodeTag(chromeId, tagInput, options));
+        },
+        async writePermanentNodeTagsBulk(updates, options = {}) {
+            return __withPermanentMetadataWrite(Array.isArray(updates) ? updates.map(u => u?.chromeId) : [],
+                () => __writePermanentNodeTagsBulk(updates, options));
+        },
         normalizeNoteInput(raw) { return __normalizeNoteInput(raw); },
         normalizeNoteColorInput(raw, fallback) { return __normalizeNoteColorInput(raw, fallback); },
         normalizeNoteMetaInput(noteInput, colorInput, fallbackColor) { return __normalizeNoteMetaInput(noteInput, colorInput, fallbackColor); },
@@ -8477,10 +8558,21 @@ if (typeof window !== 'undefined') {
         setPermanentNodeNoteInContent(content, chromeId, noteInput, options = {}) { return __setPermanentNodeNoteInContent(content, chromeId, noteInput, options); },
         setPermanentNodeNoteMetaInContent(content, chromeId, noteInput, colorInput) { return __setPermanentNodeNoteMetaInContent(content, chromeId, noteInput, colorInput); },
         async readPermanentNodeNote(chromeId) { return await __readPermanentNodeNote(chromeId); },
-        async readPermanentNodeNoteMeta(chromeId) { return await __readPermanentNodeNoteMeta(chromeId); },
-        async writePermanentNodeNote(chromeId, noteInput, options = {}) { return await __writePermanentNodeNote(chromeId, noteInput, options); },
-        async writePermanentNodeNoteMeta(chromeId, noteInput, colorInput, options = {}) { return await __writePermanentNodeNoteMeta(chromeId, noteInput, colorInput, options); },
-        async writePermanentNodeNotesBulk(updates, options = {}) { return await __writePermanentNodeNotesBulk(updates, options); },
+        async readPermanentNodeNoteMeta(chromeId, content) {
+            return content ? __getPermanentNodeNoteMetaFromContent(content, chromeId) : __readPermanentNodeNoteMeta(chromeId);
+        },
+        async writePermanentNodeNote(chromeId, noteInput, options = {}) {
+            return __withPermanentMetadataWrite([chromeId],
+                () => __writePermanentNodeNote(chromeId, noteInput, options));
+        },
+        async writePermanentNodeNoteMeta(chromeId, noteInput, colorInput, options = {}) {
+            return __withPermanentMetadataWrite([chromeId],
+                () => __writePermanentNodeNoteMeta(chromeId, noteInput, colorInput, options));
+        },
+        async writePermanentNodeNotesBulk(updates, options = {}) {
+            return __withPermanentMetadataWrite(Array.isArray(updates) ? updates.map(u => u?.chromeId) : [],
+                () => __writePermanentNodeNotesBulk(updates, options));
+        },
         collectTagsFromIdentityMap(content) { return __collectTagsFromIdentityMap(content); },
         collectTagsFromTempState(stateInput) { return __collectTagsFromTempState(stateInput); },
         async collectAllUsedTags() { return await __collectAllUsedTags(); },
@@ -8524,6 +8616,7 @@ if (typeof window !== 'undefined') {
             return await __saveCanvasSectionDeltaToBcsStorage(deltaInput, options);
         },
         withSectionWriteLock: __withBcsSectionWriteLock,
+        watchPermanentTransferMetadata: __watchPermanentTransferMetadata,
         checkTransferSources(sections, afterCheck) {
             return __withBcsSectionWriteLock(async () => {
                 await __flushBcsBeforeTransfer();
@@ -8543,6 +8636,7 @@ if (typeof window !== 'undefined') {
             });
         },
         rememberSectionTree: __rememberBcsSectionTree,
+        reconcileSectionPatch: __reconcileBcsSectionPatch,
         async saveTempSectionsToBcsStorage(sectionInputs, options = {}) {
             return await __saveTempSectionsToBcsStorage(sectionInputs, options);
         },
@@ -8809,25 +8903,214 @@ function __rememberBcsSectionTree(section, payload, startupRestore = false) {
     const previous = __bcsTreeVersions.get(section.items);
     __bcsTreeVersions.set(section.items, {
         version: __bcsTreeVersion(items),
-        title: previous ? previous.title : section.title
+        // A transfer confirms only items. Keep the local metadata baseline even
+        // when the confirmed record contains another page's newer description.
+        fields: previous?.fields || { meta: __buildTempSectionProtocolMeta(section) }
     });
+}
+
+// Ordinary edits change fields or add/remove children. Moves have their own
+// locked commit. Replay ordinary edits on the confirmed remote order, keeping
+// live node/array references. Stage every mutation until all snapshots agree.
+function __planBcsTreeMerge(original, incoming, local, sectionId, allowNewIds, apply) {
+    function index(items, byId = new Map(), parent = null) {
+        if (!Array.isArray(items)) return null;
+        for (const node of items) {
+            if (!node?.id || byId.has(node.id) || (node.sectionId && node.sectionId !== sectionId)) return null;
+            byId.set(node.id, { node, parent });
+            if (!index(node.children || [], byId, node.id)) return null;
+        }
+        return byId;
+    }
+    const before = index(original), remote = index(incoming), mine = index(local);
+    if (!before || !remote || !mine) return false;
+    const same = (a, b) => a === b || __bcsTreeVersion(a) === __bcsTreeVersion(b);
+    const fields = (node) => {
+        const { children, ...data } = node;
+        return data;
+    };
+    for (const [id, { node, parent }] of before) {
+        const here = mine.get(id), there = remote.get(id);
+        if (here && here.parent !== parent) return false;
+        if (!here || !there) {
+            // A removed subtree must not swallow an edit by the other writer.
+            if (here && !same(fields(node), fields(here.node))) return false;
+            if (there && (there.parent !== parent || !same(fields(node), fields(there.node)))) return false;
+            continue;
+        }
+        const changed = __changedBcsSectionFields(fields(node), fields(there.node));
+        if (!changed.length) continue;
+        if (changed.includes('note') || changed.includes('noteColor')) changed.push('note', 'noteColor');
+        const matches = source => changed.every(key => same(here.node[key], source[key]));
+        if (matches(there.node)) continue;
+        if (!matches(node)) return false;
+        apply.push(() => {
+            for (const key of changed) {
+                if (!Object.hasOwn(there.node, key)) delete here.node[key];
+                else here.node[key] = __cloneCanvasProtocolJson(there.node[key]);
+            }
+        });
+    }
+    for (const [id, { parent }] of remote) {
+        if (before.has(id)) continue;
+        if (!allowNewIds || mine.has(id) || (parent && before.has(parent) && !mine.has(parent))) return false;
+    }
+    for (const [id, { parent }] of mine) {
+        if (!before.has(id) && parent && before.has(parent) && !remote.has(parent)) return false;
+    }
+
+    // Anchor local additions before their next surviving sibling. For two
+    // appends to the same gap, the already committed append comes first.
+    function mergeList(old, next, list, parent) {
+        const remaining = old.filter(n => mine.has(n.id));
+        const retained = list.filter(n => before.has(n.id));
+        if (remaining.length !== retained.length || retained.some((n, i) => remaining[i].id !== n.id)) return false;
+        const groups = new Map();
+        let anchor = null;
+        for (let i = list.length - 1; i >= 0; i--) {
+            const node = list[i];
+            if (before.has(node.id)) {
+                if (remote.get(node.id)?.parent === parent) anchor = node.id;
+            } else {
+                if (!groups.has(anchor)) groups.set(anchor, []);
+                groups.get(anchor).push(node);
+            }
+        }
+        const result = [];
+        const append = key => {
+            const additions = groups.get(key);
+            if (additions) for (let i = additions.length - 1; i >= 0; i--) result.push(additions[i]);
+        };
+        for (const nextNode of next) {
+            const id = nextNode.id;
+            const previous = before.get(id)?.node;
+            if (previous && !mine.has(id)) continue;
+            append(id);
+            const item = mine.get(id)?.node || { ...__cloneCanvasProtocolJson(fields(nextNode)), children: [] };
+            result.push(item);
+            if (!Array.isArray(item.children) && nextNode.children?.length) return false;
+            if (!mergeList(previous?.children || [], nextNode.children || [], item.children || [], id)) return false;
+        }
+        append(null);
+        if (result.length !== list.length || result.some((node, i) => node !== list[i])) {
+            apply.push(() => {
+                list.length = 0;
+                for (const node of result) list.push(node);
+            });
+        }
+        return true;
+    }
+    return mergeList(original, incoming, local, null);
+}
+
+// A dirty, unmergeable tree is never interchangeable with a clean tree.
+// Use the same decision on notification and under the storage write lock.
+function __rebaseBcsItemEdits(section, base, incoming, version, signal, notified = false) {
+    if (!section || !base || __bcsTreeVersions.get(section.items) !== base) return 'clean';
+    const queued = __canvasTempStateBcsWritePending?.[__buildBcsSectionKey(section.id)];
+    const pending = new Set(base.writes);
+    if (queued) pending.add(queued);
+    const patches = [...pending].filter(value => {
+        const patch = __bcsPatchVersions.get(value);
+        return patch?.base === base && patch.section === section;
+    });
+    if (!patches.length) return base.unsaved ? 'conflict' : 'clean';
+    if (typeof base.version !== 'string' || !Array.isArray(incoming)) return 'conflict';
+    const original = JSON.parse(base.version);
+    // A stale single-column disk read cannot verify the other half of an
+    // incoming move. Only accept new IDs from a known patch for this section.
+    const allowNewIds = signal?.kind === 'section-patch' && signal.sectionIds?.includes(section.id)
+        && (notified || signal.sectionIds.length === 1);
+    const apply = [];
+    for (const tree of [section, ...patches]) {
+        if (!__planBcsTreeMerge(original, incoming, tree.items, section.id, allowNewIds, apply)) return 'conflict';
+    }
+    for (const commit of apply) commit();
+    base.version = version;
+    for (const payload of patches) __bcsPatchVersions.get(payload).rebased = true;
+    __bcsPatchVersions.get(patches[0]).onRebase?.(section);
+    return 'merged';
+}
+
+// Compare against the last confirmed tree, not the locally edited one.
+function __reconcileBcsSectionPatch(section, restored, payload, signal) {
+    const base = __bcsTreeVersions.get(section?.items);
+    const version = __bcsTreeVersion(payload?.items);
+    if (!base || !Array.isArray(payload?.items) || base.version !== version) {
+        const decision = __rebaseBcsItemEdits(section, base, payload?.items, version, signal, true);
+        if (decision === 'conflict') return section;
+        if (decision === 'clean') {
+            __rememberBcsSectionTree(restored, payload);
+            if (!base) return restored;
+            // Object.assign must also clear removed fields on a full tree replacement.
+            return __clearRemovedBcsSectionFields(restored, base.fields.meta);
+        }
+    }
+    const remote = __buildTempSectionProtocolMeta(restored);
+    const local = __buildTempSectionProtocolMeta(section);
+    const before = base.fields.meta;
+    const merged = __mergeBcsSectionFields(restored, section, before, local);
+    if (local.descriptionMd !== before.descriptionMd) merged.description = section.description;
+    // The caller applies this patch with Object.assign. Explicitly clear
+    // optional protocol fields that disappeared, without touching UI state.
+    __clearRemovedBcsSectionFields(merged, before);
+    // Pending writes keep their own metadata baseline. They can still advance
+    // the shared tree version, but cannot undo the newly received fields.
+    base.fields = { meta: remote };
+    return merged;
+}
+
+function __clearRemovedBcsSectionFields(merged, before) {
+    const supplemental = __supplementalSectionMeta(before);
+    for (const field of Object.keys(before)) {
+        if (!Object.hasOwn(supplemental, field) && !Object.hasOwn(merged, field)) merged[field] = undefined;
+    }
+    merged.sectionMeta ||= {};
+    return merged;
 }
 
 function __getBcsSectionPatch(section, creating) {
     let base = __bcsTreeVersions.get(section.items);
+    const meta = __buildTempSectionProtocolMeta(section);
     if (!base) {
         const key = __buildBcsSectionKey(section.id);
         base = {
             version: creating ? undefined : __bcsStorageGet([key]).then(data => __bcsTreeVersion(data[key]?.items)),
-            title: section.title
+            fields: { meta }
         };
         if (Array.isArray(section.items)) __bcsTreeVersions.set(section.items, base);
     }
-    return { base, title: section.title };
+    return { base, fields: base.fields, meta };
 }
 
-function __trackBcsSectionPatch(section, payload, creating = false) {
-    __bcsPatchVersions.set(payload, __getBcsSectionPatch(section, creating));
+function __changedBcsSectionFields(before, after) {
+    return [...new Set([...Object.keys(before), ...Object.keys(after)])]
+        .filter(field => __bcsTreeVersion(before[field]) !== __bcsTreeVersion(after[field]));
+}
+
+// Compare the local fields at enqueue time against their last local values.
+// Starting with the disk record also preserves metadata from newer clients.
+function __mergeBcsSectionFields(current, next, before, after) {
+    const merged = { ...current, items: next.items };
+    const extra = { ...current.sectionMeta };
+    const supplementalFields = __supplementalSectionMeta({ ...before, ...after });
+    for (const field of __changedBcsSectionFields(before, after)) {
+        const supplemental = Object.hasOwn(supplementalFields, field);
+        const target = supplemental ? extra : merged;
+        const source = supplemental ? next.sectionMeta : next;
+        if (source?.[field] === undefined) delete target[field];
+        else target[field] = source[field];
+    }
+    if (Object.keys(extra).length) merged.sectionMeta = extra;
+    else delete merged.sectionMeta;
+    return merged;
+}
+
+function __trackBcsSectionPatch(section, payload, creating = false, options = {}) {
+    const patch = __getBcsSectionPatch(section, creating);
+    if (!creating) Object.assign(patch, { section, onRebase: options.onRebase, onRelated: options.onRelated,
+        onConflict: options.onConflict, onPublishing: options.onPublishing });
+    __bcsPatchVersions.set(payload, patch);
 }
 
 // Layout saves can wait in another page's debounce queue while a split is
@@ -8866,12 +9149,16 @@ async function __writeBcsPayload(storage, payload) {
     const layout = payload[BCS_CANVAS_KEY] &&
         ['canvas-patch', 'canvas-section-delta'].includes(payload[BCS_SIGNAL_KEY]?.kind);
     if (checks.length || layout) {
-        const keys = layout ? [...checks, BCS_CANVAS_KEY] : checks;
+        const keys = layout ? [...checks, BCS_CANVAS_KEY] : [...checks];
+        const signal = payload[BCS_SIGNAL_KEY];
+        if (signal?.kind === 'section-patch') keys.push(BCS_SIGNAL_KEY);
         const description = layout && payload[BCS_PERM_MAIN_KEY];
         const descriptionOnly = description && __bcsPermanentDescriptionPatches.has(description);
         if (descriptionOnly) keys.push(BCS_PERM_MAIN_KEY);
         const disk = await __bcsStorageGet(keys, true);
         payload = { ...payload };
+        const priorSignal = disk[BCS_SIGNAL_KEY];
+        let syncedRelated = false;
         if (descriptionOnly) {
             const current = disk[BCS_PERM_MAIN_KEY];
             if (current && current.descriptionMd === __bcsPermanentDescriptionPatches.get(description)) {
@@ -8883,22 +9170,53 @@ async function __writeBcsPayload(storage, payload) {
         for (const key of checks) {
             const patch = __bcsPatchVersions.get(payload[key]);
             const base = patch.snapshot || patch.base;
-            const expected = await base.version;
+            const expected = typeof base.version === 'string' ? base.version : await base.version;
             const actual = __bcsTreeVersion(disk[key]?.items);
             // A create delta and its first edits can share one flush.
             const creating = !disk[key] && expected === undefined &&
                 __readBcsCanvasPayload(payload[BCS_CANVAS_KEY], { allowEmptyFallback: false })
                     ?.nodes.some(node => node.id === payload[key].id);
-            patch.conflict = !creating && (!disk[key] ||
-                (expected !== actual && actual !== __bcsTreeVersion(payload[key].items)));
+            patch.conflict = !creating && !disk[key];
+            if (disk[key] && expected !== actual && actual !== __bcsTreeVersion(payload[key].items)) {
+                patch.conflict = __rebaseBcsItemEdits(patch.section, base, disk[key].items, actual, disk[BCS_SIGNAL_KEY]) !== 'merged';
+            }
             // Unrelated edits and permanent writes may share this batch.
             if (patch.conflict) {
+                patch.onConflict?.(payload[key]);
                 // An ID migration must not drop the old ID if its replacement failed.
                 if (layout && payload[BCS_SIGNAL_KEY].deleteSectionIds?.length) return false;
                 delete payload[key];
-            } else if (patch.title === base.title && disk[key]?.title != null) {
-                payload[key].title = disk[key].title;
+            } else if (!creating) {
+                const before = patch.snapshot?.fields || patch.fields;
+                payload[key] = __mergeBcsSectionFields(disk[key], payload[key], before.meta, patch.meta);
+                __bcsPatchVersions.set(payload[key], patch);
+                if (patch.rebased && signal?.kind === 'section-patch') {
+                    // Publishing a newer timestamp also suppresses delivery of
+                    // the other half of a late cross-column move. Read it under
+                    // the same lock, without replacing another queued edit.
+                    if (!syncedRelated && priorSignal?.kind === 'section-patch' &&
+                        priorSignal.sectionIds?.includes(payload[key].id) && patch.onRelated) {
+                        const related = priorSignal.sectionIds.filter(id => !checks.includes(__buildBcsSectionKey(id)));
+                        if (related.length) {
+                            const records = await __loadTempSectionsFromBcs(related);
+                            patch.onRelated(records, priorSignal);
+                            signal.sectionIds = [...new Set([...signal.sectionIds, ...related])];
+                        }
+                        syncedRelated = true;
+                    }
+                    // A delayed edit can predate the remote notification it
+                    // incorporates. Publish a newer signal to the other page.
+                    signal.timestamp = Math.max(signal.timestamp, Date.now(), (Number(disk[BCS_SIGNAL_KEY]?.timestamp) || 0) + 1);
+                    if (signal.meta) signal.meta.timestamp = signal.timestamp;
+                    if (!signal.sectionIds.includes(payload[key].id)) signal.sectionIds.push(payload[key].id);
+                    patch.onPublishing?.(signal.timestamp);
+                }
             }
+        }
+        if (signal?.kind === 'section-patch' && checks.length > 1) {
+            // Debounced writes share one signal, including edits to different columns.
+            const committed = checks.filter(key => payload[key]).map(key => payload[key].id);
+            signal.sectionIds = [...new Set([...signal.sectionIds, ...committed])];
         }
         if (layout && disk[BCS_CANVAS_KEY] != null) __mergeBcsTempMembership(payload, disk[BCS_CANVAS_KEY]);
         if (!Object.keys(payload).some(key => key !== BCS_META_KEY && key !== BCS_SIGNAL_KEY)) return false;
@@ -8908,9 +9226,19 @@ async function __writeBcsPayload(storage, payload) {
     if (ok) {
         for (const key of checks) {
             if (!payload[key]) continue;
-            const { base, title } = __bcsPatchVersions.get(payload[key]);
+            const { base, fields, meta, snapshot } = __bcsPatchVersions.get(payload[key]);
             base.version = __bcsTreeVersion(payload[key].items);
-            base.title = title;
+            if (fields !== base.fields) {
+                // A remote metadata patch arrived while this write was pending.
+                // Confirm only the fields this write actually changed.
+                const confirmed = { ...base.fields.meta };
+                for (const field of __changedBcsSectionFields(snapshot?.fields.meta || fields.meta, meta)) {
+                    if (Object.hasOwn(meta, field)) confirmed[field] = meta[field];
+                    else delete confirmed[field];
+                }
+                base.fields.meta = confirmed;
+            }
+            fields.meta = meta;
         }
     }
     return ok;
@@ -8934,13 +9262,13 @@ function __bcsStorageSet(payload, { immediate = false, locked = false, mergePend
             effectivePayload = Object.assign({}, pending, payload);
         }
     }
-    const resolveConsumedWaiters = (ok) => {
+    const resolveConsumedWaiters = (ok, written = effectivePayload) => {
         if (!consumedWaiters.length) return;
         const result = ok !== false;
         const waiters = consumedWaiters.slice();
         consumedWaiters = [];
         waiters.forEach((resolve) => {
-            try { resolve(result); } catch (_) { }
+            try { resolve(result, written); } catch (_) { }
         });
     };
     const storage = __getCanvasStorageLocalArea();
@@ -8956,7 +9284,17 @@ function __bcsStorageSet(payload, { immediate = false, locked = false, mergePend
     if (!immediate) {
         __canvasTempStateBcsWritePending = Object.assign({}, __canvasTempStateBcsWritePending || {}, effectivePayload);
         const waiter = new Promise((resolve) => {
-            __canvasTempStateBcsWriteWaiters.push(resolve);
+            // Coalescing is safe only within the same live tree generation.
+            // A newer snapshot may itself conflict while another key succeeds.
+            const tracked = [];
+            for (const key of Object.keys(payload)) {
+                const patch = __bcsPatchVersions.get(payload[key]);
+                if (patch?.section) tracked.push({ key, base: patch.base });
+            }
+            __canvasTempStateBcsWriteWaiters.push((ok, written) => resolve(!!ok && tracked.every(({ key, base }) => {
+                const last = __bcsPatchVersions.get(written?.[key]);
+                return last && !last.conflict && last.base === base;
+            })));
         });
         if (!__canvasTempStateBcsWriteTimer) {
             __canvasTempStateBcsWriteTimer = setTimeout(() => {
@@ -8973,7 +9311,7 @@ function __bcsStorageSet(payload, { immediate = false, locked = false, mergePend
                 }
                 __bcsStorageSet(pending, { immediate: true }).then((ok) => {
                     waiters.forEach((resolve) => {
-                        try { resolve(ok); } catch (_) { }
+                        try { resolve(ok, pending); } catch (_) { }
                     });
                 });
             }, 320);
@@ -8981,6 +9319,16 @@ function __bcsStorageSet(payload, { immediate = false, locked = false, mergePend
         return waiter;
     }
 
+    // Keep snapshots visible to incoming notifications after leaving the
+    // debounce queue, including while another document holds the lock.
+    const writing = [];
+    for (const value of Object.values(effectivePayload)) {
+        const patch = __bcsPatchVersions.get(value);
+        if (!patch?.section) continue;
+        const writes = patch.base.writes ||= new Set();
+        writes.add(value);
+        writing.push({ writes, value, patch });
+    }
     const write = () => __writeBcsPayload(storage, effectivePayload);
     const needsLock = !locked && Object.keys(effectivePayload).some(key =>
         key.startsWith(BCS_SECTION_PREFIX) || key === BCS_CANVAS_KEY);
@@ -8989,7 +9337,11 @@ function __bcsStorageSet(payload, { immediate = false, locked = false, mergePend
         console.warn('[Canvas] BCS write failed', error);
         return false;
     }).then(ok => {
-        resolveConsumedWaiters(ok);
+        for (const { writes, value, patch } of writing) {
+            writes.delete(value);
+            patch.base.unsaved = !ok || patch.conflict;
+        }
+        resolveConsumedWaiters(ok, effectivePayload);
         return ok;
     });
 }
@@ -9373,7 +9725,7 @@ async function __saveCanvasTempStateToBcsStorage(stateInput, options = {}) {
                 const patch = __getBcsSectionPatch(section, true);
                 // A later edit can advance the shared base while this save is
                 // building its documents. Only a successful write may advance it.
-                patch.snapshot = { ...patch.base };
+                patch.snapshot = { version: patch.base.version, fields: { ...patch.fields } };
                 patches.set(String(section.id).trim(), patch);
             }
         }
@@ -9648,11 +10000,56 @@ async function __commitBcsBookmarkTransfer(updates, ids, options) {
             edges: edge ? [...previous.edges, edge] : previous.edges
         });
     }
+    if (options.permanentSources) {
+        // A fresh cut can include only a surviving descendant. Check all IDs
+        // while holding the section lock, even if its copy changed columns.
+        const journalKeys = Object.keys(options.permanentSources);
+        const prior = await __bcsStorageGet(journalKeys, true);
+        const copies = new Set(journalKeys.filter(key => prior[key]).map(key => prior[key].id));
+        if (copies.size) {
+            const sectionKeys = previous.nodes.filter(node => node.type === 'file' && !__isPermanentCanvasNodeId(node.id))
+                .map(node => __buildBcsSectionKey(node.id));
+            const data = await __bcsStorageGet(sectionKeys, true);
+            const contains = items => items.some(item => copies.has(item.id) || contains(item.children || []));
+            for (const key of sectionKeys) {
+                if (!Array.isArray(data[key]?.items)) throw new Error('无法核对上次移动的临时目标');
+                if (contains(data[key].items)) {
+                    throw new Error('上次移动已创建临时副本，请先核对永久来源和临时栏目「' +
+                        (data[key].title || data[key].id) + '」，避免重复创建');
+                }
+            }
+        }
+        for (const key of journalKeys) {
+            before[key] = prior[key];
+            updates[key] = options.permanentSources[key];
+            keys.push(key);
+        }
+    }
+    const destinationsIntact = options.beforeSourceRemoval && await options.beforeSourceRemoval();
     if (!options.isCurrent()) throw new Error('操作期间栏目已变化，请重试');
     const saved = await __bcsStorageSet(updates, { immediate: true, locked: true, mergePending: false });
     const actual = await __bcsStorageGet(keys);
     if (!saved && keys.every(key => same(actual[key], before[key]))) return false;
-    if (keys.every(key => actual[key] != null && same(actual[key], updates[key]))) {
+    const complete = keys.every(key => actual[key] != null && same(actual[key], updates[key]));
+    // Restore only a verified mix of our exact pre/post images under the
+    // original lock. An unknown third version must never be rolled back.
+    const torn = !complete && !options.newSectionId && !options.permanentSources &&
+        options.onRestoring && keys.some(key => !same(actual[key], before[key])) &&
+        keys.every(key => same(actual[key], before[key]) || same(actual[key], updates[key]));
+    if (torn || (complete && destinationsIntact && !await destinationsIntact())) {
+        const restore = {};
+        for (const key of keys) if (!same(actual[key], before[key])) restore[key] = before[key];
+        const timestamp = Math.max(Date.now(), options.timestamp + 1);
+        restore[BCS_SIGNAL_KEY] = { __storage: 'bcs', kind: 'section-patch', sectionIds: ids, timestamp };
+        options.onRestoring?.(timestamp);
+        await __bcsStorageSet(restore, { immediate: true, locked: true, mergePending: false });
+        const restored = await __bcsStorageGet(keys);
+        if (keys.every(key => same(restored[key], before[key]))) {
+            throw new Error(torn ? '移动未完整保存，已恢复原栏目，请重试' : '永久目标在保存期间已变化');
+        }
+        throw Object.assign(new Error('无法确认临时来源是否已恢复'), { transferUncertain: true });
+    }
+    if (complete) {
         // Only the caller knows when the draft has become the live tree.
         for (const id of ids) options.confirmedTrees?.set(id, actual[__buildBcsSectionKey(id)]);
         return true;
@@ -9801,7 +10198,7 @@ async function __saveTempSectionsToBcsStorage(sectionInputs, options = {}) {
             if (!id) return;
             const payload = __buildBcsSectionPayloadFromSection(section);
             if (!payload) return;
-            if (!options.beforeSections) __trackBcsSectionPatch(section, payload);
+            if (!options.beforeSections) __trackBcsSectionPatch(section, payload, false, options);
             updates[__buildBcsSectionKey(id)] = payload;
             sectionIds.push(id);
         });
@@ -9832,7 +10229,7 @@ async function __saveTempSectionsToBcsStorage(sectionInputs, options = {}) {
 
         return {
             sectionIds,
-            timestamp
+            timestamp: signal.timestamp
         };
     } catch (e) {
         if (options.beforeSections) throw e;

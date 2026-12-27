@@ -1046,6 +1046,7 @@
         if (!norm) return;
         const key = bridge.makeTagKey(norm.color, norm.text);
         const perTargetTags = await Promise.all(targets.map((t) => __getTagsForTarget(t)));
+        if (typeof canEditTempTagTargets === 'function' && !canEditTempTagTargets(targets)) return;
         const allHave = perTargetTags.every((tags) => (tags || []).some((tt) => bridge.makeTagKey(tt.color, tt.text) === key));
         const mode = options.mode || 'auto';
         let latestSingleTargetTags = null;
@@ -1082,6 +1083,7 @@
             ? 'Are you sure you want to clear all tags from the selected item(s)?'
             : '确定要清除当前选择项的所有标签吗？';
         if (!confirm(confirmMsg)) return;
+        if (typeof canEditTempTagTargets === 'function' && !canEditTempTagTargets(targets)) return;
 
         const permanentUpdates = [];
         const tempSectionIds = new Set();

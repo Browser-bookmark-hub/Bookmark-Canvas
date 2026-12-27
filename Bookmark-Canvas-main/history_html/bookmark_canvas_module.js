@@ -5452,6 +5452,17 @@ function showCanvasToast(message, typeOrOptions = 'info', durationOverride = und
     scheduleHide(duration);
 
     if (dismissible) {
+        if (typeof typeOrOptions.onAction === 'function' && typeOrOptions.actionLabel) {
+            const action = document.createElement('button');
+            action.type = 'button';
+            action.className = 'toast-close';
+            action.textContent = typeOrOptions.actionLabel;
+            action.addEventListener('click', event => {
+                event.stopPropagation();
+                typeOrOptions.onAction();
+            });
+            toast.appendChild(action);
+        }
         const closeButton = document.createElement('button');
         closeButton.type = 'button';
         closeButton.className = 'toast-close';
@@ -6572,25 +6583,102 @@ function saveTempSectionsPatch(sectionInputs, options = {}) {
     const timestamp = Number(options && options.timestamp) || Date.now();
     if (!options.beforeSections) recordTempSectionWrite(timestamp);
 
+    let conflict = false;
     const write = Promise.resolve(bridge.saveTempSectionsToBcsStorage(sections, {
         ...options,
         timestamp,
+        onPublishing: recordTempSectionWrite,
+        onConflict(payload) {
+            conflict = true;
+            rememberCanvasConflictDraft(payload);
+        },
+        onRelated(records, signal) {
+            const visible = records.filter(record => record.payload && getTempSection(record.id));
+            if (visible.length) __applyCanvasTempSectionPatchRecords(visible, {
+                kind: 'section-patch', sectionIds: signal.sectionIds
+            }, 'locked-read');
+        },
+        onRebase(section) {
+            // The visible array is retained when remote edits are merged.
+            // This also runs when the disk read wins the race with the signal.
+            queueMicrotask(() => {
+                if (!CanvasState.tempSections.includes(section)) return;
+                try {
+                    window.resetCanvasSearchDb?.();
+                    window.HistoryStatsService?.invalidateTitleReferences?.();
+                    refreshTempSectionTreeInPlace(section);
+                } catch (error) {
+                    console.warn('[Canvas] 刷新合并后的临时栏目失败', error);
+                }
+            });
+        },
         state: __buildTempSectionPatchMetaState(timestamp)
     }));
     if (options.beforeSections) return write;
-    return reportCanvasPatchResult(write);
+    return reportCanvasPatchResult(write, () => conflict);
+}
+
+// Drafts stay in this tab. Never replay a rejected snapshot over a newer
+// section. A reload starts a separate group so it cannot overwrite a draft.
+const canvasDraftKey = 'canvas:section-conflict-drafts';
+const currentCanvasDrafts = new Map();
+let previousCanvasDrafts;
+let canvasDraftStored = true;
+function getCanvasConflictDrafts() {
+    if (!previousCanvasDrafts) {
+        try {
+            const stored = JSON.parse(sessionStorage.getItem(canvasDraftKey) || '[]');
+            previousCanvasDrafts = Array.isArray(stored) ? stored : [];
+        } catch (_) { previousCanvasDrafts = []; }
+    }
+    return previousCanvasDrafts.concat([...currentCanvasDrafts.values()]);
+}
+
+function rememberCanvasConflictDraft(payload) {
+    currentCanvasDrafts.set(payload.id, { timestamp: Date.now(), section: payload });
+    try {
+        sessionStorage.setItem(canvasDraftKey, JSON.stringify(getCanvasConflictDrafts()));
+        canvasDraftStored = true;
+    } catch (_) { canvasDraftStored = false; }
+}
+
+function offerCanvasConflictDrafts() {
+    const drafts = getCanvasConflictDrafts();
+    if (!drafts.length) return;
+    const en = typeof currentLang !== 'undefined' && currentLang === 'en';
+    const message = canvasDraftStored
+        ? (en ? 'Conflicting edits were not saved. Download the draft before closing this tab.'
+            : '跨页修改冲突，部分编辑未保存。请在关闭此页前下载草稿。')
+        : (en ? 'Unsaved edits are in memory only. Download before reloading.'
+            : '保存冲突，草稿只保留在内存中。请先下载，勿刷新。');
+    showCanvasToast(message, {
+        type: 'warning', duration: 0, dismissible: true,
+        actionLabel: en ? 'Download JSON' : '下载草稿',
+        onAction() {
+            const url = URL.createObjectURL(new Blob([JSON.stringify(drafts, null, 2)], { type: 'application/json' }));
+            const link = document.createElement('a');
+            link.href = url;
+            link.download = 'bookmark-canvas-drafts-' + Date.now() + '.json';
+            link.click();
+            setTimeout(() => URL.revokeObjectURL(url), 60000);
+        }
+    });
 }
 
 // Retrying a rejected patch as a full snapshot can undo a different page's move.
-function reportCanvasPatchResult(write) {
+function reportCanvasPatchResult(write, hasConflict) {
     return write.catch(error => {
         console.warn('[Canvas] 保存画布修改失败', error);
         return null;
     }).then(result => {
         if (!result && !window.__canvasLifecycleBcsWriteSuspended) {
+            if (hasConflict?.()) {
+                offerCanvasConflictDrafts();
+                return null;
+            }
             const message = typeof currentLang !== 'undefined' && currentLang === 'en'
-                ? 'Changes could not be saved. Reload and check the canvas.'
-                : '画布修改未能保存，请刷新后核对。';
+                ? 'Changes could not be saved. Keep this page open and check your edits.'
+                : '画布修改未能保存，请保留此页面并核对修改。';
             showCanvasToast(message, 'warning');
         }
         return result;
@@ -7052,6 +7140,7 @@ function insertTempItems(sectionId, parentId, items, index = null, options = {})
         index = targetItems.length;
     }
 
+    activeTempTransfer?.trackSplice?.(targetItems, index, 0, items);
     items.forEach((item, offset) => {
         targetItems.splice(index + offset, 0, item);
     });
@@ -7074,9 +7163,16 @@ function removeTempItemsById(sectionId, itemIds) {
     const removed = [];
     const ids = Array.isArray(itemIds) ? itemIds : [itemIds];
 
+    if (activeTempTransfer?.checkRemoval) {
+        for (const id of ids) {
+            const entry = findTempItemEntry(sectionId, id);
+            if (entry) activeTempTransfer.checkRemoval(entry.item);
+        }
+    }
     ids.forEach(id => {
         const entry = findTempItemEntry(sectionId, id);
         if (entry) {
+            activeTempTransfer?.trackSplice?.(entry.items, entry.index, 1, []);
             const [item] = entry.items.splice(entry.index, 1);
             removed.push(item);
         }
@@ -7123,6 +7219,7 @@ function planTempTransfer(refs, target = null) {
         sections.push(section);
         const selected = wanted.get(id) || new Set();
         const seen = new Set();
+        const ancestors = [];
         const visit = (items, parent, inside) => {
             for (const item of items) {
                 if (!item?.id || seen.has(item.id)) throw new Error('临时条目 ID 冲突，已停止移动');
@@ -7131,7 +7228,7 @@ function planTempTransfer(refs, target = null) {
                 if (chosen && parents.has(item.id) && parents.get(item.id) !== (parent?.id || null)) {
                     throw new Error('剪切来源位置已变化，可从历史复制');
                 }
-                if (chosen && !inside) roots.push({ section, item, parent, items });
+                if (chosen && !inside) roots.push({ section, item, parent, items, ancestors: ancestors.slice() });
                 if (inside || chosen) {
                     if (moving.has(item.id)) throw new Error('多来源条目 ID 冲突');
                     moving.add(item.id);
@@ -7141,7 +7238,11 @@ function planTempTransfer(refs, target = null) {
                     if (item.type !== 'folder' || !Array.isArray(item.children)) throw new Error('目标不是文件夹');
                     destination = item.children;
                 }
-                if (item.children?.length) visit(item.children, item, inside || chosen);
+                if (item.children?.length) {
+                    ancestors.push(item.id);
+                    visit(item.children, item, inside || chosen);
+                    ancestors.pop();
+                }
             }
         };
         visit(section.items, null, false);
@@ -7169,6 +7270,17 @@ function snapshotTempTransfer(refs) {
     const { roots } = planTempTransfer(refs);
     if (!roots.length) throw new Error('没有可移动的条目');
     return {
+        // Keep recovery IDs out of the clipboard payload. duplicateNode creates
+        // children in this same preorder.
+        sources: roots.map(({ item, ancestors }) => {
+            const ids = [];
+            const collect = node => {
+                ids.push(node.id);
+                node.children?.forEach(collect);
+            };
+            collect(item);
+            return { ids, ancestors };
+        }),
         refs: roots.map(({ section, item }) => ({ sectionId: section.id, id: item.id })),
         parents: roots.map(({ parent }) => parent?.id || null),
         payload: roots.map(({ item }) => serializeTempItemForClipboard(item)),
@@ -7188,21 +7300,27 @@ async function commitTempTransfer(refs, target, options = {}) {
     const versions = existing.map(section => JSON.stringify(section.items));
     const pending = activeTempTransfer;
     pending.sections = sections;
-    // A field edit on the same objects is safe to replay. A replaced list or
-    // changed membership requires reconciliation before any deferred save.
+    // Track identity even for empty destinations. JSON equality cannot tell
+    // whether a sync has detached the arrays we are about to publish into.
     const lists = new Map();
-    const remember = items => {
+    const owners = new Map();
+    const remember = (items, owner) => {
         lists.set(items, items.slice());
-        for (const item of items) if (item.children?.length) remember(item.children);
+        owners.set(items, owner);
+        for (const item of items) if (Array.isArray(item.children)) remember(item.children, item);
     };
-    existing.forEach(section => remember(section.items));
-    const canReplay = () => target && pending.edited
-        && existing.every(section => CanvasState.tempSections.includes(section) && lists.has(section.items))
-        && (!target.newSection || !getTempSection(target.sectionId))
-        && [...lists].every(([items, original]) => items.length === original.length
-            && items.every((item, i) => item === original[i] && (!item.children?.length || lists.has(item.children))));
-    const isCurrent = () => existing.every((section, i) => CanvasState.tempSections.includes(section)
-        && JSON.stringify(section.items) === versions[i]) && (!target?.newSection || !getTempSection(target.sectionId));
+    existing.forEach(section => remember(section.items, section));
+    const stillAttached = () => existing.every(section => CanvasState.tempSections.includes(section))
+        && (!target?.newSection || !getTempSection(target.sectionId))
+        && [...lists].every(([items, expected]) => {
+            const owner = owners.get(items);
+            return (owner.items === items || owner.children === items) && items.length === expected.length
+                && items.every((item, i) => item === expected[i]);
+        });
+    const isCurrent = () => stillAttached() && existing.every((section, i) =>
+        JSON.stringify(section.items) === versions[i]);
+    const canReplay = () => pending.edited && stillAttached()
+        && (target || snapshotTempTransfer(refs).fingerprint === options.fingerprint);
     const changed = new Map();
     const removed = new Set(roots.map(root => root.item));
     for (const { items } of roots) {
@@ -7210,6 +7328,12 @@ async function commitTempTransfer(refs, target, options = {}) {
     }
     const updates = new Map();
     let inserted = [];
+    const relocate = (item, parentId, index) => {
+        const fields = { sectionId: target.sectionId, parentId };
+        if (index !== undefined && Object.hasOwn(item, 'index')) fields.index = index;
+        updates.set(item, fields);
+        item.children?.forEach((child, i) => relocate(child, item.id, i));
+    };
     if (target) {
         const { sectionId, parentId = null, index } = target;
         const reserve = item => {
@@ -7229,12 +7353,6 @@ async function commitTempTransfer(refs, target, options = {}) {
             folder.children = inserted;
             inserted = [folder];
         }
-        const relocate = (item, parentId, index) => {
-            const fields = { sectionId, parentId };
-            if (index !== undefined && Object.hasOwn(item, 'index')) fields.index = index;
-            updates.set(item, fields);
-            item.children?.forEach((child, i) => relocate(child, item.id, i));
-        };
         inserted.forEach(item => relocate(item, parentId));
         if (target.anchorId && destination[target.anchorIndex]?.id !== target.anchorId) {
             throw new Error('插入位置已变化，请重新选择目标');
@@ -7257,10 +7375,49 @@ async function commitTempTransfer(refs, target, options = {}) {
         ...item, ...updates.get(item), ...(Array.isArray(item.children) ? { children: project(item.children) } : {})
     }));
     const drafts = sections.map(section => ({ ...section, items: project(section.items) }));
+    // The storage draft is immutable from here on. Mirror only explicit local
+    // splices into the publication lists. Their deferred patch will use the
+    // confirmed draft as its baseline. Never replay an external replacement.
+    const busy = () => { throw new Error('正在移动此条目，请稍后重试'); };
+    pending.checkRemoval = item => {
+        pending.checkEdit?.(item);
+        if (removed.has(item) || (destination && item.children === destination)) busy();
+        item.children?.forEach(pending.checkRemoval);
+    };
+    if (!target) {
+        const departing = new Set();
+        const mark = item => {
+            departing.add(item);
+            item.children?.forEach(mark);
+        };
+        removed.forEach(mark);
+        pending.checkEdit = item => { if (departing.has(item)) busy(); };
+    }
+    pending.trackSplice = (items, at, count, additions) => {
+        const expected = lists.get(items);
+        if (!expected) return;
+        pending.checkEdit?.(owners.get(items));
+        if (count && expected[at] !== items[at]) busy();
+        const next = changed.get(items);
+        if (next) {
+            // Anchor to a surviving sibling so removing/moving earlier roots
+            // cannot shift a later insertion into a different slot.
+            let anchor = at;
+            while (anchor < expected.length && removed.has(expected[anchor])) anchor++;
+            const position = anchor === expected.length ? next.length : next.indexOf(expected[anchor]);
+            if (position < 0) busy();
+            next.splice(position, count, ...additions);
+        }
+        expected.splice(at, count, ...additions);
+        for (const item of additions) if (Array.isArray(item.children)) remember(item.children, item);
+    };
     const timestamp = Date.now();
     const writeOptions = {
         immediate: true, timestamp, beforeSections: existing, isCurrent,
-        newSectionId: target?.newSection?.id, confirmedTrees: new Map(), edge: target?.edge
+        newSectionId: target?.newSection?.id, confirmedTrees: new Map(), edge: target?.edge,
+        beforeSourceRemoval: options.beforeSourceRemoval,
+        permanentSources: options.permanentSources?.(inserted),
+        onRestoring: recordTempSectionWrite
     };
     let result;
     pendingTempTransferTimes.add(timestamp);
@@ -7278,9 +7435,13 @@ async function commitTempTransfer(refs, target, options = {}) {
     if (!isCurrent() && !canReplay()) {
         throw Object.assign(new Error('保存期间栏目发生变化，请重新加载并核对两端'), { transferUncertain: true });
     }
+    if (pending.edited && target) inserted.forEach(item => relocate(item, target.parentId ?? null));
     for (const [items, next] of changed) {
         items.length = 0;
-        for (const item of next) items.push(item);
+        for (const item of next) {
+            if (Object.hasOwn(item, 'index')) updates.set(item, { ...updates.get(item), index: items.length });
+            items.push(item);
+        }
     }
     updates.forEach((fields, item) => Object.assign(item, fields));
     if (target?.newSection) CanvasState.tempSections.push(target.newSection);
@@ -7354,6 +7515,7 @@ function moveTempItemsAcrossSections(sourceId, sectionId, itemIds, parentId, ind
 function renameTempItem(sectionId, itemId, newTitle, options = {}) {
     const entry = findTempItemEntry(sectionId, itemId);
     if (!entry) throw new Error('未找到临时节点');
+    activeTempTransfer?.checkEdit?.(entry.item);
     entry.item.title = newTitle;
     const section = entry.section;
     if (options.skipRender !== true) {
@@ -7395,9 +7557,28 @@ function __normalizeTempItemNoteColorInput(colorInput, fallback = 'orange') {
     return palette.has(fallbackColor) ? fallbackColor : 'orange';
 }
 
+function canEditTempTagTargets(targets) {
+    if (!activeTempTransfer?.checkEdit) return true;
+    try {
+        for (const target of targets) {
+            if (target?.kind !== 'temporary') continue;
+            const entry = findTempItemEntry(target.sectionId, target.itemId);
+            if (entry) activeTempTransfer.checkEdit(entry.item);
+        }
+        return true;
+    } catch (error) {
+        const message = typeof currentLang !== 'undefined' && currentLang === 'en'
+            ? 'A selected item is being moved. Try again shortly.' : error.message;
+        if (typeof showCanvasToast === 'function') showCanvasToast(message, 'warning');
+        else alert(message);
+        return false;
+    }
+}
+
 function setTempItemTags(sectionId, itemId, tagsInput, options = {}) {
     const entry = findTempItemEntry(sectionId, itemId);
     if (!entry) return false;
+    activeTempTransfer?.checkEdit?.(entry.item);
     const bridge = __tagBridge();
     const tags = (bridge && bridge.normalizeTagArray)
         ? bridge.normalizeTagArray(tagsInput)
@@ -7412,6 +7593,7 @@ function setTempItemTags(sectionId, itemId, tagsInput, options = {}) {
 function toggleTempItemTag(sectionId, itemId, tagInput, options = {}) {
     const entry = findTempItemEntry(sectionId, itemId);
     if (!entry) return null;
+    activeTempTransfer?.checkEdit?.(entry.item);
     const bridge = __tagBridge();
     if (!bridge || !bridge.makeTagKey || !bridge.normalizeTagInput) return null;
     const norm = bridge.normalizeTagInput(tagInput);
@@ -7450,6 +7632,7 @@ function getTempItemNoteMeta(sectionId, itemId) {
 function setTempItemNote(sectionId, itemId, noteInput, options = {}) {
     const entry = findTempItemEntry(sectionId, itemId);
     if (!entry || !entry.item) return false;
+    activeTempTransfer?.checkEdit?.(entry.item);
     const note = __normalizeTempItemNoteInput(noteInput);
     const colorInput = options && Object.prototype.hasOwnProperty.call(options, 'noteColor')
         ? options.noteColor
@@ -7491,6 +7674,7 @@ function setTempItemNote(sectionId, itemId, noteInput, options = {}) {
 function updateTempBookmark(sectionId, itemId, updates, options = {}) {
     const entry = findTempItemEntry(sectionId, itemId);
     if (!entry) throw new Error('未找到临时节点');
+    activeTempTransfer?.checkEdit?.(entry.item);
 
     if (typeof updates.title === 'string') {
         entry.item.title = updates.title;
@@ -31453,7 +31637,8 @@ function __applyCanvasTempStateRealtimeSyncNow(state, source = 'external', optio
 
             // 1. 删除已被剔除的临时卡片
             const incomingSectionIds = new Set(incomingSections.map(s => s.id).filter(Boolean));
-            const currentSectionsCopy = [...CanvasState.tempSections];
+            // Manifest notifications never own section membership or bookmark trees.
+            const currentSectionsCopy = options.sectionLayoutOnly ? [] : [...CanvasState.tempSections];
             for (const oldSection of currentSectionsCopy) {
                 if (!incomingSectionIds.has(oldSection.id)) {
                     const el = document.getElementById(oldSection.id);
@@ -31482,8 +31667,17 @@ function __applyCanvasTempStateRealtimeSyncNow(state, source = 'external', optio
             // 3. 增量更新或新增临时卡片
             incomingSections.forEach(newSection => {
                 if (!newSection || !newSection.id) return;
-                window.CanvasProtocolBridge?.rememberSectionTree?.(newSection);
                 const oldSection = CanvasState.tempSections.find(s => s.id === newSection.id);
+                if (options.sectionLayoutOnly) {
+                    if (!oldSection) return;
+                    const { x, y, width, height, color } = newSection;
+                    if (oldSection.x === x && oldSection.y === y && oldSection.width === width &&
+                        oldSection.height === height && oldSection.color === color) return;
+                    Object.assign(oldSection, { x, y, width, height, color });
+                    try { patchTempSectionShellInPlace(oldSection); } catch (_) {}
+                    return;
+                }
+                window.CanvasProtocolBridge?.rememberSectionTree?.(newSection);
                 if (!oldSection) {
                     CanvasState.tempSections.push(newSection);
                     try {
@@ -31835,11 +32029,10 @@ function __buildCanvasManifestPatchRuntimeState(manifestInput, rawSignal) {
         .map((section) => {
             if (!section || !section.id) return null;
             const layout = nodeById.get(String(section.id)) || null;
-            const cloned = __cloneCanvasProtocolJson(section) || { ...section };
-            if (!layout || layout.type !== 'file') return cloned;
+            if (!layout || layout.type !== 'file') return null;
             const convertedColor = layout.color ? convertObsidianColor(layout.color) : null;
             return {
-                ...cloned,
+                id: section.id,
                 x: Number(layout.x) || 0,
                 y: Number(layout.y) || 0,
                 width: Number(layout.width) || 0,
@@ -31893,6 +32086,7 @@ function __consumeCanvasManifestPatchSignal(rawState, source = 'external') {
                 return;
             }
             __queueCanvasTempStateRealtimeSync(runtimeState, `${source}:bcs-canvas-patch`, {
+                sectionLayoutOnly: true,
                 bcsStorage: manifest && manifest.storage
             });
         })
@@ -31989,8 +32183,7 @@ function __applyCanvasSectionDeltaPatch(manifestInput, records, rawSignal, sourc
             needsFullReload = true;
             return;
         }
-        bridge.rememberSectionTree?.(restored, payload);
-        restoredEntries.push({ id, existing, restored });
+        restoredEntries.push({ id, existing, restored, payload });
     });
     if (needsFullReload) {
         __queueCanvasTempStateBundleReloadFromBcs(source);
@@ -32009,6 +32202,7 @@ function __applyCanvasSectionDeltaPatch(manifestInput, records, rawSignal, sourc
         const removedIds = __removeRuntimeTempSectionsByIds(deleteIds);
         restoredEntries.forEach((entry) => {
             const section = entry.existing || getTempSection(entry.id);
+            entry.restored = bridge.reconcileSectionPatch(section, entry.restored, entry.payload, rawSignal);
             if (section) {
                 const shellChanged = section.x !== entry.restored.x
                     || section.y !== entry.restored.y
@@ -32026,7 +32220,8 @@ function __applyCanvasSectionDeltaPatch(manifestInput, records, rawSignal, sourc
                     || section.descEditMode !== entry.restored.descEditMode
                     || section.descEditRows !== entry.restored.descEditRows
                     || section.suppressPlaceholder !== entry.restored.suppressPlaceholder;
-                const itemsChanged = JSON.stringify(section.items || []) !== JSON.stringify(entry.restored.items || []);
+                const itemsChanged = section.items !== entry.restored.items &&
+                    JSON.stringify(section.items || []) !== JSON.stringify(entry.restored.items || []);
                 Object.assign(section, entry.restored);
                 if (shellChanged) {
                     try { patchTempSectionShellInPlace(section); } catch (_) { }
@@ -32057,6 +32252,7 @@ function __applyCanvasSectionDeltaPatch(manifestInput, records, rawSignal, sourc
             return;
         }
         __queueCanvasTempStateRealtimeSync(runtimeState, `${source}:bcs-canvas-section-delta`, {
+            sectionLayoutOnly: true,
             bcsStorage: manifest && manifest.storage
         });
     } catch (error) {
@@ -32172,7 +32368,7 @@ function __applyCanvasTempSectionPatchRecords(records, rawSignal, source = 'exte
                 return;
             }
 
-            const restored = bridge.restoreTempSectionFromProtocol(payload, {
+            let restored = bridge.restoreTempSectionFromProtocol(payload, {
                 sectionId: id,
                 x: section.x,
                 y: section.y,
@@ -32188,6 +32384,7 @@ function __applyCanvasTempSectionPatchRecords(records, rawSignal, source = 'exte
                 return;
             }
 
+            restored = bridge.reconcileSectionPatch(section, restored, payload, rawSignal);
             const shellChanged = section.title !== restored.title
                 || section.label !== restored.label
                 || section.source !== restored.source
@@ -32200,11 +32397,12 @@ function __applyCanvasTempSectionPatchRecords(records, rawSignal, source = 'exte
                 || section.descEditRows !== restored.descEditRows
                 || section.suppressPlaceholder !== restored.suppressPlaceholder;
 
-            bridge.rememberSectionTree?.(restored, payload);
+            const itemsChanged = section.items !== restored.items;
             Object.assign(section, restored);
             if (shellChanged) {
                 try { patchTempSectionShellInPlace(section); } catch (_) { }
             }
+            if (!itemsChanged) return;
             try {
                 refreshTempSectionTreeInPlace(section, {
                     forceBuildTree: !section.dormant && !CanvasState.lowDetailActive
@@ -32898,6 +33096,7 @@ window.__debugCanvasSyncState = __debugCanvasSyncState;
 function __bindCanvasTempStateRealtimeSync() {
     if (__canvasTempStateRealtimeSyncBound) return;
     __canvasTempStateRealtimeSyncBound = true;
+    if (getCanvasConflictDrafts().length) queueMicrotask(offerCanvasConflictDrafts);
 
     // localStorage 通道：覆盖当前页使用 localStorage 持久化的场景。
     try {

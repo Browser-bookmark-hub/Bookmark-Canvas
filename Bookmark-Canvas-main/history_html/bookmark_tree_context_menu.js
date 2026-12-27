@@ -494,6 +494,40 @@ async function removePermanentBookmarkNode(nodeId, isFolder = false, options = {
     }
 }
 
+// Insert in selection order immediately before the first surviving sibling.
+// Chromium takes a gap in the current list. BCS splices after removing the
+// source, so moving a preceding sibling consumes one slot in the BCS index.
+async function planPermanentBatchMove(ids, parentId, targetId, placement) {
+    const siblings = (await chrome.bookmarks.getChildren(parentId)).map(node => node.id);
+    const selected = new Set(ids);
+    if (selected.size !== ids.length) throw new Error('永久书签选择重复');
+    let gap = siblings.length;
+    if (targetId != null) {
+        gap = siblings.indexOf(targetId);
+        if (gap < 0) throw new Error('永久目标位置已变化');
+        if (placement === 'after') gap++;
+    }
+    while (gap < siblings.length && selected.has(siblings[gap])) gap++;
+    const anchor = siblings[gap];
+    const preceding = new Set(siblings.slice(0, gap));
+    const moves = ids.map(id => {
+        const index = gap;
+        if (!preceding.has(id)) gap++;
+        return { id, index, bcsIndex: gap - 1 };
+    });
+    return {
+        moves,
+        async verify() {
+            const actual = (await chrome.bookmarks.getChildren(parentId)).map(node => node.id);
+            const end = anchor === undefined ? actual.length : actual.indexOf(anchor);
+            if (end < ids.length || ids.some((id, i) => actual[end - ids.length + i] !== id)) {
+                throw new Error('永久书签顺序未能确认，请核对目标位置');
+            }
+            return end;
+        }
+    };
+}
+
 async function movePermanentBookmarkNode(nodeId, target, options = {}) {
     if (!chrome || !chrome.bookmarks || typeof chrome.bookmarks.move !== 'function') {
         throw new Error('Chrome bookmarks API unavailable');
@@ -501,7 +535,8 @@ async function movePermanentBookmarkNode(nodeId, target, options = {}) {
     const skipBcs = options.skipBcs === true || (window.__canvasBookmarkBulkMode && typeof window.__canvasBookmarkBulkMode.isRenderingBlocked === 'function' && window.__canvasBookmarkBulkMode.isRenderingBlocked());
     const bridge = getPermanentMutationBridge();
     const prepared = !skipBcs && bridge && typeof bridge.movePermanentNodeInBcs === 'function'
-        ? await bridge.movePermanentNodeInBcs(nodeId, target, { assumeClean: false })
+        ? await bridge.movePermanentNodeInBcs(nodeId, Number.isInteger(options.bcsIndex)
+            ? { ...target, index: options.bcsIndex } : target, { assumeClean: false })
         : null;
     try {
         const moved = await chrome.bookmarks.move(nodeId, target);
@@ -10942,28 +10977,99 @@ async function readPermanentTransferRoots(ids, parents) {
 async function movePermanentToTemp(clipboard, target) {
     const roots = await readPermanentTransferRoots(clipboard.nodeIds, clipboard.sourceParents);
     const manager = ensureTempManager();
-    const savedItems = await manager.transfer([], target, { payload: roots.map(root => root.payload) });
+    // The destination and its source IDs are committed together. Keep these
+    // mappings across a failed removal, clipboard replacement or page reload.
+    const journal = {};
+    const savedItems = await manager.transfer([], target, {
+        payload: roots.map(root => root.payload),
+        permanentSources(inserted) {
+            const pair = (source, copy) => {
+                if (!source?.id || !copy?.id || source.children.length !== (copy.children?.length || 0)) {
+                    throw new Error('无法确认临时目标对应关系');
+                }
+                const key = 'canvas:pending-temporary:' + JSON.stringify([source.id]);
+                journal[key] = { sectionId: target.sectionId, id: copy.id };
+                source.children.forEach((child, i) => pair(child, copy.children[i]));
+            };
+            roots.forEach((root, i) => pair(root.payload, inserted[i]));
+            return journal;
+        }
+    });
     const saved = savedItems.map(item => JSON.stringify(item));
     let removed = 0;
+    let removedNodes = 0;
     try {
+        // Preflight the entire selection in one map read before removing any
+        // root. Individual nodes are checked again under the deletion guard.
+        const current = await readPermanentTransferRoots(roots.map(root => root.id));
+        if (JSON.stringify(current) !== JSON.stringify(roots)) throw new Error('永久来源已变化');
         for (const [i, root] of roots.entries()) {
-            const [current] = await readPermanentTransferRoots([root.id]);
-            if (JSON.stringify(current) !== JSON.stringify(root)) throw new Error('永久来源已变化');
             // Another page may have changed the destination since transfer()
             // released the lock. Verify disk and memory before deleting.
             const section = manager.getSection(target.sectionId);
             await window.CanvasProtocolBridge.checkTransferSources([section], async () => {
-                const destination = manager.findItem(target.sectionId, savedItems[i].id);
-                if (!destination || destination.section !== section || JSON.stringify(destination.item) !== saved[i]) {
-                    throw new Error('临时目标已变化');
+                const getDestination = () => {
+                    const destination = manager.findItem(target.sectionId, savedItems[i].id);
+                    return destination?.section === section ? destination.item : null;
+                };
+                const metadata = window.CanvasProtocolBridge.watchPermanentTransferMetadata?.() || {
+                    // Older bridges can only revalidate the full stored source.
+                    remove: (_, run) => run(),
+                    async check(node) {
+                        const [current] = await readPermanentTransferRoots([node.id]);
+                        if (JSON.stringify(current.payload) !== JSON.stringify(node)) throw new Error('永久来源已变化');
+                    },
+                    close() {}
+                };
+                // Delete only verified IDs, children first. Native remove rejects
+                // a non-empty folder, so a new child cannot be swept up by removeTree.
+                const removeVerified = async (node, parentId, copy, locate) => {
+                    for (const [j, child] of node.children.entries()) {
+                        await removeVerified(child, node.id, copy.children[j], () => locate()?.children?.[j]);
+                    }
+                    await metadata.remove(node, async () => {
+                        if (chrome.bookmarks.get) {
+                            const [live] = await chrome.bookmarks.get(node.id);
+                            if (!live || live.id !== node.id || live.parentId !== parentId || live.title !== node.title ||
+                                (live.url || '') !== node.url) throw new Error('永久来源已变化');
+                        }
+                        await metadata.check(node);
+                        // Recheck the corresponding node at its original path.
+                        // Serializing the entire folder for every leaf is quadratic.
+                        const currentCopy = locate();
+                        if (!currentCopy || currentCopy.children?.length !== copy.children?.length ||
+                            JSON.stringify({ ...currentCopy, children: null }) !== JSON.stringify({ ...copy, children: null })) {
+                            throw new Error('临时目标已变化');
+                        }
+                        await removePermanentBookmarkNode(node.id, false, { skipBcs: true });
+                        removedNodes++;
+                    });
+                };
+                try {
+                    if (root.payload.children.length) {
+                        const [latest] = await readPermanentTransferRoots([root.id]);
+                        if (JSON.stringify(latest) !== JSON.stringify(root)) throw new Error('永久来源已变化');
+                    } else {
+                        // For a leaf the guarded check below reads its identity
+                        // map after getSubTree. Avoid a second full map read.
+                        const [live] = await chrome.bookmarks.getSubTree(root.id);
+                        if (!live || live.id !== root.id || live.parentId !== root.parentId ||
+                            live.title !== root.payload.title || (live.url || '') !== root.payload.url ||
+                            live.children?.length) throw new Error('永久来源已变化');
+                    }
+                    if (JSON.stringify(getDestination()) !== saved[i]) throw new Error('临时目标已变化');
+                    await removeVerified(root.payload, root.parentId, JSON.parse(saved[i]), getDestination);
+                } finally {
+                    metadata.close();
                 }
-                await removePermanentBookmarkNode(root.id, !root.payload.url, { skipBcs: true });
             });
             removed++;
         }
+        try { await chrome.storage.local.remove(Object.keys(journal)); }
+        catch (error) { console.warn('[移动] 清理临时目标记录失败', error); }
     } catch (error) {
         throw Object.assign(new Error('临时目标已保存，永久来源已移除 ' + removed + '/' + roots.length
-            + '，请核对两端。' + error.message), { transferUncertain: true });
+            + '（共 ' + removedNodes + ' 个节点），请核对两端。' + error.message), { transferUncertain: true });
     }
 }
 
@@ -10976,32 +11082,37 @@ function permanentTransferUrl(value) {
     return value;
 }
 
-async function verifyPermanentTransfer(node, expected, parentId) {
+async function verifyPermanentTransfer(node, expected, parentId, verification) {
     if (!node || node.parentId !== parentId || node.title !== expected.title ||
         permanentTransferUrl(node.url) !== permanentTransferUrl(expected.url) ||
         (node.children || []).length !== (expected.children || []).length) {
         throw new Error('永久目标内容不一致');
     }
     const bridge = window.CanvasProtocolBridge;
+    if (verification) {
+        const { events, nodes } = verification;
+        if (node.id !== events[nodes.length]?.id) throw new Error('永久目标已被替换');
+        nodes.push(node);
+    }
     if (expected.note) {
-        const meta = await bridge.readPermanentNodeNoteMeta(node.id);
+        const meta = await bridge.readPermanentNodeNoteMeta(node.id, verification?.content);
         if (meta.note !== expected.note || meta.noteColor !== __ctxNormalizeNoteColor(expected.noteColor)) {
             throw new Error('永久目标笔记未保存');
         }
     }
     if (expected.tags?.length) {
-        const tags = await bridge.readPermanentNodeTags(node.id);
+        const tags = await bridge.readPermanentNodeTags(node.id, verification?.content);
         if (JSON.stringify(tags) !== JSON.stringify(expected.tags)) throw new Error('永久目标标签未保存');
     }
     for (const [i, child] of (node.children || []).entries()) {
-        await verifyPermanentTransfer(child, expected.children[i], node.id);
+        await verifyPermanentTransfer(child, expected.children[i], node.id, verification);
     }
 }
 
 // Persist only source and destination IDs. The journal survives rehydration
 // and is deliberately separate from clipboard history and the export format.
-async function moveTempToPermanent(snapshot, parentId, index) {
-    const run = () => commitTempToPermanent(snapshot, parentId, index);
+async function moveTempToPermanent(snapshot, parentId, index, options = {}) {
+    const run = () => commitTempToPermanent(snapshot, parentId, index, options);
     if (navigator.locks) return navigator.locks.request('bcs-temp-to-permanent', run);
     if (moveTempToPermanent.busy) throw new Error('正在移动这些条目');
     moveTempToPermanent.busy = true;
@@ -11009,26 +11120,42 @@ async function moveTempToPermanent(snapshot, parentId, index) {
     finally { moveTempToPermanent.busy = false; }
 }
 
-async function commitTempToPermanent(snapshot, parentId, index) {
+async function commitTempToPermanent(snapshot, parentId, index, { preflightOnly = false } = {}) {
     const manager = ensureTempManager();
     // A transfer can be retried from another section. Only the item ID is stable.
     const prefix = 'canvas:pending-permanent:';
-    const keys = snapshot.refs.map(({ id }) => prefix + JSON.stringify([id]));
+    const keyFor = id => prefix + JSON.stringify([id]);
     const storage = chrome.storage.local;
-    const legacyKeys = snapshot.refs.map(({ sectionId, id }) => prefix + JSON.stringify([sectionId, id]));
-    const checkKeys = [...keys, ...legacyKeys];
-    const prior = await storage.get(checkKeys);
+    const ownedKeys = new Set();
+    const checkKeys = new Set();
+    for (const [i, { ids, ancestors }] of snapshot.sources.entries()) {
+        const legacy = id => prefix + JSON.stringify([snapshot.refs[i].sectionId, id]);
+        for (const id of ids) {
+            ownedKeys.add(keyFor(id));
+            ownedKeys.add(legacy(id));
+        }
+        for (const id of ancestors) {
+            checkKeys.add(keyFor(id));
+            checkKeys.add(legacy(id));
+        }
+    }
+    ownedKeys.forEach(key => checkKeys.add(key));
+    const prior = await storage.get([...checkKeys]);
     let existingIds;
+    let confirmed = false;
     for (const key of checkKeys) {
         const record = prior[key];
         if (!record) continue;
         if (!record.id) {
             // Interrupted between create() and saving its returned ID.
+            if (preflightOnly) throw new Error('上次移动中断，请先单独核对临时条目');
+            if (confirmed) continue;
             const en = typeof currentLang !== 'undefined' && currentLang === 'en';
             if (!confirm(en ? 'A previous move was interrupted. Have you checked that no permanent copy exists?'
                 : '上次移动中断。已核对永久书签并确认没有创建副本，继续重试？')) {
                 throw new Error(en ? 'Move cancelled' : '已取消移动');
             }
+            confirmed = true;
             continue;
         }
         // The destination itself may have moved or its parent may be gone.
@@ -11052,44 +11179,101 @@ async function commitTempToPermanent(snapshot, parentId, index) {
     if (manager.snapshotTransfer(snapshot.refs).fingerprint !== snapshot.fingerprint) {
         throw new Error('临时来源已变化');
     }
+    if (preflightOnly) return;
     const bulk = window.__canvasBookmarkBulkMode;
     let session;
     const createdEvents = [];
     const tagUpdates = [];
     const noteUpdates = [];
     const roots = [];
+    const listeners = [];
     try {
         if (countPayloadNodes(snapshot.payload) > 1 && bulk?.begin && !bulk.isRenderingBlocked()) {
             session = await bulk.begin('move-temp-to-permanent');
         }
         for (const [i, item] of snapshot.payload.entries()) {
-            const key = keys[i];
-            await storage.set({ [key]: { parentId, id: null } });
-            const count = createdEvents.length;
-            try {
-                await duplicateNode(item, parentId, {
-                    index, createdEvents, tagUpdates, noteUpdates,
-                    async onRootCreated(node) {
-                        roots.push(node.id);
-                        await storage.set({ [key]: { parentId, id: node.id } });
+            // duplicateNode walks the snapshot in preorder. Persist each ID
+            // before descending, including an unresolved intent around create().
+            const sourceIds = snapshot.sources[i].ids;
+            let cursor = 0;
+            await duplicateNode(item, parentId, {
+                index, createdEvents, tagUpdates, noteUpdates,
+                async createTracked(data, options) {
+                    const sourceId = sourceIds[cursor++];
+                    if (!sourceId) throw new Error('移动来源与目标数量不一致');
+                    const key = keyFor(sourceId);
+                    await storage.set({ [key]: { parentId: data.parentId, id: null } });
+                    const count = createdEvents.length;
+                    let node;
+                    try {
+                        node = await createPermanentBookmarkNode(data, options);
+                    } catch (error) {
+                        if (createdEvents.length === count) await storage.remove(key);
+                        throw error;
                     }
-                });
-            } catch (error) {
-                if (createdEvents.length === count && !roots[i]) await storage.remove(key);
-                throw error;
-            }
+                    if (cursor === 1) roots.push(node.id);
+                    await storage.set({ [key]: { parentId: node.parentId, id: node.id } });
+                    return node;
+                }
+            });
+            if (cursor !== sourceIds.length) throw new Error('移动来源与目标数量不一致');
             if (typeof index === 'number') index++;
         }
         if (bulk?.isRenderingBlocked?.()) {
             await bulk.flushEvents(createdEvents, 'move-temp-to-permanent');
         }
         await __ctxFlushPermanentMetadataUpdates(tagUpdates, noteUpdates, 'move-temp-to-permanent');
-        for (const [i, id] of roots.entries()) {
-            const [node] = await chrome.bookmarks.getSubTree(id);
-            await verifyPermanentTransfer(node, snapshot.payload[i], parentId);
+        const api = chrome.bookmarks;
+        const ids = createdEvents.map(event => event.id);
+        const created = new Set(ids);
+        let changed = false;
+        const invalidate = id => { if (created.has(id)) changed = true; };
+        for (const event of [api.onRemoved, api.onMoved, api.onChanged, api.onChildrenReordered]) {
+            if (!event?.addListener) continue;
+            event.addListener(invalidate);
+            listeners.push(() => event.removeListener(invalidate));
         }
-        await manager.transfer(snapshot.refs, null, { fingerprint: snapshot.fingerprint });
-        try { await storage.remove(checkKeys); }
+        const readContent = () => (tagUpdates.length || noteUpdates.length)
+            ? window.CanvasProtocolBridge.readPermanentMainContentFromBcs?.({
+                skipIdentityMapHeal: true, requireStoredIdentityMap: true
+            })
+            : null;
+        const verifiedRoots = [];
+        const verification = { events: createdEvents, nodes: [], content: await readContent() };
+        for (const [i, id] of roots.entries()) {
+            const [node] = await api.getSubTree(id);
+            await verifyPermanentTransfer(node, snapshot.payload[i], parentId, verification);
+            verifiedRoots.push(node);
+        }
+        // Native bookmark events never report extension note/tag writes.
+        // Verify the map after the native read and again after source readback.
+        const verifyMetadata = async () => {
+            if (!tagUpdates.length && !noteUpdates.length) return;
+            const check = { events: createdEvents, nodes: [], content: await readContent() };
+            if (!check.content?.identityMap) throw new Error('永久目标元数据无法确认');
+            for (const [i, node] of verifiedRoots.entries()) {
+                await verifyPermanentTransfer(node, snapshot.payload[i], parentId, check);
+            }
+        };
+        const beforeSourceRemoval = async () => {
+            const live = new Map((await api.get(ids)).map(node => [node.id, node]));
+            await verifyMetadata();
+            if (changed || live.size !== ids.length || verification.nodes.length !== ids.length ||
+                verification.nodes.some(node => {
+                    const found = live.get(node.id);
+                    return !found || found.parentId !== node.parentId || found.title !== node.title ||
+                        found.url !== node.url || found.index !== node.index;
+                })) throw new Error('永久目标在移动期间发生变化');
+            return async () => {
+                if (changed) return false;
+                try { await verifyMetadata(); }
+                catch (_) { return false; }
+                return !changed;
+            };
+        };
+        await manager.transfer(snapshot.refs, null, { fingerprint: snapshot.fingerprint, beforeSourceRemoval });
+        if (changed) throw Object.assign(new Error('保存期间永久目标发生变化'), { transferUncertain: true });
+        try { await storage.remove([...ownedKeys]); }
         catch (error) { console.warn('[移动] 清理已完成的移动记录失败', error); }
     } catch (error) {
         if (!createdEvents.length && !roots.length) throw error;
@@ -11097,6 +11281,7 @@ async function commitTempToPermanent(snapshot, parentId, index) {
         throw Object.assign(new Error('永久目标已创建 ' + createdEvents.length + ' 个节点，' + status
             + '，请核对两端。' + error.message), { transferUncertain: true });
     } finally {
+        for (const unsubscribe of listeners) unsubscribe();
         if (session?.active) {
             try { await bulk.end('move-temp-to-permanent', { refreshTree: true }); }
             catch (error) { console.warn('[移动] 刷新永久树失败', error); }
@@ -11489,6 +11674,7 @@ async function clearTagsForContext(action, context) {
     if (!confirm(message)) return;
 
     const targetsToClear = await __ctxFilterTargetsWithTags(targets);
+    if (typeof canEditTempTagTargets === 'function' && !canEditTempTagTargets(targetsToClear)) return;
 
     const bridge = (typeof window !== 'undefined') ? window.CanvasProtocolBridge : null;
     const permanentUpdates = [];
@@ -15301,12 +15487,14 @@ async function pasteBookmark(targetNodeId, isFolder, requestedPlacement = false)
                         }
                         if (await isPermanentDescendantOf(targetFolderId, id)) throw new Error('不能移到自身或子文件夹中');
                     }
-                    for (let itemIndex = 0; itemIndex < clipboard.nodeIds.length; itemIndex++) {
-                        const id = clipboard.nodeIds[itemIndex];
+                    // Appending directly to a folder needs no sibling lookup.
+                    const plan = typeof insertIndex === 'number'
+                        ? await planPermanentBatchMove(clipboard.nodeIds, targetFolderId, targetNodeId, placement)
+                        : null;
+                    const moves = plan?.moves || clipboard.nodeIds.map(id => ({ id }));
+                    for (const { id, index, bcsIndex } of moves) {
                         const target = { parentId: targetFolderId };
-                        if (typeof insertIndex === 'number') {
-                            target.index = insertIndex;
-                        }
+                        if (plan) target.index = index;
                         const orig = originalNodeMap.get(id) || {};
                         progressTracker.current++;
                         if (loadingToast) {
@@ -15317,15 +15505,13 @@ async function pasteBookmark(targetNodeId, isFolder, requestedPlacement = false)
                             loadingToast.update(msg);
                         }
                         await movePermanentBookmarkNode(id, target, {
-                            createdEvents, oldParentId: orig.oldParentId, oldIndex: orig.oldIndex
+                            createdEvents, oldParentId: orig.oldParentId, oldIndex: orig.oldIndex, bcsIndex
                         });
-                        if (typeof insertIndex === 'number') {
-                            insertIndex++;
-                        }
                     }
                     if (useBulkMute && createdEvents.length > 0 && window.__canvasBookmarkBulkMode && typeof window.__canvasBookmarkBulkMode.flushEvents === 'function') {
                         await window.__canvasBookmarkBulkMode.flushEvents(createdEvents, 'paste-permanent-cut');
                     }
+                    if (plan) await plan.verify();
                 } catch (error) {
                     if (!createdEvents.length) throw error;
                     throw Object.assign(new Error('已移动 ' + createdEvents.length + '/' + totalNodes
@@ -15420,8 +15606,8 @@ async function duplicateNode(node, parentId, options = {}) {
     }
 
     // 创建节点
-    const created = await createPermanentBookmarkNode(newNode, options);
-    if (options.onRootCreated) await options.onRootCreated(created);
+    const create = options.createTracked || createPermanentBookmarkNode;
+    const created = await create(newNode, options);
 
     // Inherit tags if tagUpdates array is provided
     if (node.tags && node.tags.length && options.tagUpdates) {
@@ -15443,7 +15629,6 @@ async function duplicateNode(node, parentId, options = {}) {
     if (node.children) {
         const childOptions = { ...options };
         delete childOptions.index; // 子节点不需要继承外层指定的 index，应该直接追加
-        delete childOptions.onRootCreated;
         for (const child of node.children) {
             await duplicateNode(child, created.id, childOptions);
         }

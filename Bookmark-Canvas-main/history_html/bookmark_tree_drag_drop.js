@@ -1470,75 +1470,26 @@ async function moveBookmark(dragNodeId, targetId, targetIsFolder, context) {
                 const createdEvents = [];
                 const noteUpdates = [];
                 const createOptions = { createdEvents, progressTracker, loadingToast, noteUpdates };
-                let effectiveBatchInsertIndex = insertInfo.index;
+                let permanentPlan = null;
+                const movedIds = [];
 
                 try {
-                    // 1. Move permanent nodes instead of cloning them (using simulation to prevent index drift)
+                    // 1. Move permanent nodes in selection order, using the same anchor as cut/paste.
                     if (permanentIds.length > 0) {
                         const targetParentId = insertInfo.parentId;
                         const targetIndex = insertInfo.index;
 
-                        // Pre-fetch original nodes to get oldParentId and oldIndex
-                        let originalNodeMap = new Map();
-                        try {
-                            const originalNodes = await chrome.bookmarks.get(permanentIds);
-                            originalNodes.forEach(node => {
-                                if (node) {
-                                    originalNodeMap.set(node.id, {
-                                        oldParentId: node.parentId,
-                                        oldIndex: node.index
-                                    });
-                                }
-                            });
-                        } catch (err) {
-                            console.warn('[拖拽] 获取原始节点信息失败:', err);
+                        const originalNodes = await chrome.bookmarks.get(permanentIds);
+                        const originalNodeMap = new Map(originalNodes.map(node => [node.id, {
+                            oldParentId: node.parentId, oldIndex: node.index
+                        }]));
+                        if (permanentIds.some(id => !originalNodeMap.has(id))) throw new Error('部分永久来源已失效');
+                        permanentPlan = await planPermanentBatchMove(permanentIds, targetParentId,
+                            typeof targetIndex === 'number' ? targetId : null, position);
+                        if (snapshot) {
+                            await moveTempToPermanent(snapshot, targetParentId, targetIndex, { preflightOnly: true });
                         }
-
-                        // Retrieve current children of targetParentId to build simulation
-                        const currentNodes = await chrome.bookmarks.getChildren(targetParentId);
-                        let live = currentNodes.map(c => c.id);
-
-                        // Build the desired final array of child IDs in targetParentId
-                        // Remove the selected IDs from target parent if they already exist there
-                        let desired = live.filter(id => !permanentIds.includes(id));
-                        
-                        // Clamp targetIndex
-                        let actualInsertIndex = typeof targetIndex === 'number' ? Math.max(0, Math.min(targetIndex, desired.length)) : desired.length;
-                        effectiveBatchInsertIndex = actualInsertIndex;
-                        
-                        // Insert selected IDs at actualInsertIndex
-                        desired.splice(actualInsertIndex, 0, ...permanentIds);
-
-                        // Simulate the moves in reverse order to find the exact indices
-                        const plannedMoves = []; // Array of { id, index }
-                        for (let i = permanentIds.length - 1; i >= 0; i--) {
-                            const id = permanentIds[i];
-                            const destIdx = desired.indexOf(id);
-                            const nextId = destIdx < desired.length - 1 ? desired[destIdx + 1] : null;
-
-                            // Remove from live simulation
-                            const currentIdxInLive = live.indexOf(id);
-                            if (currentIdxInLive !== -1) {
-                                live.splice(currentIdxInLive, 1);
-                            }
-
-                            let insertIdxInLive;
-                            if (nextId) {
-                                insertIdxInLive = live.indexOf(nextId);
-                                if (insertIdxInLive === -1) {
-                                    insertIdxInLive = live.length;
-                                }
-                            } else {
-                                insertIdxInLive = live.length;
-                            }
-
-                            // Insert in live simulation
-                            live.splice(insertIdxInLive, 0, id);
-                            plannedMoves.push({ id, index: insertIdxInLive });
-                        }
-
-                        // Execute the planned moves in reverse order (same order as collected)
-                        for (const move of plannedMoves) {
+                        for (const move of permanentPlan.moves) {
                             const orig = originalNodeMap.get(move.id) || {};
                             progressTracker.current++;
                             if (loadingToast) {
@@ -1553,20 +1504,27 @@ async function moveBookmark(dragNodeId, targetId, targetIsFolder, context) {
                                 index: move.index
                             }, {
                                 ...createOptions,
+                                bcsIndex: move.bcsIndex,
                                 oldParentId: orig.oldParentId,
                                 oldIndex: orig.oldIndex
                             });
+                            movedIds.push(move.id);
                         }
                     }
 
                     // 2. Create permanent bookmarks from temporary payloads
-                    const currIndex = typeof effectiveBatchInsertIndex === 'number'
-                        ? effectiveBatchInsertIndex + permanentIds.length
-                        : null;
                     if (useBulkMute && createdEvents.length > 0 && window.__canvasBookmarkBulkMode && typeof window.__canvasBookmarkBulkMode.flushEvents === 'function') {
                         await window.__canvasBookmarkBulkMode.flushEvents(createdEvents, 'drag-batch-to-permanent');
                     }
+                    const currIndex = permanentPlan ? await permanentPlan.verify() : insertInfo.index;
                     if (snapshot) await moveTempToPermanent(snapshot, insertInfo.parentId, currIndex);
+                } catch (error) {
+                    if (!movedIds.length) throw error;
+                    const details = movedIds.join(', ');
+                    const message = typeof currentLang !== 'undefined' && currentLang === 'en'
+                        ? `Permanent bookmarks already moved (IDs ${details}). ${error.message}`
+                        : `已移动的永久书签 ID 为 ${details}，请核对目标位置。${error.message}`;
+                    throw new Error(message, { cause: error });
                 } finally {
                     if (loadingToast) loadingToast.close();
                     if (useBulkMute && typeof window !== 'undefined' && typeof window.endBookmarkBulkMute === 'function' && muteSession && muteSession.active) {
@@ -1634,10 +1592,13 @@ async function moveBookmark(dragNodeId, targetId, targetIsFolder, context) {
             return; // Abort
         }
 
+        const singlePlan = await planPermanentBatchMove([dragNodeId], insertInfo.parentId,
+            typeof insertInfo.index === 'number' ? targetId : null, position === 'before' ? 'before' : 'after');
+        const [move] = singlePlan.moves;
         const optimisticMoveInfo = sourceChromeNode && sourceChromeNode.parentId
             ? {
                 parentId: String(insertInfo.parentId),
-                index: typeof insertInfo.index === 'number' ? insertInfo.index : null,
+                index: move.bcsIndex,
                 oldParentId: String(sourceChromeNode.parentId),
                 oldIndex: typeof sourceChromeNode.index === 'number' ? sourceChromeNode.index : null
             }
@@ -1655,10 +1616,11 @@ async function moveBookmark(dragNodeId, targetId, targetIsFolder, context) {
         try {
             const movedNode = await movePermanentBookmarkNodeViaSharedOps(dragNodeId, {
                 parentId: insertInfo.parentId,
-                index: insertInfo.index
-            });
+                index: move.index
+            }, { bcsIndex: move.bcsIndex });
+            await singlePlan.verify();
             const actualParentId = movedNode && movedNode.parentId ? String(movedNode.parentId) : String(insertInfo.parentId);
-            const actualIndex = movedNode && typeof movedNode.index === 'number' ? movedNode.index : insertInfo.index;
+            const actualIndex = movedNode && typeof movedNode.index === 'number' ? movedNode.index : move.bcsIndex;
             if (appliedOptimisticMove && optimisticMoveInfo
                 && (actualParentId !== optimisticMoveInfo.parentId || actualIndex !== optimisticMoveInfo.index)) {
                 applyPermanentMoveDomFastPath(dragNodeId, {
