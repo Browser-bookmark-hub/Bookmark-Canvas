@@ -1341,41 +1341,58 @@
     // Prefer compact markers a little earlier when enlarging fullscreen content.
     const FULLSCREEN_TREE_POSITION_THRESHOLD_SCALE = 1.1;
 
-    // Cached permanent identityMap → Map<chromeId, tags[]>
+    // Tags and notes share one normalized BCS snapshot. Keep only the two
+    // lookup indexes after the read, never the entire identity map.
     let __permIdentityIndex = null;
-    let __permIdentityIndexLoading = null;
+    let __permNoteIndex = null;
+    let __permMetadataLoading = null;
+    let __permMetadataDirty = false;
 
-    async function __loadPermIdentityIndex(force = false) {
-        if (!force && __permIdentityIndex) return __permIdentityIndex;
-        if (__permIdentityIndexLoading) return __permIdentityIndexLoading;
+    function __loadPermMetadataIndexes(force) {
+        if (force) __permMetadataDirty = true;
+        if (__permMetadataLoading) return __permMetadataLoading;
         const bridge = __bridge();
-        if (!bridge || !bridge.readPermanentMainContentFromBcs) return new Map();
-        __permIdentityIndexLoading = (async () => {
+        if (!bridge?.readPermanentIdentityMapForDisplay) return;
+
+        // Coalesce even paired force-refresh calls in the same turn.
+        __permMetadataLoading = Promise.resolve().then(async () => {
             try {
-                const content = await bridge.readPermanentMainContentFromBcs({ skipIdentityMapHeal: true });
-                const map = new Map();
-                if (content && Array.isArray(content.identityMap)) {
-                    for (const entry of content.identityMap) {
-                        if (!entry || !entry.id) continue;
-                        if (Array.isArray(entry.tags) && entry.tags.length) {
-                            map.set(String(entry.id), entry.tags.map((t) => ({ color: t.color, text: t.text || '' })));
-                        }
+                let entries;
+                // Retry if a save or cross-page notification supersedes the read.
+                do {
+                    __permMetadataDirty = false;
+                    entries = await bridge.readPermanentIdentityMapForDisplay();
+                } while (__permMetadataDirty);
+
+                const tags = new Map();
+                const notes = new Map();
+                for (const entry of entries) {
+                    if (entry.tags?.length) tags.set(entry.id, entry.tags);
+                    if (entry.note) {
+                        const color = entry.noteColor;
+                        notes.set(entry.id, { note: entry.note, noteColor: color, color });
                     }
                 }
-                __permIdentityIndex = map;
-                return map;
-            } catch (e) {
-                __permIdentityIndex = new Map();
-                return __permIdentityIndex;
+                __permIdentityIndex = tags;
+                __permNoteIndex = notes;
+            } catch (_) {
+                if (!__permIdentityIndex) __permIdentityIndex = new Map();
+                if (!__permNoteIndex) __permNoteIndex = new Map();
             } finally {
-                __permIdentityIndexLoading = null;
+                __permMetadataLoading = null;
             }
-        })();
-        return __permIdentityIndexLoading;
+        });
+        return __permMetadataLoading;
+    }
+
+    async function __loadPermIdentityIndex(force = false) {
+        if (force || !__permIdentityIndex) await __loadPermMetadataIndexes(force);
+        return __permIdentityIndex || new Map();
     }
 
     function __invalidatePermIdentityIndex() {
         __permIdentityIndex = null;
+        __permMetadataDirty = true;
     }
 
     const __targetResolveCache = new WeakMap();
@@ -1462,8 +1479,6 @@
             : widthThreshold;
     }
 
-    let __permNoteIndex = null;
-    let __permNoteIndexLoading = null;
     const __tempNoteSyncOverlay = new Map();
     const __noteHighlightMutations = new WeakSet();
 
@@ -1524,39 +1539,13 @@
     }
 
     async function __loadPermNoteIndex(force = false) {
-        if (!force && __permNoteIndex) return __permNoteIndex;
-        if (__permNoteIndexLoading) return __permNoteIndexLoading;
-        const bridge = __bridge();
-        if (!bridge || !bridge.readPermanentMainContentFromBcs) return new Map();
-        __permNoteIndexLoading = (async () => {
-            try {
-                const content = await bridge.readPermanentMainContentFromBcs({ skipIdentityMapHeal: true });
-                const map = new Map();
-                if (content && Array.isArray(content.identityMap)) {
-                    for (const entry of content.identityMap) {
-                        if (!entry || !entry.id) continue;
-                        const note = __normalizeNote(entry.note);
-                        if (note) map.set(String(entry.id), {
-                            note,
-                            noteColor: __normalizeNoteColor(entry.noteColor),
-                            color: __normalizeNoteColor(entry.noteColor)
-                        });
-                    }
-                }
-                __permNoteIndex = map;
-                return map;
-            } catch (_) {
-                __permNoteIndex = new Map();
-                return __permNoteIndex;
-            } finally {
-                __permNoteIndexLoading = null;
-            }
-        })();
-        return __permNoteIndexLoading;
+        if (force || !__permNoteIndex) await __loadPermMetadataIndexes(force);
+        return __permNoteIndex || new Map();
     }
 
     function __invalidatePermNoteIndex() {
         __permNoteIndex = null;
+        __permMetadataDirty = true;
     }
 
     function __getNoteForTargetSync(target) {

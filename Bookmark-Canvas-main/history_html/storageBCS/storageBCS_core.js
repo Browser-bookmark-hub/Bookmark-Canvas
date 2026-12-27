@@ -8585,6 +8585,15 @@ if (typeof window !== 'undefined') {
         async readPermanentMainContentFromBcs(options = {}) {
             return await __readPermanentMainContentFromBcs(options);
         },
+        // Display indexes only need the split metadata. Writes and exports still
+        // use the full reader with their existing tree and generation checks.
+        async readPermanentIdentityMapForDisplay() {
+            const storage = await __bcsStorageGet([BCS_PERM_MAIN_IDENTITY_MAP_KEY]);
+            const entries = __readPermanentIdentityMapPayload(storage[BCS_PERM_MAIN_IDENTITY_MAP_KEY]);
+            if (entries) return entries;
+            const content = await __readPermanentMainContentFromBcs({ skipIdentityMapHeal: true });
+            return content?.identityMap || [];
+        },
         async readPermanentTreeSnapshotFromBcs(options = {}) {
             return await __readPermanentTreeSnapshotFromBcs(options);
         },
