@@ -119,13 +119,13 @@ let canvasLifecycleReloadPending = false;
 let canvasLifecycleSuspendReason = '';
 
 function isCanvasLifecycleBcsWriteSuspended() {
-    // Reload pending only deduplicates navigation. BCS writes are suspended
-    // exclusively while a restored old lifecycle context is being replaced.
+    // Reload pending only deduplicates navigation. A stale or failed restore
+    // must not write its incomplete state back to BCS.
     return canvasLifecycleBcsWriteSuspended;
 }
 
 function suspendCanvasLifecycleBcsWrites(reason) {
-    // This is a one-way gate for restored old contexts; the new page load clears it.
+    // Only a new document can resume writes after a failed or stale restore.
     canvasLifecycleBcsWriteSuspended = true;
     canvasLifecycleSuspendReason = String(reason || 'page_lifecycle_restore');
     try {
@@ -709,8 +709,9 @@ async function __initCanvasViewSurfaceKey() {
                 promise,
                 new Promise((resolve) => setTimeout(() => resolve(null), timeoutMs))
             ]);
-            payload.tabId = await withTimeout(tabIdPromise);
-            payload.windowId = await withTimeout(windowIdPromise);
+            [payload.tabId, payload.windowId] = await Promise.all([
+                withTimeout(tabIdPromise), withTimeout(windowIdPromise)
+            ]);
         } catch (_) { }
 
         payload.surfaceKey = __buildCanvasViewSurfaceKey({
@@ -2952,42 +2953,30 @@ window.i18n = i18n; // 暴露给其他模块使用
 // =============================================================================
 
 document.addEventListener('DOMContentLoaded', async () => {
-    ;
-
-    // ========================================================================
-    // 【关键步骤 -1】检测是否需要清除 localStorage（"恢复到初始状态"功能触发）
-    // ========================================================================
+    // Read surface IDs and preferences in parallel. Apply settings only after
+    // any requested localStorage reset.
+    const surfaceReady = __initCanvasViewSurfaceKey();
+    let settings = {};
     try {
-        const resetCheck = await new Promise(resolve => {
-            browserAPI.storage.local.get(['needClearLocalStorage'], result => resolve(result));
+        settings = await new Promise(resolve => {
+            browserAPI.storage.local.get(
+                ['needClearLocalStorage', 'preferredLang', 'currentTheme', 'themePreference'],
+                result => resolve(result || {})
+            );
         });
-
-        if (resetCheck && resetCheck.needClearLocalStorage === true) {
-            ;
-
-            // 清除当前页面上下文的所有 localStorage
+        if (settings.needClearLocalStorage === true) {
             localStorage.clear();
-
-            // 移除重置标志（避免重复清除）
-            await new Promise(resolve => {
-                browserAPI.storage.local.remove(['needClearLocalStorage'], resolve);
-            });
-
-            ;
+            await new Promise(resolve => browserAPI.storage.local.remove(['needClearLocalStorage'], resolve));
         }
     } catch (error) {
-        console.warn('[初始化] 检测重置标志时出错:', error);
+        console.warn('[初始化] 读取启动设置失败:', error);
     }
 
-    // ========================================================================
-    // 【关键步骤 0】初始化 Favicon 缓存系统
-    // ========================================================================
-    try {
-        await FaviconCache.init();
-    } catch (error) {
-        // 静默处理
+    // Favicon reads already await the shared init promise. A blocked IndexedDB
+    // open must not block the canvas, toolbar or storage listeners.
+    if (typeof FaviconCache !== 'undefined') {
+        FaviconCache.init().catch(() => {});
     }
-
 
     // 设置全局图片错误处理（避免CSP内联事件处理器）
     setupGlobalImageErrorHandler();
@@ -3070,7 +3059,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     ;
 
     // 加载用户设置
-    await loadUserSettings();
+    applyUserSettings(settings);
     // 初始化 UI（此时currentView已经是正确的值）
     initializeUI();
 
@@ -3110,7 +3099,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     // 在渲染 Canvas 前确定当前视图分区信息（page / sidepanel），
     // 供画布相机（pan/zoom）按逻辑分区持久化使用。
-    await __initCanvasViewSurfaceKey();
+    await surfaceReady;
 
     // 使用智能等待：尝试渲染，如果数据不完整则等待后重试
     // 初始化时强制刷新缓存，确保显示最新数据
@@ -3439,70 +3428,55 @@ function getLangOverride() {
     }
 }
 
-async function loadUserSettings() {
-    return new Promise((resolve) => {
-        browserAPI.storage.local.get(['preferredLang', 'currentTheme', 'themePreference'], (result) => {
-            const mainUILang = (result.preferredLang === 'zh_CN' || result.preferredLang === 'en')
-                ? result.preferredLang
-                : (function () {
-                    try {
-                        const ui = (browserAPI?.i18n?.getUILanguage?.() || '').toLowerCase();
-                        return ui.startsWith('zh') ? 'zh_CN' : 'en';
-                    } catch (_) { }
-                    return 'en';
-                })();
-            const localPreference = readThemePreference();
-            const storagePreference = result && (result.themePreference === THEME_MODES.DARK
-                || result.themePreference === THEME_MODES.LIGHT
-                || result.themePreference === THEME_MODES.SYSTEM)
-                ? result.themePreference
-                : null;
-            const storedPreference = localPreference || storagePreference;
-            const legacyThemeValue = String(result && result.currentTheme || '').toLowerCase();
-            const legacyTheme = [THEME_MODES.DARK, THEME_MODES.LIGHT, THEME_MODES.SYSTEM].includes(legacyThemeValue)
-                ? legacyThemeValue
-                : null;
-            const mainUITheme = storedPreference || legacyTheme || THEME_MODES.DARK;
-
-            // One-time upgrade: preserve the legacy theme before using the new three-state preference.
-            if (!storedPreference && legacyTheme) {
-                __saveLocalStorageRaw('themePreference', legacyTheme);
-            }
-
-            // Keep History Viewer in sync with main UI.
-            // Legacy: older versions supported per-page overrides, but that commonly caused "not linked" confusion.
+function applyUserSettings(result) {
+    const mainUILang = (result.preferredLang === 'zh_CN' || result.preferredLang === 'en')
+        ? result.preferredLang
+        : (function () {
             try {
-                __removeLocalStorageKey('historyViewerHasCustomTheme');
-                __removeLocalStorageKey('historyViewerCustomTheme');
-                __removeLocalStorageKey('historyViewerHasCustomLang');
-                __removeLocalStorageKey('historyViewerCustomLang');
+                const ui = (browserAPI?.i18n?.getUILanguage?.() || '').toLowerCase();
+                return ui.startsWith('zh') ? 'zh_CN' : 'en';
             } catch (_) { }
+            return 'en';
+        })();
+    const localPreference = readThemePreference();
+    const storagePreference = result && (result.themePreference === THEME_MODES.DARK
+        || result.themePreference === THEME_MODES.LIGHT
+        || result.themePreference === THEME_MODES.SYSTEM)
+        ? result.themePreference
+        : null;
+    const storedPreference = localPreference || storagePreference;
+    const legacyThemeValue = String(result && result.currentTheme || '').toLowerCase();
+    const legacyTheme = [THEME_MODES.DARK, THEME_MODES.LIGHT, THEME_MODES.SYSTEM].includes(legacyThemeValue)
+        ? legacyThemeValue
+        : null;
+    const mainUITheme = storedPreference || legacyTheme || THEME_MODES.DARK;
 
-            currentThemePreference = mainUITheme;
-            bindSystemThemeListener();
-            ;
+    // One-time upgrade: preserve the legacy theme before using the new three-state preference.
+    if (!storedPreference && legacyTheme) {
+        __saveLocalStorageRaw('themePreference', legacyTheme);
+    }
 
-            currentLang = mainUILang;
-            window.currentLang = currentLang; // 同步到 window
-            ;
+    // Keep History Viewer in sync with main UI.
+    // Legacy: older versions supported per-page overrides, but that commonly caused "not linked" confusion.
+    try {
+        __removeLocalStorageKey('historyViewerHasCustomTheme');
+        __removeLocalStorageKey('historyViewerCustomTheme');
+        __removeLocalStorageKey('historyViewerHasCustomLang');
+        __removeLocalStorageKey('historyViewerCustomLang');
+    } catch (_) { }
 
-            // 应用主题
-            applyResolvedTheme(currentThemePreference);
+    currentThemePreference = mainUITheme;
+    bindSystemThemeListener();
 
-            // 应用语言
-            applyLanguage();
+    currentLang = mainUILang;
+    window.currentLang = currentLang; // 同步到 window
 
-            // 更新语言切换按钮文本
-            const langText = document.querySelector('#langToggle .lang-text');
-            if (langText) {
-                langText.textContent = currentLang === 'zh_CN' ? 'EN' : '中';
-            }
+    // 应用主题
+    applyResolvedTheme(currentThemePreference);
 
-            resolve();
-        });
-    });
+    // 应用语言
+    applyLanguage();
 }
-
 
 function updateCanvasFloatingToolLabels() {
     const edge = document.getElementById('canvasZoomIndicator')?.dataset.dockEdge;
@@ -3524,6 +3498,30 @@ function updateCanvasFloatingToolLabels() {
         i18n.canvasManageText[currentLang], 'Mgr', i18n.canvasManageTitle[currentLang]);
     setLabel(document.getElementById('zoomLocateBtn'), document.getElementById('zoomLocateText'),
         i18n.zoomLocateText[currentLang], 'Loc', i18n.zoomLocateTitle[currentLang]);
+}
+
+function applyPermanentSectionLanguage(scope) {
+    const permanentSectionTitle = scope.getElementById('permanentSectionTitle');
+    if (permanentSectionTitle) permanentSectionTitle.textContent = i18n.permanentSectionTitle[currentLang];
+    const permanentSectionTip = scope.getElementById('permanentSectionTip');
+    if (permanentSectionTip) {
+        const placeholder = i18n.permanentSectionTip[currentLang];
+        try {
+            permanentSectionTip.setAttribute('data-placeholder', placeholder);
+            permanentSectionTip.setAttribute('aria-label', placeholder);
+        } catch (_) { }
+
+        let savedTip = '';
+        try { savedTip = localStorage.getItem('bcs:perm:tip-main') || ''; } catch { }
+        if (!savedTip.trim()) {
+            const t = (permanentSectionTip.textContent || '').trim();
+            const zh = i18n.permanentSectionTip['zh_CN'];
+            const en = i18n.permanentSectionTip['en'];
+            if (t === zh || t === en) {
+                permanentSectionTip.innerHTML = '';
+            }
+        }
+    }
 }
 
 function applyLanguage() {
@@ -3908,27 +3906,7 @@ function applyLanguage() {
     }
     updateCanvasFloatingToolLabels();
 
-    const permanentSectionTitle = document.getElementById('permanentSectionTitle');
-    if (permanentSectionTitle) permanentSectionTitle.textContent = i18n.permanentSectionTitle[currentLang];
-    const permanentSectionTip = document.getElementById('permanentSectionTip');
-    if (permanentSectionTip) {
-        const placeholder = i18n.permanentSectionTip[currentLang];
-        try {
-            permanentSectionTip.setAttribute('data-placeholder', placeholder);
-            permanentSectionTip.setAttribute('aria-label', placeholder);
-        } catch (_) { }
-
-        let savedTip = '';
-        try { savedTip = localStorage.getItem('bcs:perm:tip-main') || ''; } catch { }
-        if (!savedTip.trim()) {
-            const t = (permanentSectionTip.textContent || '').trim();
-            const zh = i18n.permanentSectionTip['zh_CN'];
-            const en = i18n.permanentSectionTip['en'];
-            if (t === zh || t === en) {
-                permanentSectionTip.innerHTML = '';
-            }
-        }
-    }
+    applyPermanentSectionLanguage(document);
 
     const themeTooltip = document.getElementById('themeTooltip');
     if (themeTooltip) themeTooltip.textContent = i18n.themeTooltip[currentLang];
@@ -11664,14 +11642,11 @@ function renderCurrentView() {
                                 } catch (_) { }
                             }, 3200);
                         }
+                        // Localize only the newly cloned section. Reapplying the entire
+                        // page also broadcasts a spurious language change to every panel.
+                        applyPermanentSectionLanguage(permanentSection);
                         canvasContent.appendChild(permanentSection);
-                        ;
-
-                        // 立即应用语言设置（使用主UI的applyLanguage函数）
-                        setTimeout(() => {
-                            applyLanguage();
-                            ;
-                        }, 0);
+                        window.CanvasModule?.refreshPermanentSectionActionLabels?.(permanentSectionEl);
                     } else {
                         console.error('[Canvas] 找不到permanentSectionTemplate');
                     }

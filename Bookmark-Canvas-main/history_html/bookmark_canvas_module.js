@@ -13789,7 +13789,7 @@ function savePermanentSectionPosition(sectionEl) {
     } catch (_) { }
 }
 
-function loadPermanentSectionPosition() {
+function loadPermanentSectionPosition(bcsStorage) {
     try {
         const permanentSection = document.getElementById('permanentSection');
         if (!permanentSection) return;
@@ -13809,8 +13809,7 @@ function loadPermanentSectionPosition() {
             }, 0);
         } catch (_) { }
 
-        // Canonical permanent layout source: bcs:canvas.
-        __syncPermanentLayoutFromBcsCanvasAsync({ removeMissingCopies: true });
+        __syncPermanentLayoutFromBcsCanvasAsync({ removeMissingCopies: true, bcsStorage });
     } catch (error) {
         console.error('[Canvas] 加载永久栏目位置失败:', error);
     }
@@ -25063,7 +25062,7 @@ function __renderTempNodeImpl(section, options = {}) {
 
     let existingLoadedCounts = {};
     if (!nodeElement) {
-        nodeElement = document.createElement('div');
+        nodeElement = __canvasStartup?.takeShell(section.id) || document.createElement('div');
         nodeElement.className = 'temp-canvas-node';
         nodeElement.id = section.id;
         nodeElement.dataset.sectionId = section.id;
@@ -26241,15 +26240,6 @@ function __renderTempNodeImpl(section, options = {}) {
     }
     treeContainer.appendChild(treeFragment);
     body.appendChild(treeContainer);
-    if (treeStartsUnloaded) {
-        // [Perf] 低细节模式下 body 的 opacity 是 0，骨架屏完全不可见。
-        // 这里每张卡会建 7 行骨架（7 个元素 + 7 个样式节点），批量建卡时是纯浪费；
-        // 只有"已卸载但不在低细节"（即懒加载壳，用户能看到骨架）时才需要。
-        if (!isLowDetail) {
-            try { __ensureTempTreeSkeleton(body); } catch (_) { }
-        }
-    }
-
     nodeElement.appendChild(header);
     nodeElement.appendChild(descriptionContainer);
     nodeElement.appendChild(body);
@@ -26300,7 +26290,7 @@ function __renderTempNodeImpl(section, options = {}) {
         nodeElement.appendChild(overlay);
     } catch (_) { }
 
-    // 按需加载/休眠：树内容未渲染时也显示“叠层文字”占位，避免出现空白栏目
+    // 未加载的书签树由 CSS 占位，低细节和休眠状态仍显示标题。
     try {
         const unloaded = !!(section.dormant ||
             (CanvasState.unloadedTempSectionTrees && CanvasState.unloadedTempSectionTrees.has(section.id)));
@@ -31063,9 +31053,188 @@ function setupCanvasEventListeners() {
 
 // =============================================================================
 // Shared BCS data core moved to storageBCS/storageBCS_core.js
-function __tryRestoreTempNodesFromBcs() {
-    if (__canvasTempStateBcsLoadInProgress) return true;
+// Mount the visible card frames together, then populate their trees center-out.
+let __canvasStartup = null;
+
+function __showCanvasStartupTools() {
+    document.documentElement.classList.remove('canvas-awaiting-cards');
+}
+
+function __beginCanvasStartup() {
+    __canvasStartup?.cancel();
+    const workspace = document.getElementById('canvasWorkspace');
+    if (!workspace || CanvasState.pendingMaximizedDescriptor || __isEphemeralFullscreenMode() ||
+        __willCanvasEnterLowDetailOnLoad() || document.hidden) return null;
+
+    const controller = new AbortController();
+    const shells = new Map();
+    let queue = [];
+    let frame, cleanup, toolsFrame;
+    let deferredViewport;
+
+    function releaseViewport(delay) {
+        const schedule = deferredViewport;
+        deferredViewport = null;
+        schedule?.(delay);
+    }
+
+    function onLayout(nodes) {
+        if (controller.signal.aborted) return;
+        const bounds = __getCanvasViewportBounds(workspace, 0);
+        const content = document.getElementById('canvasContent');
+        if (!bounds || !content || CanvasState.lowDetailActive) return __showCanvasStartupTools();
+        const fragment = document.createDocumentFragment();
+        // The primary tree is already mounting in a hidden card. Its copies are
+        // created when the layout is applied. Keep these frames anonymous.
+        const permanentPending = document.getElementById('permanentSection')?.dataset.permanentLayoutPending === 'true';
+        for (const node of nodes) {
+            if (node?.type !== 'file' || typeof node.id !== 'string') continue;
+            const { id, x, y, width, height } = node;
+            const permanent = id === 'permanent-section' || id.startsWith('permanent-section-copy-');
+            if (permanent ? !permanentPending : !id.startsWith('temp-section-')) continue;
+            if (![x, y, width, height].every(Number.isFinite) || width <= 0 || height <= 0 ||
+                __isCanvasRectOutsideBounds(x, y, width, height, bounds) || shells.has(id)) continue;
+            // No id or section binding until the corresponding payload has loaded.
+            const card = document.createElement('div');
+            card.className = 'canvas-startup-shell';
+            card.inert = true;
+            Object.assign(card.style, {
+                left: x + 'px', top: y + 'px', width: width + 'px', height: height + 'px'
+            });
+            if (permanent) card.classList.add('canvas-startup-permanent');
+            else card.style.setProperty('--section-color', convertObsidianColor(node.color) || getTempSectionDefaultColor());
+            // Reserve the usual description height, including wrapping in narrow cards.
+            const description = document.createElement('div');
+            description.className = 'temp-node-description-container';
+            const hint = document.createElement('span');
+            hint.className = 'temp-node-description';
+            hint.dataset.placeholder = __getTempDescriptionPlaceholderText();
+            description.appendChild(hint);
+            const body = document.createElement('div');
+            body.className = 'temp-node-body';
+            card.append(description, body);
+            shells.set(id, card);
+            fragment.appendChild(card);
+        }
+        if (!shells.size) return __showCanvasStartupTools();
+        content.appendChild(fragment);
+        toolsFrame = requestAnimationFrame(() => {
+            toolsFrame = requestAnimationFrame(__showCanvasStartupTools);
+        });
+    }
+
+    function takeShell(id) {
+        const card = shells.get(id);
+        if (!card) return null;
+        shells.delete(id);
+        card.replaceChildren();
+        card.inert = false;
+        return card;
+    }
+
+    function clearShells() {
+        for (const card of shells.values()) card.remove();
+        shells.clear();
+    }
+
+    function cancel() {
+        if (controller.signal.aborted) return;
+        controller.abort();
+        cancelAnimationFrame(frame);
+        cancelAnimationFrame(toolsFrame);
+        __showCanvasStartupTools();
+        clearShells();
+        clearTimeout(cleanup);
+        let interrupted = false;
+        for (const { card } of queue) {
+            if (card.classList.contains('startup-pending')) interrupted = true;
+            card.classList.remove('startup-pending', 'startup-at-top');
+            const tree = card.querySelector('.temp-bookmark-tree.animate-fade-in');
+            if (tree) __cleanupCanvasTreeFadeInClass(tree);
+        }
+        __canvasStartup = null;
+        // The regular viewport pass may already have skipped these trees.
+        if (deferredViewport) releaseViewport(0);
+        else if (interrupted) scheduleCanvasVirtualizationUpdate(0);
+    }
+
+    function finish() {
+        if (controller.signal.aborted) return;
+        clearShells();
+        if (CanvasState.lowDetailActive || document.body.classList.contains('canvas-node-maximized-active')) return cancel();
+        queue = __collectCanvasLowDetailRippleCards(workspace, false, { startup: true });
+        if (!queue.length) return cancel();
+
+        const animate = !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+        for (const { card } of queue) {
+            card.classList.remove('temp-node-enter');
+            card.classList.add('startup-pending');
+        }
+        // The queue is already center-first. Yield for expensive trees, never
+        // wait for an animation to reach a card whose content is available.
+        let index = 0;
+        function step() {
+            if (controller.signal.aborted) return;
+            try {
+                if (CanvasState.lowDetailActive || __isCanvasInteractionActive() ||
+                    document.body.classList.contains('canvas-node-maximized-active')) return cancel();
+                const now = performance.now();
+                let count = 0;
+                while (index < queue.length) {
+                    const { card } = queue[index++];
+                    const section = getTempSection(card.id);
+                    if (section && card.isConnected && !card.classList.contains('low-detail-active')) {
+                        const scroll = __readPartitionedViewJSON(__getTempSectionScrollKey(section.id), null);
+                        const atTop = !scroll?.top && !scroll?.left;
+                        __ensureTempSectionTreeLoadedInPlace(section, { startup: true });
+                        card.classList.toggle('startup-at-top', atTop);
+                        const tree = animate && card.querySelector('.temp-bookmark-tree');
+                        if (tree && tree.childElementCount && !card.classList.contains('temp-tree-unloaded')) {
+                            tree.classList.add('animate-fade-in');
+                            __scheduleCanvasTreeFadeInCleanup(tree);
+                        }
+                    }
+                    card.classList.remove('startup-pending');
+                    // Keep the frame budget even when motion is disabled.
+                    if (++count >= 4 || performance.now() - now >= 7) break;
+                }
+                if (index < queue.length) frame = requestAnimationFrame(step);
+                else {
+                    releaseViewport(60);
+                    cleanup = setTimeout(cancel, 180);
+                }
+            } catch (error) {
+                cancel();
+                console.warn('[Canvas] Startup reveal interrupted', error);
+            }
+        }
+        // The closest card is ready for the very first paint.
+        step();
+    }
+
+    for (const type of ['wheel', 'pointerdown', 'keydown', 'pagehide', 'visibilitychange']) {
+        window.addEventListener(type, cancel, { capture: true, passive: true, signal: controller.signal });
+    }
+    __canvasStartup = {
+        onLayout, takeShell, finish, cancel,
+        afterReveal(schedule) { deferredViewport = schedule; }
+    };
+    return __canvasStartup;
+}
+
+let __canvasLayoutRevision = 0;
+
+async function __restoreTempNodesFromBcs() {
+    if (__canvasTempStateBcsLoadInProgress) return;
     __canvasTempStateBcsLoadInProgress = true;
+    // Input and tab switches only cancel the animation. Navigating away also
+    // stops the restore between storage reads, including in low-detail mode.
+    const restore = new AbortController();
+    const onPageHide = () => restore.abort();
+    window.addEventListener('pagehide', onPageHide, { once: true });
+    let startup;
+    try { startup = __beginCanvasStartup(); } catch (_) { }
+    if (!startup) __showCanvasStartupTools();
 
     const buildInitialDemoTemplateState = () => {
         const demoTemplate = createInitialDemoTemplate();
@@ -31099,41 +31268,56 @@ function __tryRestoreTempNodesFromBcs() {
             console.warn('[Canvas] 首次演示模板写入 BCS 失败，使用内存状态:', e);
         }
 
+        restore.signal.throwIfAborted();
         __applyCanvasTempStateObject(initialState, { preserveRaw: true });
     };
 
-    Promise.resolve()
-        .then(async () => {
-            const state = await __loadCanvasTempStateFromBcs();
-            __canvasTempStateBcsLoadInProgress = false;
-
-            if (state) {
-                __applyCanvasTempStateObject(state, { preserveRaw: true });
-                __finalizeTempNodesLoad({ loadedFromStorage: true });
-                return;
+    try {
+        // Reuse the layout only for this restore. A concurrent edit in another
+        // surface makes the original snapshot stale while sections are loading.
+        const revision = __canvasLayoutRevision;
+        let layoutStorage;
+        const state = await __loadCanvasTempStateFromBcs({
+            startupRestore: true,
+            signal: restore.signal,
+            onLayout(nodes, storage) {
+                layoutStorage = storage;
+                startup?.onLayout(nodes);
             }
-
-            await applyInitialDemoTemplate();
-            ;
-            __finalizeTempNodesLoad({ loadedFromStorage: false });
-        })
-        .catch((e) => {
-            __canvasTempStateBcsLoadInProgress = false;
-            console.warn('[Canvas] 读取 BCS 失败:', e);
-
-            Promise.resolve()
-                .then(() => applyInitialDemoTemplate())
-                .catch((err) => {
-                    console.warn('[Canvas] 首次演示模板初始化失败:', err);
-                    __applyCanvasTempStateObject(buildInitialDemoTemplateState());
-                })
-                .finally(() => {
-                    ;
-                    __finalizeTempNodesLoad({ loadedFromStorage: false });
-                });
         });
+        restore.signal.throwIfAborted();
+        if (!state) {
+            startup?.cancel();
+            await applyInitialDemoTemplate();
+            __finalizeTempNodesLoad({ loadedFromStorage: false });
+            return;
+        }
 
-    return true;
+        __applyCanvasTempStateObject(state, { preserveRaw: true, takeOwnership: true });
+        __finalizeTempNodesLoad({
+            loadedFromStorage: true,
+            bcsStorage: revision === __canvasLayoutRevision ? layoutStorage : null
+        });
+        try { startup?.finish(); } catch (error) {
+            startup?.cancel();
+            console.warn('[Canvas] Skipping startup reveal', error);
+        }
+    } catch (error) {
+        if (restore.signal.aborted) return;
+        // A read or render error is not evidence of an empty canvas. Never
+        // persist a demo or a partial restore over the user's existing layout.
+        window.suspendCanvasLifecycleBcsWrites?.('canvas_restore_failed');
+        window.cancelCanvasLifecyclePendingBcsWrites?.();
+        startup?.cancel();
+        __setPermanentLayoutStartupPending(false);
+        console.warn('[Canvas] 恢复画布失败:', error);
+        window.showToast?.(__getLang().isEn
+            ? 'Canvas could not load. Saving is paused. Reopen to retry.'
+            : '画布加载失败，已暂停保存。请重新打开画布重试。', { type: 'error', duration: 0 });
+    } finally {
+        window.removeEventListener('pagehide', onPageHide);
+        __canvasTempStateBcsLoadInProgress = false;
+    }
 }
 
 function __getCanvasStorageOnChangedArea() {
@@ -31198,7 +31382,7 @@ function __normalizeCanvasTempStateForRuntime(stateInput, options = {}) {
     if (preserveRaw) {
         return {
             ...parsedState,
-            sections: sections.map((section) => {
+            sections: options.takeOwnership === true ? sections : sections.map((section) => {
                 const cloned = __cloneCanvasProtocolJson(section);
                 if (!cloned || typeof cloned !== 'object') return null;
                 return cloned;
@@ -32087,6 +32271,7 @@ function __consumeCanvasTempSectionPatchSignal(rawState, source = 'external') {
 function __consumeCanvasTempStateRealtimeSignal(rawState, source = 'external') {
     if (!rawState || typeof rawState !== 'object') return;
     if (__shouldSkipCanvasTempStateSignal(rawState)) return;
+    __canvasStartup?.cancel();
 
     if (__isCanvasTempSectionPatchSignal(rawState)) {
         __consumeCanvasTempSectionPatchSignal(rawState, source);
@@ -32730,6 +32915,7 @@ function __bindCanvasTempStateRealtimeSync() {
         try {
             onChanged.addListener((changes, areaName) => {
                 if (areaName !== 'local' || !changes) return;
+                if (changes[BCS_CANVAS_KEY]) __canvasLayoutRevision++;
                 const entry = changes[BCS_SIGNAL_KEY];
                 if (!entry || !Object.prototype.hasOwnProperty.call(entry, 'newValue')) return;
                 __consumeCanvasTempStateRealtimeSignal(entry.newValue, 'storage.onChanged');
@@ -32740,8 +32926,10 @@ function __bindCanvasTempStateRealtimeSync() {
 
 function __applyCanvasTempStateObject(state, options = {}) {
     const preserveRaw = !!(options && options.preserveRaw === true);
+    const startupRestore = preserveRaw && options.takeOwnership === true;
     const sourceState = __normalizeCanvasTempStateForRuntime(state, {
-        preserveRaw
+        preserveRaw,
+        takeOwnership: startupRestore
     }) || ((state && typeof state === 'object') ? state : {});
 
     CanvasState.tempSections = Array.isArray(sourceState.sections)
@@ -32785,7 +32973,7 @@ function __applyCanvasTempStateObject(state, options = {}) {
     // Renamed sections are new records. A regular full save must never infer
     // that their old IDs (or any other absent IDs) should be deleted.
     for (const section of CanvasState.tempSections) {
-        if (!migrated.has(section)) window.CanvasProtocolBridge?.rememberSectionTree?.(section);
+        if (!migrated.has(section)) window.CanvasProtocolBridge?.rememberSectionTree?.(section, undefined, startupRestore);
     }
     if (migrated.size) {
         saveCanvasSectionDelta({ upsertSections: [...migrated.keys()], deleteSectionIds: [...migrated.values()] });
@@ -32796,7 +32984,7 @@ function __applyCanvasTempStateObject(state, options = {}) {
         __canvasTempStateLastAppliedTimestamp = Math.max(__canvasTempStateLastAppliedTimestamp, ts);
         CanvasState.tempStateTimestamp = __canvasTempStateLastAppliedTimestamp;
     }
-    const loadedSignature = __buildCanvasTempStateSignature(sourceState);
+    const loadedSignature = __buildCanvasTempStateSignature(sourceState, { startupRestore });
     if (loadedSignature) {
         __canvasTempStateLastPersistedSignature = loadedSignature;
     }
@@ -32825,7 +33013,7 @@ function __applyCanvasTempStateObject(state, options = {}) {
 }
 
 let __canvasResearchReady = false;
-function __finalizeTempNodesLoad({ loadedFromStorage }) {
+function __finalizeTempNodesLoad({ loadedFromStorage, bcsStorage }) {
     __canvasResearchReady = true;
     // 根据已有ID刷新计数
     refreshTempSectionCounters();
@@ -32911,19 +33099,22 @@ function __finalizeTempNodesLoad({ loadedFromStorage }) {
 
     ;
 
-    loadPermanentSectionPosition();
+    loadPermanentSectionPosition(bcsStorage);
     try { if (window.__BCSCardGroup?.updateHierarchy) window.__BCSCardGroup.updateHierarchy(); } catch (_) { }
     try { setTimeout(() => loadCanvasNodeUiState(), 0); } catch (_) { }
     updateCanvasScrollBounds();
     updateScrollbarThumbs();
 
-    // 初始化按需加载 / 休眠状态
-    if (isCanvasVirtualizationEnabled() || __isViewportLowDetailEffective()) {
-        scheduleCanvasVirtualizationUpdate(60);
-    } else {
-        // 区块休眠/普通休眠：尽快执行一次按需加载（启动阶段不必等待 200ms 的默认节流）
-        scheduleDormancyUpdate(60);
-    }
+    // Near-viewport prefetch should never compete with the last visible tree.
+    const scheduleViewport = (delay) => {
+        if (isCanvasVirtualizationEnabled() || __isViewportLowDetailEffective()) {
+            scheduleCanvasVirtualizationUpdate(delay);
+        } else {
+            scheduleDormancyUpdate(delay);
+        }
+    };
+    if (__canvasStartup) __canvasStartup.afterReveal(scheduleViewport);
+    else scheduleViewport(60);
 
     // 渲染连接线（大数据/极限模式下延后，避免启动重建所有边）
     if (!isCanvasVirtualizationEnabled()) {
@@ -33087,21 +33278,7 @@ function loadTempNodes() {
         try { if (CanvasState.unloadedPermanentSectionTrees) CanvasState.unloadedPermanentSectionTrees.clear(); } catch (_) { }
         try { if (CanvasState.unloadedMdNodeContent) CanvasState.unloadedMdNodeContent.clear(); } catch (_) { }
 
-        // 仅使用 BCS 分片恢复（按严格分片存储方案执行）。
-        if (__tryRestoreTempNodesFromBcs()) {
-            return;
-        }
-
-        // 首次使用：加载初始演示模板
-        CanvasState.tempSections = [];
-        const demoTemplate = createInitialDemoTemplate();
-        CanvasState.mdNodes = demoTemplate.mdNodes;
-        CanvasState.mdNodeCounter = demoTemplate.mdNodeCounter;
-        CanvasState.edges = demoTemplate.edges;
-        CanvasState.edgeCounter = demoTemplate.edgeCounter;
-        ;
-
-        __finalizeTempNodesLoad({ loadedFromStorage: false });
+        void __restoreTempNodesFromBcs();
     } catch (error) {
         console.error('[Canvas] 加载临时栏目失败:', error);
     }
@@ -41742,7 +41919,7 @@ function runCanvasVirtualizationUpdate(options = {}) {
                 if (doUnload && canUnload) {
                     try { __unloadTempSectionTreeInPlace(section.id); } catch (_) { }
                 }
-            } else if (doLoad) {
+            } else if (doLoad && (force || !element.classList.contains('startup-pending'))) {
                 try { __ensureTempSectionTreeLoadedInPlace(section); } catch (_) { }
                 if (wasActive) { try { __applyCanvasContentReveal(element); } catch (_) { } }
             }
@@ -42029,28 +42206,6 @@ let lowDetailUnloadJobRunning = false;
 let lowDetailUnloadJobIndex = 0;
 let lowDetailUnloadJobQueue = null;
 
-function __ensureTempTreeSkeleton(element) {
-    if (!element || !element.querySelector) return null;
-    const body = element.classList && element.classList.contains('temp-node-body')
-        ? element
-        : element.querySelector('.temp-node-body');
-    if (!body) return null;
-
-    let skeleton = body.querySelector('.temp-tree-skeleton');
-    if (skeleton) return skeleton;
-
-    skeleton = document.createElement('div');
-    skeleton.className = 'temp-tree-skeleton';
-    skeleton.setAttribute('aria-hidden', 'true');
-    for (let i = 0; i < 7; i += 1) {
-        const line = document.createElement('div');
-        line.className = 'temp-tree-skeleton-line';
-        skeleton.appendChild(line);
-    }
-    body.appendChild(skeleton);
-    return skeleton;
-}
-
 function cancelCanvasLowDetailUnloadJob() {
     lowDetailUnloadJobRunning = false;
     lowDetailUnloadJobIndex = 0;
@@ -42138,7 +42293,6 @@ function __unloadTempSectionTreeInPlace(sectionId, options = {}) {
     try { treeContainer.style.display = 'none'; } catch (_) { }
     try { treeContainer.dataset.contentHidden = 'true'; } catch (_) { }
     try { treeContainer.dataset.contentUnloaded = 'true'; } catch (_) { }
-    try { __ensureTempTreeSkeleton(element); } catch (_) { }
     try { if (CanvasState.unloadedTempSectionTrees) CanvasState.unloadedTempSectionTrees.add(sectionId); } catch (_) { }
     try { element.classList.add('temp-tree-unloaded'); } catch (_) { }
     return true;
@@ -42270,7 +42424,7 @@ function __restoreTempSectionScrollAfterLoad(element, sectionId) {
     __scheduleCanvasBodyScrollRestore(body, persisted, { target: element });
 }
 
-function __ensureTempSectionTreeLoadedInPlace(section) {
+function __ensureTempSectionTreeLoadedInPlace(section, options = {}) {
     if (!section || !section.id) return false;
 
     const element = document.getElementById(section.id);
@@ -42325,10 +42479,6 @@ function __ensureTempSectionTreeLoadedInPlace(section) {
     try { treeContainer.dataset.contentUnloaded = 'false'; } catch (_) { }
     try { if (CanvasState.unloadedTempSectionTrees) CanvasState.unloadedTempSectionTrees.delete(section.id); } catch (_) { }
     try { element.classList.remove('temp-tree-unloaded'); } catch (_) { }
-    try {
-        const skeleton = element.querySelector('.temp-tree-skeleton');
-        if (skeleton) skeleton.remove();
-    } catch (_) { }
 
     // 为新生成的节点补绑定拖拽/点击事件（避免预热后操作失效）
     try { if (typeof attachTreeEvents === 'function') attachTreeEvents(treeContainer); } catch (_) { }
@@ -42341,7 +42491,7 @@ function __ensureTempSectionTreeLoadedInPlace(section) {
     try {
         treeContainer.classList.remove('animate-fade-in');
         const suppressUntil = Number(CanvasState.suppressTreeLoadAnimationUntil || 0) || 0;
-        const shouldAnimate = !isCanvasHugeData() && Date.now() >= suppressUntil;
+        const shouldAnimate = !options.startup && !isCanvasHugeData() && Date.now() >= suppressUntil;
         if (shouldAnimate) {
             treeContainer.classList.add('animate-fade-in');
             __scheduleCanvasTreeFadeInCleanup(treeContainer);
@@ -42433,10 +42583,6 @@ function refreshTempSectionTreeInPlace(section, options = {}) {
     try { treeContainer.dataset.contentUnloaded = 'false'; } catch (_) { }
     try { if (CanvasState.unloadedTempSectionTrees) CanvasState.unloadedTempSectionTrees.delete(section.id); } catch (_) { }
     try { element.classList.remove('temp-tree-unloaded'); } catch (_) { }
-    try {
-        const skeleton = element.querySelector('.temp-tree-skeleton');
-        if (skeleton) skeleton.remove();
-    } catch (_) { }
 
     // 栏目补丁也能直接重建空壳，绕过正常的懒加载唤醒流程。
     if (isUnloaded) __restoreTempSectionScrollAfterLoad(element, section.id);
@@ -43512,9 +43658,7 @@ function __isCardAlreadyLowDetailIntrinsic(card) {
     if (!card || !card.classList) return false;
     return !!(
         card.classList.contains('low-detail-active') ||
-        card.classList.contains('dormant-content') ||
-        card.classList.contains('temp-tree-unloaded') ||
-        card.classList.contains('permanent-tree-unloaded')
+        card.classList.contains('dormant-content')
     );
 }
 
@@ -43566,7 +43710,11 @@ function __shouldKeepCardLowDetailAfterGlobalExit(card, bounds) {
     return false;
 }
 
-function __collectCanvasLowDetailRippleCards(workspace, shouldActive) {
+function __canvasRippleDuration(count) {
+    return Math.min(CANVAS_LOW_DETAIL_RIPPLE_MAX_MS, Math.max(CANVAS_LOW_DETAIL_RIPPLE_MIN_MS, 140 + count * 8));
+}
+
+function __collectCanvasLowDetailRippleCards(workspace, shouldActive, { startup = false } = {}) {
     if (!workspace) return [];
     // [Perf] 波纹排序与近场裁剪全部在“画布数据坐标”里完成，不再逐卡 getBoundingClientRect()。
     // 屏幕坐标 = workspaceRect + (panX, panY) + 数据坐标 * zoom，是等比缩放 + 平移，
@@ -43577,7 +43725,7 @@ function __collectCanvasLowDetailRippleCards(workspace, shouldActive) {
     const zoom = (CanvasState.zoom && CanvasState.zoom > 0) ? CanvasState.zoom : 1;
     const panX = CanvasState.panOffsetX || 0;
     const panY = CanvasState.panOffsetY || 0;
-    const margin = CANVAS_LOW_DETAIL_RIPPLE_NEAR_MARGIN / zoom;
+    const margin = startup ? 0 : CANVAS_LOW_DETAIL_RIPPLE_NEAR_MARGIN / zoom;
     const centerX = (dataBounds.left + dataBounds.right) / 2;
     const centerY = (dataBounds.top + dataBounds.bottom) / 2;
     const nearLeft = dataBounds.left - margin;
@@ -43604,12 +43752,12 @@ function __collectCanvasLowDetailRippleCards(workspace, shouldActive) {
         }
     };
 
-    const cards = Array.from(workspace.querySelectorAll(CANVAS_LOW_DETAIL_SURFACE_SELECTOR));
+    const cards = Array.from(workspace.querySelectorAll(startup ? '.temp-canvas-node' : CANVAS_LOW_DETAIL_SURFACE_SELECTOR));
     const entries = [];
 
     cards.forEach(card => {
         if (!card || !card.classList) return;
-        const rect = __resolveCanvasViewportCardStateBounds(card) || fallbackDataRect(card);
+        const rect = startup ? getTempSection(card.id) : (__resolveCanvasViewportCardStateBounds(card) || fallbackDataRect(card));
         if (!rect) return;
         const w = Number(rect.width) || 0;
         const h = Number(rect.height) || 0;
@@ -43618,7 +43766,9 @@ function __collectCanvasLowDetailRippleCards(workspace, shouldActive) {
         const y = Number(rect.y) || 0;
         if (x + w < nearLeft || x > nearRight || y + h < nearTop || y > nearBottom) return;
 
-        if (shouldActive) {
+        if (startup) {
+            if (card.matches('.low-detail-active, .dormant-content, .canvas-node-maximized')) return;
+        } else if (shouldActive) {
             if (__isCardAlreadyLowDetailIntrinsic(card)) return;
         } else {
             if (__shouldKeepCardLowDetailAfterGlobalExit(card, dataBounds)) return;
@@ -43718,10 +43868,7 @@ function __startCanvasLowDetailVisualRipple(shouldActive, workspace = null) {
     }
 
     const maxWave = Math.max(1, ...entries.map(entry => entry.wave));
-    const duration = Math.min(
-        CANVAS_LOW_DETAIL_RIPPLE_MAX_MS,
-        Math.max(CANVAS_LOW_DETAIL_RIPPLE_MIN_MS, 140 + entries.length * 8)
-    );
+    const duration = __canvasRippleDuration(entries.length);
     const start = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
     let index = 0;
 

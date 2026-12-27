@@ -5,6 +5,8 @@ const { test } = require('node:test');
 const { JSDOM } = require('jsdom');
 
 const source = fs.readFileSync(path.resolve(__dirname, '../../../Bookmark-Canvas-main/history_html/history.js'), 'utf8');
+const bootstrap = fs.readFileSync(path.resolve(__dirname, '../../../Bookmark-Canvas-main/history_html/history_theme_bootstrap.js'), 'utf8');
+const dockOptions = source.slice(source.indexOf('const CANVAS_DOCK_OPTIONS ='), source.indexOf('const CANVAS_FLOATING_EDGE_MARGIN_PX'));
 const start = source.indexOf('function initSidebarToggle()');
 const init = source.slice(start, source.indexOf('\n}', start) + 2);
 
@@ -21,8 +23,13 @@ function setup(t, state) {
   const button = document.getElementById('sidebarToggle');
   sidebar.getBoundingClientRect = () => ({ top: 0, width: 240, height: 500 });
   localStorage.setItem('sidebarCollapseState', state);
+  window.eval(bootstrap);
   window.eval(`
     const isSidePanelMode = false, currentLang = 'zh_CN';
+    const canvasDockHandlers = new Map();
+    const CANVAS_DOCK_KEYS = getCanvasDockKeys(isSidePanelMode);
+    const CANVAS_DOCK_DEFAULTS = getCanvasDockDefaults(isSidePanelMode);
+    ${dockOptions}
     const __saveLocalStorageRaw = (key, value) => localStorage.setItem(key, value);
     ${init}
     initSidebarToggle();

@@ -37,7 +37,6 @@ function fixture(t) {
     __buildTempSectionTreeFragment: () => window.document.createElement('span'),
     __scheduleDeferredLodContentUnload: () => {},
     __cancelDeferredLodContentUnload: () => {},
-    __ensureTempTreeSkeleton: () => {},
     __shouldKeepLazyCardDomLoaded: () => false,
     __cleanupMdNodeElementLifecycle: () => {},
     __ensureMdNodeLowDetailOverlay: () => {},
@@ -224,13 +223,11 @@ test('forceBuildTree remote patch keeps dormant-content and per-card low-detail 
   // Visible unloaded rebuild cancels deferred LOD unload and clears skeleton.
   let cancelledId = null;
   window.__cancelDeferredLodContentUnload = id => { cancelledId = id; };
-  const sk = window.document.createElement('div');
-  sk.className = 'temp-tree-skeleton';
-  card.querySelector('.temp-node-body').appendChild(sk);
   window.__unloadTempSectionTreeInPlace('card', { immediate: true });
+  assert.equal(card.classList.contains('temp-tree-unloaded'), true);
   window.refreshTempSectionTreeInPlace({ id: 'card', dormant: false }, { forceBuildTree: true });
   assert.equal(cancelledId, 'card');
-  assert.equal(card.querySelector('.temp-tree-skeleton'), null);
+  assert.equal(card.classList.contains('temp-tree-unloaded'), false);
   assert.equal(card.querySelector('.temp-node-body').scrollTop, 1300);
 });
 

@@ -17,6 +17,7 @@
     const text = (zh, en) => isEn() ? en : zh;
     let state = { version: 1, limit: DEFAULT_LIMIT, ttl: DEFAULT_TTL_MINUTES, activeEntryId: null, entries: [] };
     let initialized = false;
+    let initializing = null;
     let writeChain = Promise.resolve();
     let pendingStructuredWrite = null;
     let selectedIds = new Set();
@@ -187,31 +188,33 @@
         return response;
     }
 
+    async function loadInitialState() {
+        // The background already reads history, limit and TTL together with
+        // the active cut. Only read local storage here if it is unavailable.
+        const remote = await sendRuntimeMessage({ action: 'canvasClipboardMutate', operation: 'get-state' });
+        let snapshot = remote?.success && remote.state;
+        if (!snapshot || !Array.isArray(snapshot.entries)) {
+            const [raw, limit, ttl] = await Promise.all([readStorage(), readPersistentLimit(), readPersistentTtl()]);
+            snapshot = { ...raw, limit: raw?.limit ?? limit, ttl: raw?.ttl ?? ttl, activeEntryId: null };
+        }
+        // A broadcast or a local mutation may have arrived while awaiting the reply.
+        if (!initialized) {
+            state = normalize(snapshot);
+            initialized = true;
+            notify();
+        }
+        return state;
+    }
+
     async function init() {
         if (initialized) return state;
-        const [raw, persistentLimit, persistentTtl, remote] = await Promise.all([
-            readStorage(),
-            readPersistentLimit(),
-            readPersistentTtl(),
-            sendRuntimeMessage({ action: 'canvasClipboardMutate', operation: 'get-state' })
-        ]);
-        const merged = raw && typeof raw === 'object' ? raw : {};
-        if (merged.limit == null && persistentLimit) merged.limit = persistentLimit;
-        if (merged.ttl == null && persistentTtl) merged.ttl = persistentTtl;
-        state = normalize(merged);
-        if (remote && remote.success && remote.state && remote.state.activeEntryId) {
-            const activeEntry = state.entries.find((e) => e && e.id === remote.state.activeEntryId);
-            if (activeEntry && !isEntryActiveExpired(activeEntry, state.ttl)) {
-                state.activeEntryId = remote.state.activeEntryId;
-            } else {
-                state.activeEntryId = null;
-            }
-        } else {
-            state.activeEntryId = null;
+        if (initializing) return initializing;
+        initializing = loadInitialState();
+        try {
+            return await initializing;
+        } finally {
+            initializing = null;
         }
-        initialized = true;
-        notify();
-        return state;
     }
 
     function summarizeStructured(data) {

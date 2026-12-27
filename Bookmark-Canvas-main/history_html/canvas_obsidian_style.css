@@ -1465,8 +1465,6 @@ body.canvas-scrollbar-dragging * {
 .canvas-workspace.canvas-low-detail:not(.canvas-low-detail-ripple) .temp-canvas-node .temp-node-body,
 .permanent-bookmark-section.low-detail-active .permanent-section-header,
 .permanent-bookmark-section.low-detail-active .permanent-section-body,
-.permanent-bookmark-section.permanent-tree-unloaded .permanent-section-header,
-.permanent-bookmark-section.permanent-tree-unloaded .permanent-section-body,
 .canvas-workspace.canvas-low-detail:not(.canvas-low-detail-ripple) .permanent-section-header,
 .canvas-workspace.canvas-low-detail:not(.canvas-low-detail-ripple) .permanent-section-body,
 .md-canvas-node.md-content-unloaded .md-canvas-editor,
@@ -1559,7 +1557,6 @@ body.canvas-scrollbar-dragging * {
 .temp-canvas-node.low-detail-active .temp-node-low-detail-overlay,
 .temp-canvas-node.dormant-content .temp-node-low-detail-overlay,
 .permanent-bookmark-section.low-detail-active .permanent-node-low-detail-overlay,
-.permanent-bookmark-section.permanent-tree-unloaded .permanent-node-low-detail-overlay,
 .md-canvas-node.low-detail-active .temp-node-low-detail-overlay,
 .md-canvas-node.md-content-unloaded .temp-node-low-detail-overlay,
 .canvas-workspace.canvas-low-detail:not(.canvas-low-detail-ripple) .temp-canvas-node .temp-node-low-detail-overlay,
@@ -1583,74 +1580,82 @@ body.canvas-scrollbar-dragging * {
     cursor: grab;
 }
 
-.temp-tree-skeleton {
-    display: none;
-    padding: 10px 12px 14px;
+/* Keep toolbar geometry stable while the first card frames paint. */
+html.canvas-view-active.canvas-awaiting-cards :is(.history-header, #canvasZoomIndicator):not(:focus-within) {
+    visibility: hidden;
+}
+
+.canvas-startup-shell {
+    overflow: hidden;
     pointer-events: none;
 }
 
-.temp-canvas-node.temp-tree-unloaded:not(.low-detail-active):not(.dormant-content) .temp-tree-skeleton {
-    display: block;
+.canvas-startup-shell.canvas-startup-permanent {
+    --section-color: var(--permanent-section-color, #10b981);
+    z-index: 100;
 }
 
-.temp-canvas-node.temp-tree-unloaded:not(.low-detail-active):not(.dormant-content) .temp-bookmark-tree {
-    display: none !important;
+/* The header and body normally set visibility explicitly for the detail transition. */
+.permanent-bookmark-section[data-permanent-layout-pending="true"] > :is(.permanent-section-header, .permanent-section-body) {
+    visibility: hidden;
 }
 
-.temp-tree-skeleton-line {
-    height: 9px;
-    margin: 9px 0;
-    border-radius: 5px;
-    background: linear-gradient(90deg, rgba(148, 163, 184, 0.16), rgba(148, 163, 184, 0.28), rgba(148, 163, 184, 0.16));
-    /* [Perf] 原实现用 background-size + background-position 做流光：这是非合成属性，
-       每条骨架线每一帧都要重新光栅化。骨架屏恰好在"快速平移 + 大量卡片卸载"时出现，
-       是 trace 中 Layerize/Paint 的主要来源之一。改为只动 opacity（合成器属性）：
-       绘制一次，之后只更新透明度，不产生重绘。 */
-    opacity: 0.82;
-    animation: tempTreeSkeletonPulse 1.6s ease-in-out infinite;
+.canvas-startup-shell::before {
+    content: "";
+    flex: 0 0 45px;
+    background: var(--section-color);
 }
 
-.temp-tree-skeleton-line:nth-child(1) {
-    width: 72%;
+.canvas-startup-shell .temp-node-description::before {
+    content: attr(data-placeholder);
+    visibility: hidden;
+    font-style: italic;
 }
 
-.temp-tree-skeleton-line:nth-child(2) {
-    width: 58%;
-    margin-left: 18px;
+.temp-canvas-node.startup-pending .temp-bookmark-tree {
+    visibility: hidden;
 }
 
-.temp-tree-skeleton-line:nth-child(3) {
-    width: 66%;
-    margin-left: 18px;
+/* Only reveal restored trees once their saved scroll offset is ready. */
+html.layout-preload-active .temp-canvas-node.startup-at-top:not(.low-detail-active) .temp-node-body {
+    opacity: 1 !important;
+    transition: none;
 }
 
-.temp-tree-skeleton-line:nth-child(4) {
-    width: 48%;
-    margin-left: 36px;
-}
+/* Paint a static placeholder only while a visible tree is missing. Trees
+   completed before the next paint never show a placeholder. */
+.canvas-startup-shell > .temp-node-body,
+.temp-canvas-node.temp-tree-unloaded:not(.low-detail-active, .dormant-content) > .temp-node-body,
+.permanent-bookmark-section:not(.low-detail-active) > .permanent-section-body:has(> .bookmark-tree:empty, > .bookmark-tree > .loading:only-child) {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    overflow: hidden;
 
-.temp-tree-skeleton-line:nth-child(5) {
-    width: 63%;
-}
-
-.temp-tree-skeleton-line:nth-child(6) {
-    width: 54%;
-    margin-left: 18px;
-}
-
-.temp-tree-skeleton-line:nth-child(7) {
-    width: 42%;
-    margin-left: 36px;
-}
-
-@keyframes tempTreeSkeletonPulse {
-    0%,
-    100% {
-        opacity: 0.45;
+    > .bookmark-tree {
+        display: none !important;
     }
 
-    50% {
-        opacity: 0.92;
+    html.layout-preload-active .canvas-workspace:not(.canvas-low-detail) & {
+        opacity: 1 !important;
+        transition: none;
+    }
+
+    &::before {
+        content: "";
+        display: block;
+        flex-shrink: 0;
+        /* Center complete rows, including the 9px gap above and below each bar. */
+        height: min(round(down, 66% + 9px, 28px), 280px);
+        background: url("canvas_tree_skeleton.svg") center top / 100% 280px no-repeat;
+        pointer-events: none;
+    }
+
+    /* During exit the ripple clears low-detail-active one card at a time.
+       Those cards can paint before the final viewport restore. */
+    .canvas-workspace.canvas-low-detail &::before,
+    :is(.canvas-viewport-lazy-shell, [data-permanent-layout-pending="true"]) > &::before {
+        content: none;
     }
 }
 

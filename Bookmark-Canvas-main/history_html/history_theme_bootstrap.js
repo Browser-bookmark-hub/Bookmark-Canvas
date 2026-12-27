@@ -340,6 +340,10 @@ function readCanvasToolsDock(sidePanel) {
 
     if (hasPendingNodeMaximizedState) {
       root.classList.add('layout-preload-node-maximized-active');
+    } else if (initialView === 'canvas' && !isEphemeralFullscreenMode) {
+      // Reserve toolbar space while the canvas obtains its first visible layout.
+      root.classList.add('canvas-awaiting-cards');
+      window.setTimeout(() => root.classList.remove('canvas-awaiting-cards'), 600);
     }
 
     if (initialView === 'canvas') {

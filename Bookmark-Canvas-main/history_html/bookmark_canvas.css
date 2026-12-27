@@ -66,7 +66,7 @@
 }
 
 /* 书签树比右键菜单略深，悬停和按下时逐级加深。 */
-:root:not([data-theme="dark"]) :is(.permanent-bookmark-section, .temp-canvas-node) {
+:root:not([data-theme="dark"]) :is(.permanent-bookmark-section, .temp-canvas-node, .canvas-startup-shell) {
     --canvas-tree-bg: #e9eae6;
     --canvas-tree-hover: #dbddd8;
     --canvas-tree-active: #cfd2cc;
@@ -769,6 +769,7 @@
 }
 
 /* 临时节点样式 */
+.canvas-startup-shell,
 .temp-canvas-node {
     position: absolute;
     width: 360px;
@@ -795,6 +796,7 @@
     overflow: visible;
 }
 
+[data-theme="dark"] .canvas-startup-shell,
 [data-theme="dark"] .temp-canvas-node {
     background: var(--bg-secondary);
     border-color: var(--section-color, #60a5fa);

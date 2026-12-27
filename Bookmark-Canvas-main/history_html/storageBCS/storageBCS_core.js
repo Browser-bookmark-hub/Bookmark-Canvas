@@ -1165,7 +1165,8 @@ function __readPermanentContentPayload(rawInput, options = {}) {
     if (!rawInput || typeof rawInput !== 'object' || Array.isArray(rawInput)) return null;
     if (rawInput.sectionType && String(rawInput.sectionType) !== 'permanent') return null;
     if (options && options.treeOnly === true) {
-        const tree = __cloneCanvasProtocolJson(rawInput.tree);
+        // The tree-only reader immediately normalizes this into fresh nodes.
+        const tree = rawInput.tree;
         if (!tree || typeof tree !== 'object') return null;
         return {
             format: rawInput.format,
@@ -2230,10 +2231,16 @@ function __applyIdentityMapDeltaFromBookmarkEvents(content, events) {
 
 async function __readPermanentMainContentFromBcs(options = {}) {
     const treeOnly = !!(options && options.treeOnly === true);
-    const storage = await __bcsStorageGet(treeOnly
+    const keys = treeOnly
         ? [BCS_PERM_MAIN_KEY]
-        : [BCS_PERM_MAIN_KEY, BCS_PERM_MAIN_IDENTITY_MAP_KEY]);
+        : [BCS_PERM_MAIN_KEY, BCS_PERM_MAIN_IDENTITY_MAP_KEY];
+    // A failed snapshot read must not trigger migration from Chrome, which
+    // would replace the permanent record and its tag and note identities.
+    const storage = await __bcsStorageGet(keys, treeOnly);
     const raw = storage ? storage[BCS_PERM_MAIN_KEY] : null;
+    // Older files kept root metadata on the permanent record. Restore it here
+    // so the temporary card loader never needs to fetch the whole tree.
+    if (treeOnly && raw?.rootMeta) __persistPermanentRootMetaStorageValue(raw.rootMeta);
     const content = __readPermanentContentPayload(raw, {
         treeOnly
     });
@@ -2377,10 +2384,8 @@ async function __readPermanentTreeSnapshotRecordFromBcs(options = {}) {
         skipIdentityMapHeal: true
     });
     if (!content || !content.tree) return null;
-    const tree = __cloneCanvasProtocolJson([content.tree]);
-    if (!Array.isArray(tree)) return null;
     return {
-        tree,
+        tree: [content.tree],
         version: content.version ?? null
     };
 }
@@ -7030,7 +7035,11 @@ function __buildPersistedCanvasState(state, options = {}) {
 
     const persistedSections = sourceSections
         .map((section) => {
-            const cloned = __cloneCanvasProtocolJson(section);
+            // Startup owns the new tree and only normalizes top-level fields here.
+            // Saves still need an independent snapshot while async writes are pending.
+            const cloned = options?.startupRestore === true && section && typeof section === 'object'
+                ? { ...section }
+                : __cloneCanvasProtocolJson(section);
             if (!cloned || typeof cloned !== 'object') return null;
             if (!preserveRaw) {
                 cloned.descriptionMd = __normalizeTempSectionDescriptionMarkdown(cloned);
@@ -7773,16 +7782,17 @@ const TEMP_SECTION_PROTOCOL_ITEM_RESERVED_KEYS = new Set([
     'tags'
 ]);
 
-function __buildTempSectionProtocolItems(itemsInput, sectionIdFallback = '') {
+function __buildTempSectionProtocolItems(itemsInput, sectionIdFallback = '', startupRestore = false) {
     const list = Array.isArray(itemsInput) ? itemsInput : [];
     return list
-        .map((item) => __buildTempSectionProtocolItemPayload(item, sectionIdFallback))
+        .map((item) => __buildTempSectionProtocolItemPayload(item, sectionIdFallback, startupRestore))
         .filter(Boolean);
 }
 
-function __buildTempSectionProtocolItemPayload(itemInput, sectionIdFallback = '') {
+function __buildTempSectionProtocolItemPayload(itemInput, sectionIdFallback = '', startupRestore = false) {
     if (!itemInput || typeof itemInput !== 'object') return null;
-    const source = __cloneCanvasProtocolJson(itemInput);
+    // The startup version check builds fresh payloads without cloning each subtree.
+    const source = startupRestore ? itemInput : __cloneCanvasProtocolJson(itemInput);
     if (!source || typeof source !== 'object') return null;
 
     const rawUrl = String(source.url || '').trim();
@@ -7797,7 +7807,8 @@ function __buildTempSectionProtocolItemPayload(itemInput, sectionIdFallback = ''
     ).trim() || (kind === 'bookmark' ? 'Untitled Bookmark' : 'Folder');
     const children = __buildTempSectionProtocolItems(
         Array.isArray(source.children) ? source.children : [],
-        sectionId
+        sectionId,
+        startupRestore
     );
 
     const payload = {};
@@ -7930,11 +7941,8 @@ function __buildTempSectionProtocolSnapshot(stateInput) {
     };
 }
 
-function __normalizeTempSectionProtocolObject(protocolInput) {
-    if (!protocolInput || typeof protocolInput !== 'object') return null;
-
-    const source = __cloneCanvasProtocolJson(protocolInput);
-    if (!source) return null;
+function __readTempSectionProtocolParts(source) {
+    if (!source || typeof source !== 'object') return null;
 
     // Older protocols nest structural fields. Current runtime edits and JSON
     // exports keep them at the top level, alongside supplemental sectionMeta.
@@ -7971,15 +7979,25 @@ function __normalizeTempSectionProtocolObject(protocolInput) {
     } else if (source.bookmarkTree && typeof source.bookmarkTree === 'object') {
         sourceItems = [source.bookmarkTree];
     }
-    const sectionId = String(sectionLike.id || '').trim();
+    return { sectionMeta, items: sourceItems, sectionId: String(sectionLike.id || '').trim() };
+}
+
+function __normalizeTempSectionProtocolObject(protocolInput) {
+    const parts = __readTempSectionProtocolParts(__cloneCanvasProtocolJson(protocolInput));
+    if (!parts) return null;
     return {
-        sectionMeta,
-        items: __buildTempSectionProtocolItems(sourceItems, sectionId)
+        sectionMeta: parts.sectionMeta,
+        items: __buildTempSectionProtocolItems(parts.items, parts.sectionId)
     };
 }
 
 function __buildRuntimeTempSectionFromProtocol(protocolInput, options = {}) {
-    const normalized = __normalizeTempSectionProtocolObject(protocolInput);
+    const startupRestore = options.startupRestore === true;
+    // The runtime converter already normalizes every field and copies extension
+    // data. Avoid constructing an intermediate protocol tree for each card.
+    const normalized = startupRestore
+        ? __readTempSectionProtocolParts(protocolInput)
+        : __normalizeTempSectionProtocolObject(protocolInput);
     if (!normalized) return null;
 
     const sectionMeta = normalized.sectionMeta || {};
@@ -7991,7 +8009,7 @@ function __buildRuntimeTempSectionFromProtocol(protocolInput, options = {}) {
     let restoredItemCounter = 0;
     const convertPayloadToRuntimeItem = (payload) => {
         if (!payload || typeof payload !== 'object') return null;
-        const payloadSource = __cloneCanvasProtocolJson(payload);
+        const payloadSource = startupRestore ? payload : __cloneCanvasProtocolJson(payload);
         if (!payloadSource || typeof payloadSource !== 'object') return null;
 
         const rawUrl = String(payloadSource.url || '').trim();
@@ -8124,11 +8142,12 @@ function __buildCanvasTempStateProtocolView(stateInput, options = {}) {
 
     return __buildPersistedCanvasState({
         ...state,
-        sections: sections.map((section) => __cloneCanvasProtocolJson(section)).filter(Boolean),
+        sections,
         mdNodes: normalizedMdNodes,
         edges: edges.map((edge) => __cloneCanvasProtocolJson(edge)).filter(Boolean)
     }, {
-        preserveRaw: !!(options && options.preserveRaw === true)
+        preserveRaw: !!(options && options.preserveRaw === true),
+        startupRestore: options?.startupRestore === true
     });
 }
 
@@ -8683,8 +8702,10 @@ function __bcsStorageGet(keys, strict = false) {
                 if (!key) return;
                 try {
                     const raw = localStorage.getItem(key);
-                    result[key] = __safeParseCanvasStorageJson(raw);
-                } catch (_) { }
+                    result[key] = strict && raw != null ? JSON.parse(raw) : __safeParseCanvasStorageJson(raw);
+                } catch (error) {
+                    if (strict) throw error;
+                }
             });
             resolve(result);
             return;
@@ -8772,9 +8793,10 @@ function __bcsTreeVersion(items) {
     return JSON.stringify(__buildBcsStableJsonValue(items));
 }
 
-function __rememberBcsSectionTree(section, payload) {
+function __rememberBcsSectionTree(section, payload, startupRestore = false) {
     if (!Array.isArray(section?.items)) return;
-    const items = payload?.items || __buildTempSectionProtocolItems(section.items, section.id);
+    // Always derive the startup baseline from the restored tree, after ID repair.
+    const items = payload?.items || __buildTempSectionProtocolItems(section.items, section.id, startupRestore);
     const previous = __bcsTreeVersions.get(section.items);
     __bcsTreeVersions.set(section.items, {
         version: __bcsTreeVersion(items),
@@ -9143,21 +9165,13 @@ function __normalizeBcsCanvasPayload(payloadInput) {
 }
 
 function __readBcsCanvasPayload(rawValue, options = {}) {
-    if (typeof rawValue === 'string') {
-        const text = String(rawValue).trim();
-        if (!text) {
-            return options && options.allowEmptyFallback === false ? null : __normalizeBcsCanvasPayload(null);
-        }
-        try {
-            return __normalizeBcsCanvasPayload(JSON.parse(text));
-        } catch (_) {
-            return options && options.allowEmptyFallback === false ? null : __normalizeBcsCanvasPayload(null);
-        }
+    let value = rawValue;
+    if (typeof value === 'string') {
+        try { value = JSON.parse(value); } catch (_) { value = null; }
     }
-    if (rawValue && typeof rawValue === 'object') {
-        return __normalizeBcsCanvasPayload(rawValue);
-    }
-    return options && options.allowEmptyFallback === false ? null : __normalizeBcsCanvasPayload(null);
+    if (options?.requireNodes && !Array.isArray(value?.nodes)) return null;
+    if (value && typeof value === 'object') return __normalizeBcsCanvasPayload(value);
+    return options?.allowEmptyFallback === false ? null : __normalizeBcsCanvasPayload(null);
 }
 
 function __canonicalizeBcsCanvasStorageIfNeeded(storageMap, options = {}) {
@@ -9875,33 +9889,35 @@ async function __loadCanvasManifestFromBcs(options = {}) {
 }
 
 async function __loadCanvasTempStateBundleFromBcs(options = {}) {
-    // 1) First load meta, canvas layout and permanent main key in a single batch
-    const initialStorage = await __bcsStorageGet([BCS_META_KEY, BCS_CANVAS_KEY, BCS_PERM_MAIN_KEY]);
-    if (!initialStorage) return null;
+    // Only a successful read of an empty store may trigger first-run seeding.
+    const startup = options.startupRestore === true;
+    const signal = startup ? options.signal : null;
+    signal?.throwIfAborted();
+    const keys = startup ? [BCS_META_KEY, BCS_CANVAS_KEY] : [BCS_META_KEY, BCS_CANVAS_KEY, BCS_PERM_MAIN_KEY];
+    const initialStorage = await __bcsStorageGet(keys, startup);
+    signal?.throwIfAborted();
     const meta = initialStorage[BCS_META_KEY];
-    if (!__isBcsMetaPayload(meta)) return null;
-
     const canvasRaw = initialStorage[BCS_CANVAS_KEY];
-    const canvas = __readBcsCanvasPayload(canvasRaw) || {};
-    const nodes = Array.isArray(canvas.nodes) ? canvas.nodes : [];
+    if (!__isBcsMetaPayload(meta)) {
+        if (startup && (meta != null || canvasRaw != null)) throw new Error('Invalid canvas metadata');
+        return null;
+    }
+    const canvas = __readBcsCanvasPayload(canvasRaw, { requireNodes: startup });
+    if (!canvas) throw new Error('Invalid canvas layout');
+    const nodes = canvas.nodes;
 
-    // 2) Collect all section keys from canvas nodes
-    const sectionKeys = [];
-    nodes.forEach(node => {
-        if (node && node.id) {
-            sectionKeys.push(BCS_SECTION_PREFIX + node.id);
-        }
-    });
-
-    // 3) Load all section payloads in a second batch
-    let sectionStorage = {};
-    if (sectionKeys.length > 0) {
-        try {
-            sectionStorage = await __bcsStorageGet(sectionKeys) || {};
-        } catch (_) {}
+    // A rendering failure must never abort the data restore.
+    try { options?.onLayout?.(nodes, initialStorage); } catch (error) {
+        console.warn('[Canvas] Skipping initial card layout', error);
     }
 
-    // 4) Merge into a single storage map
+    // Text, groups and permanent views have no temporary section payload.
+    const sectionKeys = nodes
+        .filter(node => node?.id && node.type !== 'text' && node.type !== 'group' && !__isPermanentCanvasNodeId(node.id))
+        .map(node => BCS_SECTION_PREFIX + node.id);
+    const sectionStorage = sectionKeys.length ? await __bcsStorageGet(sectionKeys, startup) : {};
+    signal?.throwIfAborted();
+
     const storage = {
         ...initialStorage,
         ...sectionStorage
@@ -9947,14 +9963,8 @@ function __buildCanvasTempStateFromBcsStorage(storageMap, metaPayload, options =
         timestamp: Number(meta.timestamp) || Date.now()
     };
 
-    try {
-        const permMainRaw = storage[BCS_PERM_MAIN_KEY];
-        const permMain = permMainRaw && typeof permMainRaw === 'object' ? permMainRaw : null;
-        const rootMeta = __normalizePermanentRootMeta(permMain && permMain.rootMeta ? permMain.rootMeta : null);
-        if (rootMeta) {
-            __persistPermanentRootMetaStorageValue(rootMeta);
-        }
-    } catch (_) { }
+    const rootMeta = storage[BCS_PERM_MAIN_KEY]?.rootMeta;
+    if (rootMeta) __persistPermanentRootMetaStorageValue(rootMeta);
 
     const sectionPayloadById = new Map();
     Object.keys(storage).forEach((key) => {
@@ -9989,6 +9999,7 @@ function __buildCanvasTempStateFromBcsStorage(storageMap, metaPayload, options =
         const layout = nodeById.get(id) || null;
         const convertedColor = layout && layout.color ? convertObsidianColor(layout.color) : null;
         const section = __buildRuntimeTempSectionFromProtocol(payload, {
+            startupRestore: options?.startupRestore === true,
             sectionId: id,
             x: layout ? layout.x : 0,
             y: layout ? layout.y : 0,

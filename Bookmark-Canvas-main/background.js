@@ -125,16 +125,14 @@ function supersedePriorCanvasClipboardCuts(state) {
   });
 }
 
-async function getCanvasClipboardLimit() {
-  const local = await storageLocalGet([CANVAS_CLIPBOARD_LIMIT_STORAGE_KEY]);
+function getCanvasClipboardLimit(local) {
   const limit = Number.parseInt(local[CANVAS_CLIPBOARD_LIMIT_STORAGE_KEY], 10);
   return (Number.isFinite(limit) && limit >= CANVAS_CLIPBOARD_MIN_LIMIT && limit <= CANVAS_CLIPBOARD_MAX_LIMIT)
     ? limit
     : CANVAS_CLIPBOARD_DEFAULT_LIMIT;
 }
 
-async function getCanvasClipboardTtl() {
-  const local = await storageLocalGet([CANVAS_CLIPBOARD_TTL_STORAGE_KEY]);
+function getCanvasClipboardTtl(local) {
   const ttl = Number.parseInt(local[CANVAS_CLIPBOARD_TTL_STORAGE_KEY], 10);
   return (Number.isFinite(ttl) && ttl >= CANVAS_CLIPBOARD_MIN_TTL_MINUTES && ttl <= CANVAS_CLIPBOARD_MAX_TTL_MINUTES)
     ? ttl
@@ -164,14 +162,12 @@ function isCanvasClipboardEntryActiveExpired(entry, ttlMinutes = CANVAS_CLIPBOAR
 
 async function updateCanvasClipboardState(mutator, readOnly = false) {
   return runCanvasClipboardOperation(async () => {
-    const [localItems, persistentLimit, persistentTtl] = await Promise.all([
-      storageLocalGet([CANVAS_CLIPBOARD_STORAGE_KEY], true),
-      getCanvasClipboardLimit(),
-      getCanvasClipboardTtl()
-    ]);
+    const localItems = await storageLocalGet([
+      CANVAS_CLIPBOARD_STORAGE_KEY, CANVAS_CLIPBOARD_LIMIT_STORAGE_KEY, CANVAS_CLIPBOARD_TTL_STORAGE_KEY
+    ], true);
     const raw = localItems[CANVAS_CLIPBOARD_STORAGE_KEY] || {};
-    if (raw.limit == null) raw.limit = persistentLimit;
-    if (raw.ttl == null) raw.ttl = persistentTtl;
+    if (raw.limit == null) raw.limit = getCanvasClipboardLimit(localItems);
+    if (raw.ttl == null) raw.ttl = getCanvasClipboardTtl(localItems);
     const state = normalizeCanvasClipboardState(raw);
     state.activeEntryId = canvasClipboardActiveEntryId;
     if (state.activeEntryId) {
