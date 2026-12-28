@@ -271,6 +271,13 @@ The system adopts a non-invasive two-layer boundary that cleanly resolves the is
 3. **New companion plugin [Bookmark Research](https://github.com/Browser-bookmark-hub/Bookmark-Research) derived index projections (Already Implemented):**
    This derived indexing capability has already been fully delivered by the official standalone companion plugin [Bookmark Research](https://github.com/Browser-bookmark-hub/Bookmark-Research) (supporting Codex, Claude Code, DeepSeek Harness (dsh), etc., via Skill + local MCP + CLI). The plugin builds read-only derived indices outside exported canvas packages without modifying canvas data. When projecting targeted searches (`search_bookmarks`), context queries (`get_context`), or tree outlines (`inventory`) for models, the plugin automatically omits redundant empty `url`s on folders and empty `children` on bookmarks, outputting flattened, compact representations. This completely eliminates model confusion and saves 15%~25% token overhead without touching user source packages.
 
+#### Reusing the experimental branch
+
+In `808e20b`, `__sanitizeTempItemsRecursively` deletes fields based on node type alone. If legacy data conflicts with the declared type, this can discard a folder’s nonempty URL or an entire subtree under a bookmark. Keep this cleanup confined to a read-only copy for model input. Avoid scanning or rewriting historical sections for cleanup at startup.
+
+- Omit `url` only for an explicit `folder` with `url === ""`. Keep `children: []` on empty folders.
+- Omit `children` only for an explicit `bookmark` with an empty array. Preserve ambiguous nodes and populated fields for review.
+
 #### Development branch (dev) exploration and commit records
 
 In the experimental development branch (`feat/experimental-schema-v3-sanitization`, the dev experimental branch), full low-level sanitization and protocol upgrade were fully implemented and validated:
@@ -340,24 +347,28 @@ In the bookmark ecosystem, [Bookmark Record and Recommend](https://github.com/Br
 - **Single-bookmark right-click "Info" = direct lookup with archived base merge:**
   Queries `chrome.history.getVisits` directly (filtering `reload`/`auto_subframe` and deduplicating `< 500ms` redirect chains) **without calling `history.search` or loading the full index into memory**. In parallel, it checks warm memory or a fast single-key IndexedDB snapshot read for the `< rebuildStartDay` archived base and checks `canvas_history_purged_at` (zeroing immediately after `deleteAll`), merging the `< rebuildStartDay` base with live `>= rebuildStartDay` `getVisits` results so single-bookmark Info stays completely consistent with `@热度` search results.
 
+### 10. Load all temporary sections on open and render visible cards first
 
+**The current priority is a quick first view with smooth scrolling inside cards.** At startup `__loadCanvasTempStateBundleFromBcs()` in `storageBCS_core.js` reads all temporary section shards referenced by the layout (`bcs:section:<id>`) in a batch and keeps their `items` in JS memory. The canvas can defer or discard off-screen tree DOM and prune DOM in low-detail mode (`lowDetailDomPruned`). Memory use still grows with the total volume of section data.
 
+#### Startup and read optimizations in use
 
-### 10. Full in-memory residency of JS state; no viewport-driven memory paging for heavy users yet
+- **`aa204dd` speeds up the initial view.** Visible card frames appear as soon as the layout is available. Restoring temporary sections avoids repeated deep copies. Trees render in batches from the center outward, ahead of nearby prefetches.
+- **`e245c6a` combines tag and note reads for permanent bookmarks.** Both display indexes share a single mapping read. The reader first requests `bcs:perm:main-identity-map` and falls back to the full record if the mapping is missing or malformed. Writes and exports keep their existing checks.
 
-❌ **Main-branch deliberate compromise: off-screen content is only lazy-loaded, virtualized, and detail-degraded at the DOM layer. The JS memory layer still reads every `bcs:section:<id>` shard at startup and keeps it resident; viewport-driven memory paging for heavy users (very large canvases) is deliberately not implemented yet.**
+#### Two levels of lazy loading in permanent and temporary sections
 
-#### Current boundary
+Both card types render the bookmark tree in stages. Even when all section data is in memory, the initial view only needs DOM elements for part of the tree.
 
-- The DOM layer already supports viewport virtualization and low-detail pruning (`lowDetailDomPruned`), so first paint and interaction stay fast for typical canvas sizes;
-- However, the JS memory layer reads all shards upfront during the startup pipeline in `storageBCS_core.js`, with all `items` resident in memory by default. Memory usage grows linearly with content volume — for heavy users, loading everything at once is "fast" but can easily exhaust available memory;
-- This is a **deliberately accepted** boundary: the product is not designed for heavy users at this stage.
+- **Folder expansion.** A collapsed folder initially shows just its own row. Its children render when the folder first opens. Reopening the canvas restores previously expanded branches.
+- **Sibling batches.** When a parent has many bookmarks and folders, the card shows an initial batch. Clicking “Load more” appends the next batch. Restoration accounts for previously loaded counts. Card height does not determine the initial batch size.
 
-#### Why memory paging is not done now
+#### Two approaches tested and deferred
 
-- Viewport-driven memory paging involves a chain of high-risk coordinated changes: save guards ensuring "unloaded shards never overwrite disk", refactoring over a hundred synchronous iteration sites over `CanvasState.tempSections` (fallback saves, search slicing, directory tree, provenance, exports), and routing cross-section global queries to the index layer. Pushing this prematurely costs far more stability than it gains;
-- As with Compromise 8, we prefer an explicit, honest boundary over importing irreversible breakage risk into production.
+1. **Load and release section data as cards enter and leave the canvas viewport.** On the canvases tested, this made little difference to startup speed compared with a batch read. Search, the directory, cross-card moves and exports all need off-screen data. Many operations iterate over `CanvasState.tempSections` synchronously. Saves would also need safeguards against overwriting unloaded sections with empty ones. The benefit was too small to justify those changes. The [roadmap](ROADMAP_AND_ARCHITECTURE_OUTLOOK.md) keeps shell and payload separation as an option if memory pressure becomes significant.
 
-#### Evolution direction
+   For scale, an [earlier Edge Beta benchmark](WebGPU画布渲染引擎移植与改造实施计划.md) measured 19.3 ms for a batch read of 40 real sections. In a separate scaled test with 1,000 sections and about 102,000 items, parsing the JSON added about 83.6 MB to the V8 heap. These figures measure read time and data size respectively. Neither measures total startup time.
 
-Tracked in the roadmap as "shell-vs-payload memory separation" (`bcs:canvas` shell summaries, viewport-driven `items` paging, off-screen hibernation returning memory to GC, global queries consolidated into IndexedDB indexes). See [ROADMAP_AND_ARCHITECTURE_OUTLOOK.md](ROADMAP_AND_ARCHITECTURE_OUTLOOK.md).
+2. **Add a third level of lazy loading based on the visible rows inside each card.** The experiment first identified cards in the canvas viewport, then used each card’s visible height and vertical scroll offset (`scrollTop`) to select the initial rows. This reduced initial rendering work but shifted some of it to scrolling, which could cause stutter during continuous scrolling. The canvas keeps folder expansion and sibling batches without this extra step.
+
+   A rough estimate from the earlier trial suggests this additional step could improve initial rendering performance by about 20%–30%. The estimate applies only to that experiment. It does not measure either shipped commit. Any future trial should compare both initial render time and dropped frames during scrolling.
